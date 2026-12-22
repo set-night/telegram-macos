@@ -796,7 +796,7 @@ final class Painter {
         func icon(_ name: String) {
             guard let size = images.size(name) else { return }
             let x = ((d - size.width) / 2).rounded() + s.iconOffset.x, y = ((d - size.height) / 2).rounded() + s.iconOffset.y
-            image(e, name, c, CGRect(origin: CGPoint(x: x, y: y), size: size), Radii())
+            image(e, face(e, name), c, CGRect(origin: CGPoint(x: x, y: y), size: size), Radii())
         }
         func ring() {
             let progress = max(0, min(1, Double(s.progress ?? s.value))), shown = s.twist ? max(progress, 0.05) : progress
