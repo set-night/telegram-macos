@@ -12,9 +12,7 @@ final class CachedImageBytesTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        for (id, data) in cached {
-            try data.write(to: folder.appendingPathComponent("\(id)"))
-        }
+        for (id, data) in cached { try data.write(to: folder.appendingPathComponent("\(id)")) }
         let representations = widths.map {
             TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: $0, height: $0), resource: LocalFileMediaResource(fileId: Int64($0)), progressiveSizes: [], immediateThumbnailData: nil)
         }
@@ -27,16 +25,18 @@ final class CachedImageBytesTests: XCTestCase {
         return result
     }
 
-    func testUsesALargerSizeWhenTheFirstIsNotCached() throws {
+    func testPrefersTheSmallestCachedSizeWithinTheLimit() throws {
         XCTAssertEqual(try bytes(widths: [90, 320, 800], cached: [800: Data([8])], inline: tiny), Data([8]))
-    }
-
-    func testPrefersTheSmallestCachedSize() throws {
         XCTAssertEqual(try bytes(widths: [800, 320, 90], cached: [800: Data([8]), 320: Data([3])], inline: tiny), Data([3]))
+        XCTAssertEqual(try bytes(widths: [90, 320], cached: [90: Data(count: 17), 320: Data([3])], inline: tiny), Data([3]))
     }
 
-    func testSkipsCachedSizesOverTheLimit() throws {
-        XCTAssertEqual(try bytes(widths: [90, 320], cached: [90: Data(count: 17), 320: Data([3])], inline: tiny), Data([3]))
+    func testTemporaryImageReturnsOnlyWrittenFiles() throws {
+        let file = try XCTUnwrap(writeTemporaryImage(tiny, fileExtension: "jpeg"))
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(file.pathExtension, "jpeg")
+        XCTAssertEqual(try Data(contentsOf: file), tiny)
+        XCTAssertNil(writeTemporaryImage(tiny, fileExtension: "png", directory: file))
     }
 
     func testFallsBackToTheInlineThumbnail() throws {
