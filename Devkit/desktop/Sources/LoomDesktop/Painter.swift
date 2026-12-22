@@ -30,6 +30,7 @@ final class Painter {
     private var wake: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
+    var reducesMotion = false
 
     init(type: Typesetter, images: Images) {
         self.type = type
@@ -119,7 +120,7 @@ final class Painter {
         let frame = e.frame
         c.t = look.moves(e) ? Self.pose(e).then(canvas.t) : canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         if let press = presses.current(e, at: time) {
-            let x = Double(frame.width) / 2, y = Double(frame.height) / 2
+            let anchor = e.style.transformAnchor, x = Double(frame.width * anchor.x), y = Double(frame.height * anchor.y)
             c.t = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(c.t)
             if press.isMoving { again(1.0 / 60) }
         }
