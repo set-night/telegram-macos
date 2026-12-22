@@ -207,6 +207,7 @@ final class Screen: LoomRuntimeDelegate {
             painter.pressed = nil
             buttonPressCancelled = true
         }
+        if let e = painter.presses.target, e.style.disabled || isBusy(e) { painter.presses.end(at: time) }
         if let pointer, session.rowGeneration != rowGeneration { hover(pointer) }
         if let selection = painter.selection {
             let e = selection.element
@@ -500,6 +501,9 @@ final class Screen: LoomRuntimeDelegate {
         }
         if held, abs(p.x - pressStart.x) > 2 || abs(p.y - pressStart.y) > 2 { cancelLongPress() }
         if held { pull(to: p, modifiers: modifiers) }
+        if let e = painter.presses.target {
+            if held { painter.presses.track(inside: hit(p, { $0 === e }) != nil, at: clock.now) } else { painter.presses.end(at: clock.now) }
+        }
         hover(p)
     }
 
@@ -517,6 +521,7 @@ final class Screen: LoomRuntimeDelegate {
         guard let values else { return }
         cancelLongPress()
         painter.pressed = nil
+        painter.presses.end(at: clock.now)
         runtime.perform(action: action, on: e, arguments: values)
     }
 
@@ -549,6 +554,7 @@ final class Screen: LoomRuntimeDelegate {
         hoveredChild?.exit()
         hoveredChild = nil
         scrollRouter.reset()
+        painter.presses.track(inside: false, at: clock.now)
         hover(nil)
     }
 
@@ -583,6 +589,7 @@ final class Screen: LoomRuntimeDelegate {
         #endif
         cancelLongPress()
         buttonPressCancelled = false
+        painter.presses.end(at: clock.now)
         release(at: pressedPoint)
         pressedPoint = p
         pressStart = p
@@ -659,6 +666,7 @@ final class Screen: LoomRuntimeDelegate {
             }
             return
         }
+        if !selectingText, link(at: p) == nil { painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion) }
         if e.style.onPress != nil {
             pressing = e
             press(e, true, at: p)
@@ -674,7 +682,13 @@ final class Screen: LoomRuntimeDelegate {
         if e.style.tapOnPress { activate(e, local, p, modifiers) }
     }
 
+    private var reducesMotion: Bool { runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
+
     func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
+        if button == 0, painter.presses.target != nil {
+            painter.presses.end(at: clock.now)
+            loom_host_redraw()
+        }
         if let menu = painter.menu {
             if menu.pressedInside || hypot(p.x - pressStart.x, p.y - pressStart.y) > 4, let command = menu.command(at: p) { choose(command) }
             return
