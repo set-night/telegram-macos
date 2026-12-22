@@ -345,7 +345,7 @@
     "packages/WidgetRenderXPC/Sources/WidgetRenderXPC/RemoteWidgetView.swift": ["AppKit", "QuartzCore"],
     "packages/WidgetRenderXPC/Sources/WidgetRenderXPC/WidgetSurfaceAllocation.swift": ["CoreVideo"]
   },
-  "drawing_total": 714,
+  "drawing_total": 711,
   "drawing": {
     "packages/AIAssistantUI/Sources/AIAssistantUI/AIAgentAvatarStickerLayer.swift": {"types": 1},
     "packages/AIAssistantUI/Sources/AIAssistantUI/AIAssistantActivityLayer.swift": {"QuartzCore": 1, "types": 1},
@@ -552,8 +552,6 @@
     "packages/TelegramMediaImages/Sources/TelegramMediaImages/StickerImages.swift": {"types": 3},
     "packages/TelegramMediaImages/Sources/TelegramMediaImages/VideoEditorThumbs.swift": {"types": 2},
     "packages/TelegramMediaImages/Sources/TelegramMediaImages/VideoImages.swift": {"types": 3},
-    "packages/TelegramTheme/Sources/TelegramTheme/GradientDrawing.swift": {"types": 1},
-    "packages/TelegramTheme/Sources/TelegramTheme/TelegramPresentationTheme.swift": {"types": 2},
     "packages/TelegramUtils/Sources/TelegramUtils/StickerImage.swift": {"types": 2},
     "packages/UniqueGiftRenderer/Sources/UniqueGiftRenderer/UniqueGiftBackgroundCache.swift": {"CoreGraphics": 1, "types": 1},
     "packages/UniqueGiftRenderer/Sources/UniqueGiftRenderer/UniqueGiftBackgroundRenderer.swift": {"CoreGraphics": 1, "types": 6},
@@ -569,7 +567,7 @@
     "packages/WidgetRenderXPC/Sources/WidgetRenderXPC/RemoteWidgetView.swift": {"QuartzCore": 1, "types": 8},
     "packages/WidgetRenderXPC/Sources/WidgetRenderXPC/WidgetSurfaceAllocation.swift": {"CoreGraphics": 1}
   },
-  "objc_total": 278,
+  "objc_total": 277,
   "objc": {
     "AIAssistantUI": 1,
     "AppAnalytics": 2,
@@ -624,7 +622,6 @@
     "TelegramCoreBackend": 2,
     "TelegramHelpers": 1,
     "TelegramMedia": 5,
-    "TelegramTheme": 1,
     "TelegramUtils": 2,
     "TelegramXPC": 19,
     "WalletUI": 1,
