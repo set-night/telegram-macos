@@ -1,0 +1,57 @@
+name: Desktop check
+
+on:
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config
+      - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with: { swift-version: '6.2.3' }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: gpui-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ hashFiles('Devkit/gpui/src/**') }}
+          restore-keys: gpui-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-
+      - name: Renderer library
+        working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-soname,libloom_gpui.so"
+      - name: LoomDesktopTests
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/Devkit/gpui/target/release
+        run: swift test --filter LoomDesktopTests
+      - name: LoomTests
+        run: swift test --filter LoomTests
+
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          swift --version
+      - name: Build LoomUI
+        run: swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: LoomUI tests
+        run: |
+          filter=$(cat .github/mac-filter)
+          swift test --filter "$filter" -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
