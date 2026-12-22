@@ -1,0 +1,43 @@
+name: Mac check
+
+on:
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf git@github.com:
+          git submodule update --init --depth 1 -- packages/Loom
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select --switch "$newest"
+          swift --version
+      - name: Build and test
+        run: |
+          failed=0
+          while read -r package kind; do
+            [ -n "$package" ] || continue
+            echo "::group::$package"
+            if [ "$kind" = test ]; then
+              swift test --package-path "packages/$package" --scratch-path "$RUNNER_TEMP/spm" || { echo "::error::$package tests failed"; failed=1; }
+            else
+              swift build --package-path "packages/$package" --scratch-path "$RUNNER_TEMP/spm" || { echo "::error::$package build failed"; failed=1; }
+            fi
+            echo "::endgroup::"
+          done < .github/mac-check-packages
+          exit $failed
