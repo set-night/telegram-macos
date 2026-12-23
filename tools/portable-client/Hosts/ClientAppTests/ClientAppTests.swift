@@ -421,6 +421,36 @@ final class ClientAppTests: XCTestCase {
         withExtendedLifetime(app) {}
     }
 
+    func testSentTextIsFormattedAndSplit() throws {
+        let (app, window, main, chats) = try opened()
+        main.open(chats[1])
+        let history = try XCTUnwrap(main.history)
+        wait(window) { !history.isLoading && history.count > 1 }
+        window.frame(Self.size, scale: 1, time: clock + 1)
+        _ = main.handle("send", ["**bold** text"])
+        wait(window) { preview(main, chats[1]) == "bold text" }
+        XCTAssertEqual(preview(main, chats[1]), "bold text")
+        let count = history.count
+        window.frame(Self.size, scale: 1, time: clock + 2)
+        _ = main.handle("send", [.string(String(repeating: "word ", count: 1000))])
+        wait(window) { history.count > count + 1 }
+        XCTAssertEqual(history.count, count + 2)
+        withExtendedLifetime(app) {}
+    }
+
+    func testAnEditThatIsTooLongStaysInTheField() throws {
+        let (app, window, main, chats) = try opened(), long = Value.string(String(repeating: "word ", count: 900))
+        main.open(chats[0])
+        try choose("Message.Context.Edit", main, window)
+        window.frame(Self.size, scale: 1, time: clock + 1)
+        _ = main.handle("typing", [long])
+        _ = main.handle("send", [long])
+        wait(window) { window.value("dialog") != .null }
+        XCTAssertEqual(window.value("dialog").fields?["text"]?.asString, main.labels.text("ChatSend.Failure.MessageTooLong"))
+        XCTAssertEqual(main.drafts[chats[0]]?.edit?.text, long.asString)
+        withExtendedLifetime(app) {}
+    }
+
     func testEditingAMessageLeavesTheUnsentTextAlone() throws {
         let (app, window, main, chats) = try opened()
         main.open(chats[0])

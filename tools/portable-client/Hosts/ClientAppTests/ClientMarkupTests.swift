@@ -28,6 +28,26 @@ final class ClientMarkupTests: XCTestCase {
         XCTAssertEqual(ClientMarkup("a **b** `c`", [entity(0 ..< 11, quote)]).entities, [entity(0 ..< 5, quote), entity(2 ..< 3, .Bold), entity(4 ..< 5, .Code)])
     }
 
+    func testLongTextIsSplitAtABlankLineALineOrASpace() {
+        func lengths(_ text: String) -> [Int] { ClientMarkup.messages(text, []).map(\.text.utf16.count) }
+        XCTAssertEqual(lengths(String(repeating: "a", count: 4096)), [4096])
+        XCTAssertEqual(lengths(String(repeating: "a", count: 4097)), [4096, 1])
+        XCTAssertEqual(lengths(String(repeating: "a", count: 4095) + "👋"), [4095, 2])
+        for emoji in ["👨‍👩‍👧‍👦", "🇩🇪", "👋🏽"] {
+            let size = emoji.utf16.count
+            for lead in 1 ..< size { XCTAssertEqual(lengths(String(repeating: "a", count: 4096 - lead) + emoji), [4096 - lead, size]) }
+            XCTAssertEqual(lengths(String(repeating: "a", count: 4096 - size) + emoji + "a"), [4096, 1])
+        }
+        XCTAssertEqual(lengths(String(repeating: "\u{200d}", count: 5000)).reduce(0, +), 5000)
+        let words = String(repeating: "word ", count: 1000), lines = String(repeating: "a", count: 3000)
+        XCTAssertEqual(lengths(words), [4094, 904])
+        XCTAssertEqual(lengths(lines + "\n" + words), [3000, 4094, 904])
+        XCTAssertEqual(lengths("start\n\n" + lines + "\n" + words), [5, 3000, 4094, 904])
+        let parts = ClientMarkup.messages(lines + "\n**bold** " + String(repeating: "b", count: 2000), [entity(2990 ..< 3000, .Italic)])
+        XCTAssertEqual(parts.map(\.entities), [[entity(2990 ..< 3000, .Italic)], [entity(0 ..< 4, .Bold)]])
+        XCTAssertEqual(ClientMarkup.messages(" \n ", []), [])
+    }
+
     func testFormattingThatWasThereMovesWithTheText() {
         let made = ClientMarkup("**👋 Mira** and Ada", [entity(5 ..< 9, .TextUrl(url: "https://example.com")), entity(16 ..< 19, .Italic)])
         XCTAssertEqual(made.text, "👋 Mira and Ada")
