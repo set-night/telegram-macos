@@ -1,230 +1,178 @@
-name: Cross-platform Loom
+name: Loom 2258 Windows document runner
 
-on:
+'on':
   push:
-  pull_request:
-  workflow_dispatch:
+    branches:
+      - ci/loom-2258-windows-340dca49
 
 permissions:
   contents: read
 
 jobs:
-  portable:
-    name: Swift 6.2 on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
-        os: [macos-latest, ubuntu-24.04, windows-latest]
+  windows-documents:
+    if: >-
+      github.repository == 'set-night/telegram-macos' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.created && !github.event.deleted &&
+      github.run_attempt == '1'
+    runs-on: windows-latest
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode 26.2 for the matching SDK and XCTest
-        if: runner.os == 'macOS'
-        run: sudo xcode-select --switch /Applications/Xcode_26.2.app
-      - name: Import Swift signing keys for Swiftly
-        if: runner.os == 'Linux'
+      - name: Check out the CI-only commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Verify the single change and check out the exact source
         shell: bash
-        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          source_sha=340dca49435db05837f3f33162082972ab98dfa4
+          test "$GITHUB_REPOSITORY" = set-night/telegram-macos
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/ci/loom-2258-windows-340dca49
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_OS" = Windows
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$source_sha"
+          test "$(git diff --name-only --no-renames HEAD^ HEAD)" = .github/workflows/xplat.yml
+          git checkout --detach --quiet "$source_sha"
+          test "$(git rev-parse HEAD)" = "$source_sha"
+          test "$(git show -s --format=%P HEAD)" = 2ec4a385a121d8a1485df19ffc0f405af89149ca
+          test "$(git rev-parse 'HEAD^{tree}')" = 81b942202342a8ff8075cf3212383d1594148b78
+          test "$(git rev-parse HEAD:Sources/LoomCompiler/Docs/recipes)" = 711a0ad9c4f1f7f2a71bb36567790c63e1429400
+          test "$(git rev-parse HEAD:.github/actions/setup-ffmpeg/action.yml)" = b5dd0962f21870e6f6ab99bee363bf289ff0e892
+          test "$(git rev-parse HEAD:Devkit/gpui/Cargo.lock)" = 0933a6a8f602c0ffb7faa00febf5512dc0d33338
+          test "$(git rev-parse HEAD:Devkit/desktop/package-library.py)" = 4022a26e6e9d32f8e96e6c8b704ce6da88a725f2
+          test "$(git rev-parse HEAD:Devkit/desktop/Tests/LoomDesktopTests/DocumentTests.swift)" = 6b4bc57be9e437e445254a87158c10d3d7c5cb23
+          git diff --quiet HEAD --
+          git show -s --format='Source %H on %P, tree %T' HEAD
+          python -I - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          import re, sys, tomllib
+          pins = {
+              "TelegramMessenger/gpui": ("27502139ee8f0ed84aa83819627534955d10ee53", 20),
+              "dkaraush/tlottie": ("92df98dc209bc39b1e567ec74a8c86a0af5239de", 1),
+              "zed-industries/font-kit": ("94b0f28166665e8fd2f53ff6d268a14955c82269", 1),
+              "zed-industries/xim-rs.git": ("16f35a2c881b815a2b6cdfd6687988e84f8447d8", 3),
+          }
+          registry = "registry+https://github.com/rust-lang/crates.io-index"
+          allowed = {f"git+https://github.com/{r}?rev={h}#{h}": n for r, (h, n) in pins.items()}
+          allowed[registry] = 672
+          packages = tomllib.loads(Path("Devkit/gpui/Cargo.lock").read_text(encoding="utf-8"))["package"]
+          if Counter(p["source"] for p in packages if "source" in p) != allowed:
+              sys.exit("Unexpected Cargo sources or revisions")
+          if sorted(p["name"] for p in packages if "source" not in p) != ["loom-gpui", "loom_media", "loom_win32_shell"]:
+              sys.exit("Unexpected path dependency")
+          if not all(re.fullmatch(r"[0-9a-f]{64}", p.get("checksum", "")) for p in packages if p.get("source") == registry):
+              sys.exit("Missing crates.io checksum")
+          print("Cargo.lock verified, 672 registry entries, 25 pinned Git entries, 3 local crates")
+          PY
+
+      - name: Install FFmpeg with the repository checksum
+        uses: ./.github/actions/setup-ffmpeg
+
+      - name: Install Swift 6.2.3
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         with:
-          swift-version: '6.2.3'
-      - uses: compnerd/gha-setup-swift@main
-        if: runner.os == 'Windows'
-        with:
+          source: swift.org
           swift-version: swift-6.2.3-release
           swift-build: 6.2.3-RELEASE
-      - run: swift --version
-      - name: Build portable modules and run LoomTests
-        shell: bash
-        run: |
-          flags=()
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
-          fi
-          for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
-            swift build --target "$target" "${flags[@]}"
-          done
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            # The portable package only has LoomTests. Expanding the filter exceeds the Windows command line limit.
-            # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
-            MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
-          elif [[ "$RUNNER_OS" == Linux ]]; then
-            # One filter no longer fits the 128 KiB argument limit, so the classes are sharded in two runs.
-            swift test --filter 'LoomTests\.[A-K]'
-            swift test --filter 'LoomTests\.[L-Z]|Loom3DPhysicsTests'
-          else
-            swift test --filter LoomTests "${flags[@]}"
-          fi
+          cache: 'false'
 
-  rust:
-    name: Rust ${{ matrix.crate }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
-        crate: [gpui, media]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install GPUI Linux dependencies
-        if: matrix.crate == 'gpui' && runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
-      - name: Install Metal compiler
-        if: matrix.crate == 'gpui' && runner.os == 'macOS'
-        run: xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
-      - run: cargo build --locked
-        if: matrix.crate == 'gpui'
-        working-directory: Devkit/gpui
-      - uses: ./.github/actions/setup-ffmpeg
-        if: matrix.crate == 'media'
-      - name: Build and decode media fixtures
-        if: matrix.crate == 'media'
-        working-directory: Devkit/media
+      - name: Build capture and verify the eight individual tests
         shell: bash
         run: |
-          cargo build --release --locked
-          cargo test --release --locked -- --nocapture --test-threads=1
-      - name: Test media C ABI
-        if: matrix.crate == 'media' && runner.os != 'Windows'
-        working-directory: Devkit/media
-        shell: bash
-        run: |
-          cc -Iinclude tests/abi.c -Ltarget/release -lloom_media -o target/abi
-          LD_LIBRARY_PATH="$PWD/target/release" target/abi
-      - name: Test Windows media C ABI
-        if: matrix.crate == 'media' && runner.os == 'Windows'
-        working-directory: Devkit/media
-        shell: pwsh
-        run: |
-          clang -Iinclude tests/abi.c target/release/loom_media.dll.lib -o target/release/abi.exe
-          if ($LASTEXITCODE -ne 0) { throw 'C compilation failed' }
-          ./target/release/abi.exe
-      - uses: actions/upload-artifact@v4
-        if: matrix.crate == 'media'
-        with:
-          name: media-${{ matrix.os }}
-          if-no-files-found: error
-          path: |
-            Devkit/media/include/loom_media.h
-            Devkit/media/target/frames/
-            Devkit/media/target/release/libloom_media.dylib
-            Devkit/media/target/release/libloom_media.so
-            Devkit/media/target/release/loom_media.dll
-            Devkit/media/target/release/loom_media.dll.lib
-
-  loom-desktop:
-    name: LoomDesktop on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
-        os: [macos-latest, ubuntu-24.04, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-ffmpeg
-      - name: Select Xcode 26.2 and install the Metal compiler
-        if: runner.os == 'macOS'
-        run: |
-          sudo xcode-select --switch /Applications/Xcode_26.2.app
-          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
-      - name: Install GPUI Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
-      - name: Import Swift signing keys for Swiftly
-        if: runner.os == 'Linux'
-        shell: bash
-        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.2.3'
-      - uses: compnerd/gha-setup-swift@main
-        if: runner.os == 'Windows'
-        with:
-          swift-version: swift-6.2.3-release
-          swift-build: 6.2.3-RELEASE
-      - name: Build and package
-        shell: bash
-        working-directory: Devkit/desktop
-        run: ./package.sh
-      - uses: actions/upload-artifact@v4
-        if: runner.os != 'Windows'
-        with:
-          name: LoomDesktop-${{ matrix.os }}
-          if-no-files-found: error
-          path: Devkit/desktop/dist/LoomDesktop.tar.gz
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
-        with:
-          name: LoomDesktop-${{ matrix.os }}
-          if-no-files-found: error
-          path: Devkit/desktop/dist/LoomDesktop/
-      - name: Draw, click, type and scroll without a window
-        shell: bash
-        working-directory: Devkit/desktop/dist
-        run: |
-          mkdir -p shots
-          LoomDesktop/LoomDesktop --shot shots/home.png
-          LoomDesktop/LoomDesktop LoomDesktop/demo/welcome.loom --click 60,220 --click 200,220 --type Loom --scroll 200,500,0,-200 --shot shots/welcome.png
-      - name: Check backdrop fallbacks
-        shell: bash
-        working-directory: Devkit/desktop
-        run: python3 Tests/backdrop/check.py dist/LoomDesktop
-      - name: Replay input method edits at four scales
-        shell: bash
-        working-directory: Devkit/desktop
-        run: python3 Tests/ime/check.py replay dist/LoomDesktop
-      - name: Drop files on a screen
-        shell: bash
-        working-directory: Devkit/desktop
-        run: python3 Tests/drop/check.py dist/LoomDesktop
-      - name: Select and copy text
-        shell: bash
-        working-directory: Devkit/desktop
-        run: python3 Tests/selection/check.py dist/LoomDesktop
-      - name: Open a window and press the button on Linux
-        if: runner.os == 'Linux'
-        working-directory: Devkit/desktop/dist
-        run: |
-          xvfb-run -a -s '-screen 0 1280x1024x24' bash -e <<'SCRIPT'
-          LoomDesktop/LoomDesktop LoomDesktop/demo/welcome.loom &
-          app=$!
-          window=$(timeout 60 xdotool search --sync --onlyvisible --name 'Loom on GPUI' | head -1)
-          sleep 3
-          import -window root shots/window.png
-          xdotool mousemove --window "$window" 60 220 click 1
-          sleep 1
-          import -window root shots/window-pressed.png
-          kill -0 "$app"
-          kill "$app"
-          SCRIPT
-          status=0
-          compare -metric AE shots/window.png shots/window-pressed.png null: || status=$?
-          test "$status" -eq 1
-      - name: Open a window on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        working-directory: Devkit/desktop/dist
-        run: |
-          $app = Start-Process LoomDesktop/LoomDesktop.exe -ArgumentList 'LoomDesktop/demo/welcome.loom' -PassThru
-          Start-Sleep 10
-          if ($app.HasExited) { throw "LoomDesktop exited with $($app.ExitCode)" }
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
-          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-          $image.Save("$PWD/shots/window.png")
-          Stop-Process $app
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: LoomDesktop-shots-${{ matrix.os }}
-          if-no-files-found: ignore
-          path: Devkit/desktop/dist/shots/
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 340dca49435db05837f3f33162082972ab98dfa4
+          git diff --quiet HEAD --
+          unset LOOM_ANDROID LOOM_PLATFORM_SERVICES
+          test ! -f ../PlatformServices/Package.swift
+          export NO_COLOR=1 LOOM_HOST_CAPTURE=1 MSYS2_ARG_CONV_EXCL=/STACK:
+          export GIT_TERMINAL_PROMPT=0
+          swift --version | grep -F '6.2.3'
+          rustc --version
+          cargo --version
+          cd Devkit/desktop
+          tmp=$(cygpath -u "$RUNNER_TEMP")
+          test -d "$tmp"
+          target="$tmp/loom-2258-target"
+          test ! -e "$target"
+          CARGO_TARGET_DIR=$(cygpath -m "$target")
+          export CARGO_TARGET_DIR
+          reported=$(
+              cd ../gpui
+              cargo rustc --release --locked --lib --crate-type cdylib --features capture \
+                  --message-format=json-render-diagnostics |
+                  python -I ../desktop/package-library.py loom_gpui.dll
+          )
+          test -n "$reported"
+          dll=$(cygpath -u "$reported")
+          test -d "$dll"
+          test -d "$target"
+          case "$(cd "$dll" && pwd -P)/" in
+              "$(cd "$target" && pwd -P)/"*) ;;
+              *) echo "Cargo reported a library outside this build" >&2; exit 1 ;;
+          esac
+          test -s "$dll/loom_gpui.dll"
+          test -s "$dll/loom_gpui.dll.lib"
+          cp "$dll/loom_gpui.dll.lib" "$dll/loom_gpui.lib"
+          cmp "$dll/loom_gpui.dll.lib" "$dll/loom_gpui.lib"
+          LOOM_HOST_LIBRARY=$(cygpath -m "$dll")
+          export LOOM_HOST_LIBRARY
+          media=$(cygpath -u "$FFMPEG_BIN")
+          test -s "$media/ffmpeg.exe"
+          export PATH="$dll:$media:$PATH"
+          where.exe swiftCore.dll >/dev/null
+          where.exe loom_gpui.dll >/dev/null
+          native_bin=$(swift build --show-bin-path | tr -d '\r')
+          test -n "$native_bin"
+          bin=$(cygpath -u "$native_bin")
+          mkdir -p "$bin"
+          cp "$dll/loom_gpui.dll" "$bin/loom_gpui.dll"
+          sha256sum < "$bin/loom_gpui.dll"
+          swift test --jobs 2 -Xlinker /STACK:8388608 --filter '^LoomDesktopTests[.]DocumentTests/' 2>&1 |
+              tee "$tmp/doc-2258-xctest.txt"
+          cmp "$dll/loom_gpui.dll" "$bin/loom_gpui.dll"
+          python -I - "$tmp/doc-2258-xctest.txt" <<'PY'
+          from pathlib import Path
+          import re, sys
+          source = Path("Tests/LoomDesktopTests/DocumentTests.swift").read_text(encoding="utf-8")
+          names = re.findall(r"(?m)^    func (test\w+)\(", source)
+          log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          passed = re.findall(r"(?m)^Test Case .*?\bDocumentTests[./ ](test\w+)[^\w\n]+passed\b", log)
+          all_passed = re.findall(r"(?m)^Test Case .*?\bpassed\b", log)
+          summary = re.search(r"(?m)^Test Suite '[^'\n]*\bDocumentTests' passed[^\n]*\n\s*Executed 8 tests, with 0 failures\b", log)
+          other = re.search(r"(?m)^Test (?:Suite|Case) .*?\b(?:skipped|failed)\b", log)
+          if len(names) != 8 or len(set(names)) != 8 or sorted(passed) != sorted(names) or len(all_passed) != 8 or not summary or other:
+              sys.exit(f"DocumentTests mismatch, expected {names}, passed {passed}")
+          print("DocumentTests 8/8", sorted(passed))
+          PY
+          if [[ ! -s "$bin/LoomDesktop.exe" ]]; then
+              swift build --jobs 2 --product LoomDesktop
+          fi
+          test -s "$bin/LoomDesktop.exe"
+          cmp "$dll/loom_gpui.dll" "$bin/loom_gpui.dll"
+          sha256sum < "$bin/LoomDesktop.exe"
+          exe="$bin/LoomDesktop.exe"
+          recipes=../../Sources/LoomCompiler/Docs/recipes
+          chat=$("$exe" --test "$recipes/chat.recipe.test.loom" --filter 'opens at the bottom' 2>&1 | tr -d '\r')
+          printf '%s\n' "$chat"
+          test "$chat" = '1 passed, 0 failed'
+          media_result=$("$exe" --test "$recipes/media.recipe.loom" 2>&1 | tr -d '\r')
+          printf '%s\n' "$media_result"
+          test "$media_result" = '6 passed, 0 failed'
+          rc=0
+          missing=$("$exe" --test "$recipes/chat.recipe.test.loom" --filter 'missing such title' 2>&1 | tr -d '\r') || rc=$?
+          printf '%s\n' "$missing"
+          test "$rc" -eq 1
+          test "$missing" = 'LoomDesktop: no tests matched missing such title'
+          cd ../..
+          test "$(git rev-parse HEAD)" = 340dca49435db05837f3f33162082972ab98dfa4
+          git diff --quiet HEAD --
+          git show -s --format='Verified %H, tree %T' HEAD
+          echo 'DocumentTests 8/8, chat 1/1, media 6/6, missing filter rejected as expected'
