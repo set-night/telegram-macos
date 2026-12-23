@@ -102,6 +102,13 @@ final class FormulaMarksTests: XCTestCase {
         XCTAssertNil(MTMathRenderer.render(latex: "1", fontSize: 4000, fonts: FakeFormulaFonts()))
     }
 
+    func testListsAndNestedAtomsDescribeTheirContent() throws {
+        let list = try XCTUnwrap(MTMathListBuilder.buildForAuthoring(fromString: "x^2+\\frac{1}{y_3}"))
+        XCTAssertEqual(list.description, "[x^{[2]}, +, \\frac{[1]}{[y_{[3]}]}]")
+        XCTAssertEqual("\(list.atoms[0])", "x^{[2]}")
+        XCTAssertEqual(try XCTUnwrap(MTMathListBuilder.buildForAuthoring(fromString: "12")).finalized.description, "[12]")
+    }
+
     func testRendersNothingWithoutAFont() {
         XCTAssertNil(MTMathRenderer.renderForAuthoring(latex: "1", fontSize: 20))
         XCTAssertNil(MTMathRenderer.render(latex: "1", fontSize: 20))
