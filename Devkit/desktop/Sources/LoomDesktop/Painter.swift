@@ -18,6 +18,7 @@ final class Painter {
     private var dustTime = 0.0
     private var window = CGRect.zero
     var hovered: Element?
+    var focusRing: (() -> KeyboardFocus.Ring?)?
     var pressed: Element?
     var presses = PressScales()
     var field: Field?
@@ -62,6 +63,9 @@ final class Painter {
         liftedCanvas = nil
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds)) }
         if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
+        if let ring = focusRing?() {
+            canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
+        }
         if let menu { paint(menu, on: canvas) }
         return wake
     }
