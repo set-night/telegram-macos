@@ -217,16 +217,20 @@ final class AttachmentsTests: XCTestCase {
         attachments.add([try file("lake.jpg", "picture"), try file("Отчёт.PDF", "pdf"), try file("data", "?")], to: chat, asPhotos: true)
         settled(3)
         let reply = MessageId(peerId: chat, namespace: Namespaces.Message.Cloud, id: 12)
-        let messages = Attachments.messages(try XCTUnwrap(attachments.take(chat)), caption: "Look", reply: reply)
-        var texts: [String] = [], replies: [MessageId?] = [], media: [Media] = []
-        for case let .message(text, _, _, reference, _, subject, _, group, _, _) in messages {
+        let quote = EngineMessageReplyQuote(text: "lake", offset: 3, entities: [], media: nil), bold = MessageTextEntity(range: 0 ..< 4, type: .Bold)
+        let messages = Attachments.messages(try XCTUnwrap(attachments.take(chat)), caption: "Look", entities: [bold], reply: EngineMessageReplySubject(messageId: reply, quote: quote, innerSubject: nil))
+        var texts: [String] = [], entities: [[MessageTextEntity]] = [], replies: [EngineMessageReplySubject?] = [], media: [Media] = []
+        for case let .message(text, attributes, _, reference, _, subject, _, group, _, _) in messages {
             texts.append(text)
-            replies.append(subject?.messageId)
+            entities.append(attributes.flatMap { ($0 as? TextEntitiesMessageAttribute)?.entities ?? [] })
+            replies.append(subject)
             media += (reference?.media).map { [$0] } ?? []
             XCTAssertNil(group)
         }
         XCTAssertEqual(texts, ["Look", "", ""])
-        XCTAssertEqual(replies, [reply, nil, nil])
+        XCTAssertEqual(entities, [[bold], [], []])
+        XCTAssertEqual(replies.map { $0?.messageId }, [reply, nil, nil])
+        XCTAssertEqual(replies[0]?.quote, quote)
         let photo = try XCTUnwrap(media[0] as? TelegramMediaImage), files = media.dropFirst().compactMap { $0 as? TelegramMediaFile }
         XCTAssertEqual(photo.representations.map(\.dimensions), [PixelDimensions(width: 1280, height: 720)])
         XCTAssertEqual(files.map(\.fileName), ["Отчёт.PDF", "data"])
