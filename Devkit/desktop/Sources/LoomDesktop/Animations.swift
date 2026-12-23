@@ -75,7 +75,7 @@ struct Turn: Blended {
         let left = Double(inset.leading), top = Double(inset.top)
         let size = CGSize(width: max(0, frame.width - inset.horizontal), height: max(0, frame.height - inset.vertical))
         let w = left + Double(size.width * anchor.x), h = top + Double(size.height * anchor.y)
-        let own = matrix.map { Affine.translation(-left, -top).then($0.flat(size, anchor: anchor)).then(.translation(left, top)) } ?? Affine()
+        let own = matrix.map { Affine.translation(-left, -top).then($0.pose(size, anchor: anchor)).then(.translation(left, top)) } ?? Affine()
         return own.then(.translation(-w, -h)).then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
 }

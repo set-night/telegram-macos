@@ -162,6 +162,10 @@ extension Painter {
         let caps: [String: UInt32] = ["round": 1, "square": 2], joins: [String: UInt32] = ["round": 1, "bevel": 2]
         let cap = caps[fields["cap"]?.asString ?? ""] ?? 0, join = joins[fields["join"]?.asString ?? ""] ?? 0
         return { c in
+            if c.slants {
+                guard stroke > 0 else { return c.paint(content.contours(node, on: c.t).map(\.points), Ink(0, 0, 0), evenOdd: evenOdd) }
+                return c.stroke(content.contours(node, on: Affine(), scale: c.t.stretch), Nib(width: stroke, cap: Int(cap), join: Int(join), scale: c.t.stretch), Ink(0, 0, 0))
+            }
             loom_path_begin()
             c.trace(content, node)
             let edge = CGFloat(stroke / 2), ink = c.stencil?.pour(1, over: c.t.bounds(box.insetBy(dx: -edge, dy: -edge))) ?? .clear
