@@ -373,6 +373,30 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertLessThan(rms(quiet, channel: 0), 0.001)
     }
 
+    func testEveryPitchPlaysTheWholeSound() throws {
+        for pitch: Float in [0.25, 0.35, 0.5, 2, 2.5, 3, 4] {
+            session.play(tone(0.4, freq: 1000), pitch: pitch)
+            let end = Int(0.4 * 48000 / Double(pitch))
+            let out = try XCTUnwrap(engine.render(frames: end + 9600))
+            let samples = try XCTUnwrap(out.floatChannelData)[0]
+            let from = end / 5, to = end * 4 / 5
+            let crossings = (from..<to).filter { samples[$0] < 0 && samples[$0 + 1] >= 0 }.count
+            XCTAssertEqual(Float(crossings) * 48000 / Float(to - from), 1000 * pitch, accuracy: 30 * pitch, "\(pitch)")
+            XCTAssertGreaterThan(rms(out, channel: 0, from: end * 9 / 10, to: end * 97 / 100), 0.15, "\(pitch) plays to its end")
+            XCTAssertLessThan(rms(out, channel: 0, from: end + 2400), 0.001, "\(pitch)")
+            session.stopAll(fade: 0)
+        }
+    }
+
+    func testALoopFollowsItsPitchWithinTheLimitsOfTheNode() {
+        session.play(tone(0.5), key: "engine", pitch: 3, loop: true)
+        XCTAssertEqual(session.voices[0].player.rate, 2)
+        for (pitch, heard) in [(0.8, 0.8), (1.6, 1.6), (4, 2), (0.25, 0.5)] as [(Float, Float)] {
+            session.set(key: "engine", volume: nil, pitch: pitch)
+            XCTAssertEqual(session.voices[0].player.rate, heard)
+        }
+    }
+
     func testLoopKeepsPlayingAndStopFades() {
         let clip = tone(0.05)
         session.play(clip, key: "engine", loop: true)

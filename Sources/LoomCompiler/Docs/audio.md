@@ -19,7 +19,7 @@ on collide(a, b, speed) { audio.playOn(a, "builtin:hit", min(1, speed / 400)) }
 ```
 
 - Audio needs the host to link LoomAudio and call `LoomAudio.install()`; without it the modifiers and actions do nothing.
-- `.sound(name, loop: false, volume: 1, pitch: 1, pan: 0, playing: true, trigger:, spatial: true, range:, voices: 4, fade: 0.05)` on a view or 3D node is an emitter. A looping sound plays while `playing` is true and fades out over `fade` seconds when it turns false or the view goes away; `volume` and `pitch` follow state.
+- `.sound(name, loop: false, volume: 1, pitch: 1, pan: 0, playing: true, trigger:, spatial: true, range:, voices: 4, fade: 0.05)` on a view or 3D node is an emitter. A looping sound plays while `playing` is true and fades out over `fade` seconds when it turns false or the view goes away; `volume` and `pitch` follow state. `pitch` goes from 0.25 to 4; on macOS a looping sound stays between 0.5 and 2.
   A one-shot plays when the view appears and whenever `trigger` changes. With `spatial` the sound is placed at the view or node relative to the listener; `voices` caps the copies of this sound playing at once.
 - `.audio(music:, musicVolume: 1, loopMusic: true, crossfade: 1, volume: 1, effectsVolume: 1, paused: false, listener:, range:, rolloff: 1, spatial: .panning | .hrtf, voices:)` once per document: the music track (a new name crossfades, `""` fades out), bus volumes, pause, the listener element or node id (by default the view centre in 2D and the camera in `Scene3D`),
   the distance at which positional sound is silent, and the voice limit.

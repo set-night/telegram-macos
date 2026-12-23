@@ -60,6 +60,16 @@ final class AudioMixerTests: XCTestCase {
         XCTAssertEqual(level(Array(sound[24100...])), 0, accuracy: 0.001)
     }
 
+    func testEveryPitchPlaysTheWholeSound() {
+        for pitch: Float in [0.25, 0.35, 0.5, 2, 2.5, 3, 4] {
+            session.play(tone(hertz: 1000, seconds: 0.4), pitch: pitch)
+            let sound = render(0.4 / Double(pitch) + 0.1).left, end = Int(0.4 * 48000 / Double(pitch))
+            XCTAssertEqual(Double(crossings(Array(sound[..<end]))), 400, accuracy: 2, "\(pitch)")
+            XCTAssertEqual(level(Array(sound[(end * 9 / 10)..<end])), 0.25, accuracy: 0.02, "\(pitch) plays to its end")
+            XCTAssertEqual(level(Array(sound[(end + 100)...])), 0, accuracy: 0.001)
+        }
+    }
+
     func testPanMovesASoundToOneSide() {
         session.play(tone(), pan: 1)
         let sound = render(0.2)

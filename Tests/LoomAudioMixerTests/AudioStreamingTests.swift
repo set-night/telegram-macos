@@ -66,6 +66,79 @@ final class AudioStreamingTests: XCTestCase {
         XCTAssertNil(empty.next(10))
     }
 
+    func testTheStreamAndTheNodeShareAPitch() {
+        for step in 0...150 {
+            let pitch = 0.25 + Float(step) / 40
+            var rate = LoomAudioRate()
+            rate.change(to: pitch)
+            rate.start(loop: false)
+            XCTAssertEqual(rate.heard, pitch, accuracy: 1e-6)
+            XCTAssertTrue(LoomAudioRate.nodeLimits.contains(rate.node), "\(pitch)")
+            XCTAssertEqual(rate.stream, pitch < 0.5 ? 0.5 : pitch > 2 ? 2 : 1, "the stream only helps outside the limits of the node: \(pitch)")
+        }
+    }
+
+    func testALoopKeepsThePitchOfTheNodeAlone() {
+        var rate = LoomAudioRate()
+        rate.change(to: 3)
+        rate.start(loop: true)
+        XCTAssertEqual([rate.stream, rate.node, rate.heard], [1, 2, 2])
+        for (pitch, heard) in [(0.8, 0.8), (1.6, 1.6), (4, 2), (0.25, 0.5)] as [(Float, Float)] {
+            rate.change(to: pitch)
+            XCTAssertEqual(rate.heard, heard)
+        }
+        rate.change(to: 3)
+        rate.start(loop: false)
+        XCTAssertEqual(rate.heard, 3)
+        rate.change(to: 0.8)
+        XCTAssertEqual(rate.heard, 1, "a sound that has started keeps its share of the stream")
+        rate.start(loop: false)
+        XCTAssertEqual([rate.stream, rate.heard], [1, 0.8])
+    }
+
+    func testASoundEndsWhenItsPlayerIsThrough() {
+        final class Limited: LoomAudioPlayer {
+            private var tempo = LoomAudioRate()
+            var volume: Float = 1, pan: Float = 0, position = SIMD3<Float>.zero, usesHRTF = false
+            var rate: Float {
+                get { tempo.heard }
+                set { tempo.change(to: newValue) }
+            }
+            let isPlaying = true, isAttached = true, bufferBytes = 0
+            func load(_ clip: LoomAudioClip, loop: Bool, from offset: Double) { tempo.start(loop: loop) }
+            func play() {}
+            func pause() {}
+            func stop() {}
+            func service() {}
+        }
+        final class Driver: LoomAudioDriver, LoomAudioGraph {
+            let failed = false, isRunning = true
+            var reconfigured: (() -> Void)?, resumed: (() -> Void)?
+            func makeGraph() -> LoomAudioGraph { self }
+            func start() -> Bool { true }
+            func pause() {}
+            func stop() {}
+            func isRendering() -> Bool { true }
+            func renderOffline(_ frames: Int) -> Int? { frames }
+            func attach() {}
+            func detach() {}
+            func setVolumes(master: Float, effects: Float, music: Float) {}
+            func setDistance(_ distance: LoomAudioDistance) {}
+            func setListener(_ listener: LoomAudioListener) {}
+            func makePlayer(_ kind: LoomAudioVoiceKind) -> LoomAudioPlayer { Limited() }
+        }
+        let engine = LoomAudioEngine(offline: true, driver: Driver())
+        let session = LoomAudioSession(engine: engine)
+        defer { session.close() }
+        for (start, change, end) in [(1.5, 4, 0.5), (1.5, 1, 1), (3, 4, 0.25), (3, 0.5, 1), (0.25, 1, 1), (0.5, 0.25, 2)] as [(Float, Float, Double)] {
+            session.play(clip(48000), key: "shot", pitch: start, pitched: true)
+            XCTAssertEqual(session.voices[0].ends - engine.now, 1 / Double(start) + 0.05, accuracy: 1e-6)
+            session.set(key: "shot", volume: nil, pitch: change)
+            XCTAssertEqual(session.voices[0].ends - engine.now, end + 0.05, accuracy: 1e-6, "from \(start) to \(change)")
+            session.stopAll(fade: 0)
+        }
+    }
+
     func testAStreamHasNoGapsAndNeverRefillsABufferThatStillPlays() {
         for round in 0..<200 {
             let loop = round % 2 == 0, length = Int.random(in: 1...900), chunk = Int.random(in: 20...80), slots = Int.random(in: 2...4)

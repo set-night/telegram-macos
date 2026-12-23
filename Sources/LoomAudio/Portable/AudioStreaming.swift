@@ -22,6 +22,22 @@ struct LoomAudioCursor {
     }
 }
 
+struct LoomAudioRate {
+    static let nodeLimits: ClosedRange<Float> = 0.5...2
+    private var wanted: Float = 1
+    private(set) var stream: Float = 1
+
+    var node: Float { clamp(wanted / stream, Self.nodeLimits.lowerBound, Self.nodeLimits.upperBound) }
+    var heard: Float { stream * node }
+
+    mutating func change(to rate: Float) { wanted = rate }
+
+    mutating func start(loop: Bool) {
+        stream = 1
+        if !loop, !Self.nodeLimits.contains(wanted) { stream = wanted > 1 ? Self.nodeLimits.upperBound : Self.nodeLimits.lowerBound }
+    }
+}
+
 struct LoomAudioRing {
     private(set) var isEnded = true
     private(set) var ticket = 0

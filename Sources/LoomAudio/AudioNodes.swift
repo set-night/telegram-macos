@@ -212,6 +212,7 @@ final class LoomAudioNodePlayer: LoomAudioPlayer {
     let node = AVAudioPlayerNode()
     private let kind: LoomAudioVoiceKind
     private let stream: LoomAudioStream
+    private var tempo = LoomAudioRate()
 
     init(_ kind: LoomAudioVoiceKind, format: AVAudioFormat, offline: Bool) {
         self.kind = kind
@@ -229,8 +230,11 @@ final class LoomAudioNodePlayer: LoomAudioPlayer {
     }
 
     var rate: Float {
-        get { node.rate }
-        set { node.rate = newValue }
+        get { tempo.heard }
+        set {
+            tempo.change(to: newValue)
+            node.rate = tempo.node
+        }
     }
 
     var position = SIMD3<Float>(0, 0, 0) {
@@ -248,7 +252,12 @@ final class LoomAudioNodePlayer: LoomAudioPlayer {
     var isAttached: Bool { node.engine != nil }
     var bufferBytes: Int { stream.bufferBytes }
 
-    func load(_ clip: LoomAudioClip, loop: Bool, from offset: Double) { stream.start(clip, loop: loop, from: offset) }
+    func load(_ clip: LoomAudioClip, loop: Bool, from offset: Double) {
+        tempo.start(loop: loop)
+        if kind == .spatial { node.rate = tempo.node }
+        stream.start(clip, loop: loop, from: offset, speed: Double(tempo.stream))
+    }
+
     func play() { node.play() }
     func pause() { node.pause() }
     func stop() { stream.stop() }
@@ -319,11 +328,11 @@ final class LoomAudioStream {
         if offline { work() } else { Self.queue.sync(execute: work) }
     }
 
-    func start(_ clip: LoomAudioClip, loop: Bool, from offset: Double = 0) {
+    func start(_ clip: LoomAudioClip, loop: Bool, from offset: Double, speed: Double) {
         serial { ring.expireTickets() }
         player.stop()
         serial {
-            prepare(for: clip)
+            prepare(for: clip, rate: Double(clip.sourceRate) * speed)
             cursor = LoomAudioCursor(clip, loop: loop, from: offset)
             ring.start(slots: buffers.count)
             for slot in buffers.indices { schedule(slot) }
@@ -349,17 +358,17 @@ final class LoomAudioStream {
         schedule(slot)
     }
 
-    private func prepare(for clip: LoomAudioClip) {
+    private func prepare(for clip: LoomAudioClip, rate: Double) {
         if buffers.isEmpty {
             for _ in 0..<Self.slots {
                 if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.chunkFrames) { buffers.append(buffer) }
             }
         }
-        if let converter, let input, Int(converter.inputFormat.sampleRate) == clip.sourceRate, Int(input.format.channelCount) == clip.channels {
+        if let converter, let input, converter.inputFormat.sampleRate == rate, Int(input.format.channelCount) == clip.channels {
             converter.reset()
             return
         }
-        guard let source = AVAudioFormat(standardFormatWithSampleRate: Double(clip.sourceRate), channels: AVAudioChannelCount(clip.channels)),
+        guard let source = AVAudioFormat(standardFormatWithSampleRate: rate, channels: AVAudioChannelCount(clip.channels)),
               let made = AVAudioConverter(from: source, to: format),
               let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: Self.chunkFrames) else {
             converter = nil
