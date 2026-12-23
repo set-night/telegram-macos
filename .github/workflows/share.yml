@@ -1,0 +1,46 @@
+name: Shares
+on:
+  push:
+    branches: ['ci/loom-linux-c2-share-main2']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2t64 libfontconfig1 libwayland-client0 libx11-xcb1 libxcb-randr0 libxcb-xfixes0 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers xvfb binutils linux-tools-common
+          sudo apt-get install -y "linux-tools-$(uname -r)" || sudo apt-get install -y linux-tools-azure || sudo apt-get install -y linux-tools-generic
+          uname -r; find /usr/lib -path '*linux*tools*' -name perf
+      - uses: actions/download-artifact@v4
+        with:
+          name: programs
+          path: programs
+          run-id: 51290588965
+          github-token: ${{ github.token }}
+      - name: Measure
+        timeout-minutes: 70
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: 2
+          SCENES: 'chat-albums-loading chat-context-menu chat-emoji-wall chat-fling-live chat-glass-chrome chat-history-prepend chatlist-animated-rows chatlist-folders chatlist-hover-sweep chatlist-live chatlist-reorder chat-rich-text chat-selection chat-stream-burst emoji-picker-fling emoji-search-morph everything-window gift-grid-live media-grid-fling media-grid-zoom media-viewer-morph modal-over-list nested-cards player-morph-glass profile-parallax push-while-streaming search-results-fling search-typing sidebar-drag-reflow sticker-grid-fling stories-collapse theme-switch voice-playback window-resize'
+        run: |
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 kernel.perf_event_max_sample_rate=100000
+          mkdir -p result
+          sudo -E env "PATH=$PATH" xvfb-run -a -s "-screen 0 2560x1600x24" python3 -B .github/share.py
+          sudo chown -R "$(id -u)" result
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shares-${{ matrix.shard }}
+          path: result
+          retention-days: 3
