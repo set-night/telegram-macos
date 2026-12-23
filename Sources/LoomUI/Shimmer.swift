@@ -260,3 +260,104 @@ enum LoomShimmer {
         if host.mask is LoomShimmerCornerMask { host.mask = nil }
     }
 }
+
+final class LoomShimmerMask: CAGradientLayer {
+    static let animationKey = "textShimmer"
+
+    override init() {
+        super.init()
+        colors = [LoomTheme.rgb(0, LoomTextShimmer.rest), LoomTheme.rgb(0), LoomTheme.rgb(0, LoomTextShimmer.rest)]
+        startPoint = CGPoint(x: 0, y: 0.5)
+        endPoint = CGPoint(x: 1, y: 0.5)
+        locations = [0, 0.15, 0.3]
+    }
+
+    override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+
+    func startIfNeeded() {
+        guard animation(forKey: LoomShimmerMask.animationKey) == nil else { return }
+        let a = CABasicAnimation(keyPath: "locations")
+        a.fromValue = [-0.6, -0.3, 0.0]
+        a.toValue = [1.0, 1.3, 1.6]
+        a.duration = LoomTextShimmer.duration
+        a.repeatCount = .infinity
+        a.isRemovedOnCompletion = false
+        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        add(a, forKey: LoomShimmerMask.animationKey)
+    }
+}
+
+public extension LoomView {
+    func setTextShimmering(_ enabled: Bool) {
+        guard let layer else { return }
+        if enabled {
+            let mask = (layer.mask as? LoomShimmerMask) ?? LoomShimmerMask()
+            let bounds = layer.bounds.insetBy(dx: -TextLayer.outset.width, dy: -TextLayer.outset.height)
+            if mask.frame != bounds { mask.frame = bounds }
+            if layer.mask !== mask { layer.mask = mask }
+            mask.startIfNeeded()
+        } else if layer.mask is LoomShimmerMask {
+            layer.mask = nil
+        }
+    }
+}
+
+final class LoomPendingMask: CAGradientLayer {
+    static let animationKey = "pendingShimmer"
+
+    override init() {
+        super.init()
+        colors = [LoomTheme.rgb(0), LoomTheme.rgb(0, 0.3), LoomTheme.rgb(0)]
+        startPoint = CGPoint(x: 0, y: 0.5)
+        endPoint = CGPoint(x: 1, y: 0.5)
+    }
+
+    override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+
+    private static func timing(_ curve: LoomPendingSweep.Curve) -> CAMediaTimingFunctionName {
+        switch curve {
+        case .linear: return .linear
+        case .easeOut: return .easeOut
+        case .easeInOut: return .easeInEaseOut
+        }
+    }
+
+    private var sweep: LoomPendingSweep?
+
+    func update(_ host: CGRect, sweep: LoomPendingSweep = LoomPendingSweep()) {
+        let band = max(1, sweep.band)
+        let travel = host.width + band
+        let width = host.width + 2 * travel
+        let bounds = CGRect(x: 0, y: 0, width: width, height: host.height)
+        let position = CGPoint(x: host.minX - band / 2, y: host.minY + host.height / 2)
+        guard self.bounds != bounds || self.position != position || self.sweep != sweep || animation(forKey: LoomPendingMask.animationKey) == nil else { return }
+        self.sweep = sweep
+        colors = [LoomTheme.rgb(0), LoomTheme.rgb(0, sweep.middle), LoomTheme.rgb(0)]
+        let dip = width > 0 ? band / 2 / width : 0
+        locations = [NSNumber(value: Double(0.5 - dip)), 0.5, NSNumber(value: Double(0.5 + dip))]
+        self.bounds = bounds
+        self.position = position
+        removeAnimation(forKey: LoomPendingMask.animationKey)
+        let a = CABasicAnimation(keyPath: "position.x")
+        a.fromValue = 0.0
+        a.toValue = host.width + band
+        a.isAdditive = true
+        a.duration = sweep.duration
+        a.repeatCount = .infinity
+        a.isRemovedOnCompletion = false
+        a.timingFunction = CAMediaTimingFunction(name: Self.timing(sweep.curve))
+        add(a, forKey: LoomPendingMask.animationKey)
+    }
+}

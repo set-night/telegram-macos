@@ -466,10 +466,8 @@ final class Painter {
         var radii = radii
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
         if e.kind == .searchField, radii.isZero { radii = Radii(Double(bounds.height) / 2) }
-        if case let .record(r) = s.shadowStyle {
-            let radius = r["radius"]?.asDouble ?? 6
-            let ink = palette.ink(r["color"].flatMap { ColorRef($0) }, "black").faded(r["opacity"]?.asDouble ?? 0.18)
-            c.shadow(bounds, radii, dx: r["x"]?.asDouble ?? 0, dy: r["y"]?.asDouble ?? radius / 3, blur: radius, ink)
+        if let shadow = LoomDropShadow(s.shadowStyle) {
+            c.shadow(bounds, radii, dx: shadow.x, dy: shadow.y, blur: shadow.radius, palette.ink(shadow.color, "black").faded(shadow.opacity))
         } else if s.shadow > 0 {
             c.shadow(bounds, radii, dx: 0, dy: Double(s.shadow) / 3, blur: Double(s.shadow), Ink(0, 0, 0, 0.18))
         }
@@ -513,8 +511,8 @@ final class Painter {
             return nil
         }
         if e.kind == .rect, fill(shader, e, c, bounds, radii, in: visible) { again(1.0 / 60) }
-        let sides = s.borderSides.fields
-        let border = sides == nil && e.kind != .segments ? shown?.border ?? Double(s.borderWidth) : 0
+        let edges = LoomBorderEdges.rects(s.borderSides, in: bounds.size)
+        let border = edges == nil && e.kind != .segments ? shown?.border ?? Double(s.borderWidth) : 0
         let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
         if let look {
             glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
@@ -526,18 +524,14 @@ final class Painter {
         } else {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
-        guard let sides else {
+        guard let edges else {
             guard border > 0 else { return nil }
             let dash = (s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? s.dash.fields?["value"]?.asList ?? []).compactMap(\.asDouble)
             return { c.fill(bounds, radii, nil, border: border, borderInk: edge, dash: dash) }
         }
         let line = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
-        func side(_ name: String) -> CGFloat { CGFloat(max(0, sides[name]?.asDouble ?? 0)) }
         let paintSides: (Canvas) -> Void = { canvas in
-            canvas.fill(CGRect(x: 0, y: 0, width: bounds.width, height: side("top")), line)
-            canvas.fill(CGRect(x: 0, y: bounds.height - side("bottom"), width: bounds.width, height: side("bottom")), line)
-            canvas.fill(CGRect(x: 0, y: 0, width: side("leading"), height: bounds.height), line)
-            canvas.fill(CGRect(x: bounds.width - side("trailing"), y: 0, width: side("trailing"), height: bounds.height), line)
+            for edge in edges { canvas.fill(edge, line) }
         }
         return {
             if !radii.isZero, e.style.clip {
