@@ -22,6 +22,7 @@ final class GlideTests: XCTestCase {
     }
 
     private func flick(_ screen: Screen, dx: Double = 0, dy: Double = 0) -> Bool {
+        screen.touch()
         for _ in 0..<4 {
             now += 0.01
             _ = screen.scroll(point, dx: dx / 4, dy: dy / 4, precise: true)
@@ -155,6 +156,21 @@ final class GlideTests: XCTestCase {
             screen.frame(size, scale: 1, time: now)
             XCTAssertEqual(events, page)
         }
+    }
+
+    func testMomentumAfterAPageTurnStaysOnThePage() throws {
+        let screen = try open("""
+        state page = 0
+        Pager(selection: $page) { Rect()\nRect()\nRect() }.frame(width: 200, height: 200).onChange { emit("page", newValue) }
+        """)
+        XCTAssertTrue(flick(screen, dx: -30))
+        for _ in 0..<30 {
+            now += 1.0 / 60
+            _ = screen.scroll(point, dx: -8, dy: 0, precise: true)
+        }
+        XCTAssertEqual(events, ["page 1"])
+        XCTAssertTrue(flick(screen, dx: -30))
+        XCTAssertEqual(events, ["page 1", "page 2"])
     }
 
     func testReducedMotionHasNoGlide() throws {
