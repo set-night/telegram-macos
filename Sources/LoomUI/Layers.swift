@@ -2695,7 +2695,7 @@ final class ImageLayer: LoomLayer {
         }
     }
 
-    static func clips(_ mode: String) -> Bool { mode == "center" || mode == "fill" || mode == "aspectFill" }
+    static func clips(_ mode: String) -> Bool { LoomImageTransform.clips(mode) }
 
     static func options(_ e: Element) -> LoomImageOptions {
         let s = e.style
@@ -3874,7 +3874,7 @@ final class ScrollLayer: LoomLayer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
-            if bendsBottom, let bend = LoomScrollBend() {
+            if bendsBottom, let bend = LoomScrollBend(portal: LoomLensRuntime.portalType) {
                 self.bend = bend
                 insertSublayer(bend.clip, below: indicator)
                 insertSublayer(bend.edge, below: indicator)

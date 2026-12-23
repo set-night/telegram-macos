@@ -46,7 +46,7 @@ let package = Package(
         .target(name: "LoomSIMD", dependencies: ["LoomPortableSIMD"]),
         .target(name: "LoomGeometry"),
         .target(name: "LoomCoreAnimation", dependencies: ["LoomGeometry"]),
-        .target(name: "LoomCoreAnimationCA", dependencies: ["LoomCoreAnimation"]),
+        .target(name: "LoomCoreAnimationCA", dependencies: ["LoomCoreAnimation", "LoomCore"]),
         .target(name: "LoomAtomic"),
         .target(name: "LoomGame", dependencies: ["LoomSIMD"]),
         .target(name: "LoomTiledImport", dependencies: ["LoomSIMD", "LoomGame", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),
@@ -118,11 +118,14 @@ if portableOnly {
     let linuxTargets: Set<String> = []
     #endif
     let portableTargets = linuxTargets.union(["LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomTiledImport", "LoomCore", "LoomCompiler", "LoomBenchScenes", "loom-plans", "LoomPlans", "LoomLayoutPlans"])
-    package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" }
-    package.targets.append(.target(name: "LoomUI", dependencies: ["LoomCore", "LoomLayoutPlans"], path: "Sources/LoomUI/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
+package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" }
+    package.targets.append(.target(name: "LoomUI", dependencies: ["LoomCore", "LoomGeometry", "LoomLayoutPlans"], path: "Sources/LoomUI/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
     package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore"], path: "Sources/LoomTools/Portable"))
     package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomGame", "LoomModelPayload", "LoomPortableSIMD", "LoomSIMD"]))
     package.products = package.products.filter { portableTargets.contains($0.name) }
+    package.targets.append(.target(name: "LoomNavigation", path: "Sources/LoomNavigation/Portable",
+                                   sources: ["HorizontalScrollConsumer.swift", "SwipeTracker.swift"]))
+    package.products.append(.library(name: "LoomNavigation", targets: ["LoomNavigation"]))
     #if os(Linux)
     package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")
     package.targets.first { $0.name == "LoomTiledImport" }?.dependencies.append("LoomZlib")
@@ -131,3 +134,5 @@ if portableOnly {
                                        exclude: ["AssetPagingTests.swift", "AssetServiceTests.swift", "CMSSignerRecordTests.swift"]))
     #endif
 }
+
+package.targets.append(.testTarget(name: "LoomNavigationTests", dependencies: ["LoomNavigation"]))

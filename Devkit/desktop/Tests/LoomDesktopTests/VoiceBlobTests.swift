@@ -11,7 +11,7 @@ final class VoiceBlobTests: XCTestCase {
         let type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
         let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack(spacing: 0) { \(body) }"), state: [:], measurer: type, environment: try Environment(nil), libraries: .standard, trust: .app,
                                         visibleRowsOnly: true, imageSizes: { images.size($0) })
-        let painter = Painter(type: type, images: images)
+        let painter = Painter(type: type, images: images, document: session.runtime.document)
         painter.reducesMotion = reduceMotion
         return times.map { time in
             painter.time = time
@@ -62,5 +62,13 @@ final class VoiceBlobTests: XCTestCase {
         let red = try shot(blob("level: 1, animated: true") + ".color(\"#ff0000\")")
         XCTAssertNotEqual(red, empty)
         XCTAssertNotEqual(red, try shot(blob("level: 1, animated: true") + ".color(\"#0000ff\")"))
+    }
+
+    func testSilentWavesAndFixedCirclesDoNotScheduleFrames() throws {
+        let silent = blob("level: 0, animated: true, blobs: [[0, 0], [0, 1], [0, 1]]")
+        let fixed = blob("level: 1, animated: true, blobs: [[0.5, 0.5], [0, 0], [0, 0]]")
+        XCTAssertEqual(try wakes(silent, at: [0, 1, 60]), [nil, nil, nil])
+        XCTAssertEqual(try wakes(fixed, at: [0, 0.5, 3]), [nil, nil, nil])
+        XCTAssertEqual(try wakes(blob("level: 0, animated: true"), at: [0, 1]), [VoiceBlob.frame, VoiceBlob.frame])
     }
 }
