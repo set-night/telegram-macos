@@ -91,6 +91,8 @@ typedef struct {
 } LoomLabelMask;
 bool loom_glass_supported(void);
 bool loom_glass(LoomGlassProgram program);
+void loom_round_push(float x, float y, float w, float h, float tl, float tr, float br, float bl);
+void loom_round_pop(void);
 LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, float scale, float x, float y, bool light);
 bool loom_label_mask_read(LoomMaskBuffer pixels);
 static inline bool loom_glass_paint(const uint8_t *_Nonnull data, size_t length) {

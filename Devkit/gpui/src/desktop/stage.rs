@@ -5,7 +5,9 @@ use super::{
     backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern},
     glass::{Glass, loom_glass_supported},
-    media, shader, text,
+    media,
+    rounding::{self, Round},
+    shader, text,
 };
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
@@ -55,7 +57,7 @@ enum Shape {
     Path(Outline, Fill),
     Text(u32, u32, f32, f32, f32, f32, Option<Hsla>),
     Image(media::Draw),
-    Glass(Glass),
+    Glass(Glass, Vec<Round>),
     Blend(Blend, Bounds<Pixels>, Corners<Pixels>, Fill),
     Pattern(Box<Pattern>),
     Backdrop(Box<Backdrop>),
@@ -109,6 +111,7 @@ struct Stage {
     oversized_cap: usize,
     low_frames: u8,
     clips: Vec<Bounds<Pixels>>,
+    rounds: Vec<Round>,
     stops: Vec<Stop>,
     angle: f32,
     steps: Vec<Step>,
@@ -182,6 +185,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         }
         s.clips.clear();
         s.clips.push(viewport);
+        s.rounds.clear();
         s.stops.clear();
         s.angle = 0.;
         s.steps.clear();
@@ -588,7 +592,7 @@ impl Shape {
                 }
             }
             Shape::Image(draw) => draw.paint(window),
-            Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
+            Shape::Glass(glass, rounds) => window.paint_backdrop_effect(rounding::cut(&glass.effect, rounds, window.scale_factor())),
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
             Shape::Blend(blend, bounds, radii, fill) => {
@@ -641,7 +645,11 @@ pub fn pattern(pattern: Pattern) {
 }
 
 pub fn glass(glass: Glass) {
-    stage(|s| s.push(None, Shape::Glass(glass)));
+    stage(|s| s.push(None, Shape::Glass(glass, s.rounds.clone())));
+}
+
+pub fn rounds(f: impl FnOnce(&mut Vec<Round>)) {
+    stage(|s| f(&mut s.rounds));
 }
 
 #[ffi_export]

@@ -41,6 +41,7 @@ mod notify_icon;
 mod player;
 #[cfg(target_os = "linux")]
 mod portal;
+mod rounding;
 mod scroll;
 mod shader;
 mod shield;

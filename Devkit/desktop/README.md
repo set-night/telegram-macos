@@ -20,7 +20,7 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 `.glass(...)`, `glassGroup`, `Segments(glassSize:)` and the lenses of `Toggle` and `StepSlider` are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws the flat panel. `--verbose` prints the choice. The demo is `demo/glass.loom`.
 
-Not drawn: `contentLensing` (the children are drawn as they are), and the rounded clips of ancestors (glass is cut by their rectangle). Glass under a transform other than a translation or a `pressScale` is the flat panel.
+Not drawn: `contentLensing` (the children are drawn as they are). Glass under a transform other than a translation or a `pressScale` is the flat panel.
 
 ## Wallpaper
 

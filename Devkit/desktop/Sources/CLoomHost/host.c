@@ -6,6 +6,8 @@ void loom_cursor(uint32_t kind) { }
 void loom_blend(uint32_t mode, bool linear) { }
 bool loom_glass_supported(void) { return 0; }
 bool loom_glass(LoomGlassProgram program) { return 0; }
+void loom_round_push(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }
+void loom_round_pop(void) { }
 LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, float scale, float x, float y, bool light) { return (LoomLabelMask){0}; }
 bool loom_label_mask_read(LoomMaskBuffer pixels) { return 0; }
 void loom_shader_argument(float x, float y, float z, float w) { }

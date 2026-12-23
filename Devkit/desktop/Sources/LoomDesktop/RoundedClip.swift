@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 
 struct RoundedClip {
@@ -77,5 +78,16 @@ struct RoundedClip {
             return left <= 0 ? 0 : radius - (radius * radius - left * left).squareRoot()
         }
         return max(arc(top, y - r.minY), arc(bottom, r.maxY - y))
+    }
+}
+
+extension Canvas {
+    func cuttingGlass(_ draw: () -> Void) {
+        guard let clip = clips.last else { return draw() }
+        func point(_ v: CGFloat) -> Float { Float(Double(v) / scale) }
+        let r = clip.rect, c = clip.radii.map { $0 / scale }
+        loom_round_push(point(r.minX), point(r.minY), point(r.width), point(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl))
+        draw()
+        loom_round_pop()
     }
 }

@@ -474,7 +474,7 @@ struct Canvas {
             let round = pixels(area)
             var inner = self
             inner.clips = rounding(rect, radii)
-            return masked(round) { body(inner) }
+            return masked(round) { inner.cuttingGlass { body(inner) } }
         }
         loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
         body(self)
