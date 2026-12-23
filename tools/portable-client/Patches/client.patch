@@ -395,8 +395,15 @@
      private func slide(_ e: Element, _ p: CGPoint) {
          guard !e.style.disabled else { return }
          guard let local = window(e).inverse?.apply(p) else { return }
-@@ -758,6 +810,10 @@
+@@ -756,8 +808,17 @@
+         return true
+     }
  
++    func refill(_ key: String) {
++        guard let field = painter.field, field.element === input(key), field.sync() else { return }
++        edited(field) { $0.place($0.length) }
++    }
++
      func draw(_ art: @escaping (String, Canvas, CGRect) -> Bool) { painter.art = art }
  
 +    func portrait(_ title: String, _ canvas: Canvas, _ rect: CGRect) { painter.portrait(title, canvas, rect) }
@@ -406,7 +413,7 @@
      private func settle(_ field: Field) {
          if field.edit.marked != nil { edited(field) { $0.unmark() } }
      }
-@@ -930,6 +986,8 @@
+@@ -930,6 +991,8 @@
  
      var editing: Bool { painter.field?.element != nil || nested.values.contains(where: \.editing) }
  
@@ -415,7 +422,7 @@
      func show(_ values: [String: Value]) {
          updates.merge(values) { $1 }
          loom_host_redraw()
-@@ -973,7 +1031,7 @@
+@@ -973,7 +1036,7 @@
          switch name {
          case "enter":
              if e.kind == .codeField || !e.style.secretField.isEmpty { return submit(e, edit.text) }

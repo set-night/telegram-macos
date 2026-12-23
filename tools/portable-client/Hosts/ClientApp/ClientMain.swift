@@ -1,5 +1,6 @@
 import CLoomHost
 import ClientDownloads
+import ClientPlatform
 import ClientSession
 import ClientUploads
 import Foundation
@@ -10,10 +11,19 @@ import TelegramCore
 
 final class ClientMain {
     private struct Draft {
-        var text = ""
-        var reply: MessageId?
-        var edit: MessageId?
+        var stored = ClientDraft()
+        var reply: Message?
+        var edit: Message?
+        var change = ""
         var forward: [MessageId] = []
+
+        var shown: String { edit == nil ? stored.text : change }
+
+        mutating func type(_ text: String) {
+            guard edit == nil else { return change = text }
+            stored.entities = ClientMain.carried(stored.entities, from: stored.text, to: text)
+            stored.text = text
+        }
     }
 
     let account: Account
@@ -29,6 +39,10 @@ final class ClientMain {
     private(set) var history: ClientHistory?
     private var header = ClientChatHeader()
     private var drafts: [PeerId: Draft] = [:]
+    private let store: ClientDrafts
+    private var pause: ClientTimer?
+    private var isShowing = false
+    private let replying = MetaDisposable()
     private var forwarding: [MessageId] = []
     private var limits = EngineConfiguration.UserLimits.defaultValue
     private let attachments: Attachments
@@ -42,6 +56,7 @@ final class ClientMain {
         self.app = app
         self.account = account
         engine = TelegramEngine(account: account)
+        store = ClientDrafts(account, engine: engine)
         labels = ClientLabels(app.strings, account: account.peerId)
         menus = ClientMenus(app)
         let pictures = ClientPictures(account)
@@ -69,6 +84,7 @@ final class ClientMain {
 
     deinit {
         resolving.dispose()
+        replying.dispose()
         facts.dispose()
         limiting.dispose()
     }
@@ -79,6 +95,39 @@ final class ClientMain {
         guard let peerId else { return }
         change(&drafts[peerId, default: Draft()])
         showQuote()
+        pause = ClientTimer(1, repeats: false) { [weak self] in self?.keepDraft() }
+    }
+
+    private func keepDraft() {
+        pause = nil
+        if let peerId, let draft = drafts[peerId] { store.write(peerId, draft.stored) }
+    }
+
+    private func receive(_ peerId: PeerId, _ old: ClientDraft, _ new: ClientDraft) {
+        var mine = drafts[peerId] ?? Draft()
+        guard mine.stored == old || (mine.stored.isEmpty && old.isEmpty) else { return }
+        (mine.stored, mine.reply) = (new, nil)
+        drafts[peerId] = mine
+        guard peerId == self.peerId else { return }
+        showDraft()
+        showQuote()
+        guard let id = new.reply?.messageId else { return replying.set(nil) }
+        replying.set((engine.messages.getMessagesLoadIfNecessary([id]) |> deliverOnMainQueue).start(next: { [weak self] found in
+            guard let self, case let .result(messages) = found, let message = messages.first, self.drafts[peerId]?.stored.reply?.messageId == id else { return }
+            self.drafts[peerId]?.reply = message
+            if peerId == self.peerId { self.showQuote() }
+        }))
+    }
+
+    func settled() { isShowing = false }
+
+    func finish() {
+        keepDraft()
+        let end = Date().addingTimeInterval(2)
+        while store.isWriting, Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            client_main_queue_drain()
+        }
     }
 
     func open(_ peerId: PeerId, message: MessageId? = nil) {
@@ -89,6 +138,7 @@ final class ClientMain {
         }
         pages.clear()
         if history?.peerId != peerId {
+            keepDraft()
             history?.type(false)
             media.stop()
             do {
@@ -97,8 +147,9 @@ final class ClientMain {
                 history = made
                 app.place(made.screen, "history")
                 chats?.select(peerId)
-                app.show(["draft": .string(drafts[peerId]?.text ?? "")])
+                showDraft()
                 showFiles()
+                store.watch(peerId) { [weak self] in self?.receive(peerId, $0, $1) }
             } catch {
                 Log.warn("\(error)")
                 return
@@ -112,9 +163,9 @@ final class ClientMain {
     private func showQuote() {
         guard let peerId, let draft = drafts[peerId] else { return app.show(["quote": .null]) }
         func shown(_ title: String, _ text: String, _ icon: String) { app.show(["quote": ["title": .string(title), "text": .string(text.replacingOccurrences(of: "\n", with: " ")), "icon": .string(icon), "forward": .bool(!draft.forward.isEmpty), "edit": .bool(draft.edit != nil)]]) }
-        if let id = draft.edit {
-            shown(labels.text("Chat.Input.Accessory.EditMessage"), history?.message(id).map(labels.preview) ?? draft.text, "theme:Icon_EditImageFontArrow:accent")
-        } else if let id = draft.reply, let message = history?.message(id) {
+        if let message = draft.edit {
+            shown(labels.text("Chat.Input.Accessory.EditMessage"), labels.preview(message), "theme:Icon_EditImageFontArrow:accent")
+        } else if let message = draft.reply {
             shown(labels.person(message.author), labels.preview(message), "theme:Icon_RichText_QuoteOpen:accent")
         } else if !draft.forward.isEmpty {
             shown(labels.text("Message.Context.Forward"), labels.text("Messages.ForwardHeader"), "theme:Icon_MessageActionPanelForward:accent")
@@ -176,19 +227,22 @@ final class ClientMain {
     func handle(_ name: String, _ arguments: [Value]) -> Bool {
         let value = arguments.first?.asString ?? ""
         switch name {
-        case "send": submit(value)
+        case "send": if !isShowing { submit(value) }
         case "search": find(value)
         case "searchClosed": search = nil
         case "attach": attach()
         case "dropped": attach((arguments.first?.asList ?? []).compactMap { $0.asString.map { URL(fileURLWithPath: $0) } })
         case "fileRemoved": if let peerId, let id = Int64(value) { attachments.remove(id, from: peerId) }
         case "typing":
-            draft { $0.text = value }
+            guard !isShowing else { break }
+            draft { $0.type(value) }
             history?.type(!value.isEmpty)
         case "quoteClosed":
-            let editing = peerId.flatMap { drafts[$0]?.edit } != nil
-            draft { ($0.reply, $0.edit, $0.forward) = (nil, nil, []) }
-            if editing { setDraft("") }
+            draft {
+                if $0.edit == nil { ($0.reply, $0.stored.reply) = (nil, nil) }
+                ($0.edit, $0.forward) = (nil, [])
+            }
+            showDraft()
         case "forwardClosed":
             forwarding = []
             app.show(["forwarding": ""])
@@ -221,31 +275,34 @@ final class ClientMain {
         app.show(["searching": false, "search": ""])
     }
 
-    private func setDraft(_ text: String) {
-        draft { $0.text = text }
-        app.show(["draft": .string(text)])
+    private func showDraft() {
+        isShowing = true
+        app.show(["draft": .string(peerId.flatMap { drafts[$0]?.shown } ?? "")])
     }
 
     private func submit(_ text: String) {
         guard let history, let peerId else { return }
         let draft = drafts[peerId] ?? Draft()
-        if let id = draft.edit {
-            guard !text.isEmpty, let message = history.message(id) else { return app.show(["draft": .string(text)]) }
+        if let message = draft.edit {
+            guard !text.isEmpty else { return showDraft() }
             let entities = Self.carried(message.textEntitiesAttribute?.entities ?? [], from: message.text, to: text)
-            let _ = (engine.messages.requestEditMessage(messageId: id, text: text, media: .keep, entities: entities.isEmpty ? nil : TextEntitiesMessageAttribute(entities: entities), richText: nil, inlineStickers: [:])
+            let _ = (engine.messages.requestEditMessage(messageId: message.id, text: text, media: .keep, entities: entities.isEmpty ? nil : TextEntitiesMessageAttribute(entities: entities), richText: nil, inlineStickers: [:])
                 |> deliverOnMainQueue).start(error: { [weak self] _ in self?.failed() })
         } else {
             if let obstacle = obstacle(text, peerId) {
-                app.show(["draft": .string(text)])
+                showDraft()
                 return app.ask(ClientDialog(text: obstacle, single: true)) { _ in }
             }
-            guard let files = attachments.take(peerId) else { return app.show(["draft": .string(text)]) }
-            if !files.isEmpty { history.send(Attachments.messages(files, caption: text, reply: draft.reply)) } else if !text.isEmpty { history.send(text, reply: draft.reply) }
+            guard let files = attachments.take(peerId) else { return showDraft() }
+            let entities = Self.carried(draft.stored.entities, from: draft.stored.text, to: text)
+            if !files.isEmpty { history.send(Attachments.messages(files, caption: text, entities: entities, reply: draft.stored.reply)) } else if !text.isEmpty { history.send(text, entities, reply: draft.stored.reply) }
             if !draft.forward.isEmpty { history.forward(draft.forward) }
         }
-        drafts[peerId] = nil
+        drafts[peerId] = draft.edit == nil ? Draft() : Draft(stored: draft.stored, reply: draft.reply)
         history.type(false)
-        app.show(["draft": "", "quote": .null])
+        keepDraft()
+        showDraft()
+        showQuote()
     }
 
     static func carried(_ entities: [MessageTextEntity], from old: String, to new: String) -> [MessageTextEntity] {
@@ -354,7 +411,8 @@ extension ClientMain: ClientHistoryDelegate {
         let id = message.id
         switch action {
         case "reply":
-            draft { ($0.reply, $0.edit) = (id, nil) }
+            draft { ($0.reply, $0.stored.reply, $0.edit) = (message, EngineMessageReplySubject(messageId: id, quote: nil, innerSubject: nil), nil) }
+            showDraft()
             app.focus("draft")
         case "copyLayout": _ = Screen.copy(message.text)
         case "copyLink":
@@ -362,8 +420,8 @@ extension ClientMain: ClientHistoryDelegate {
                 if let link { _ = Screen.copy(link) } else { self?.failed() }
             })
         case "edit":
-            draft { ($0.edit, $0.reply, $0.forward) = (id, nil, []) }
-            setDraft(message.text)
+            draft { ($0.edit, $0.change, $0.forward) = (message, message.text, []) }
+            showDraft()
             app.focus("draft")
         case "pin":
             let update: PinnedMessageUpdate = message.tags.contains(.pinned) ? .clear(id: id) : .pin(id: id, silent: true, forThisPeerOnlyIfPossible: false)

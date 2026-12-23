@@ -8,7 +8,7 @@ import XCTest
 
 final class SampleApp {
     private static let parts = [("modal", "modal-page"), ("page", "page"), ("settings", "settings")]
-    private static let logs: URL = {
+    static let logs: URL = {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("client-tests-logs")
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
