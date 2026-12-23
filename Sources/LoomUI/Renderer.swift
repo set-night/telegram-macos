@@ -146,7 +146,7 @@ final class Renderer {
             (layer as? RadialProgressLayer)?.reviveRotation()
         }
     }
-    var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
+    var materialPool = LoomMaterialPool<LoomMaterial>()
     let followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
     var windowInactive = false
     private(set) var animation: Double = 0

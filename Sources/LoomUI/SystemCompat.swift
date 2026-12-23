@@ -316,3 +316,123 @@ public final class LoomSystemHapticPerformer: LoomHapticPerformer {
 enum LoomApplicationActivity {
     static var isActive: Bool { NSApplication.shared.isActive }
 }
+
+enum LoomWindowActivity {
+    static let shared = LoomWindowActivityObserver<NSWindow, LoomView>(
+        windowOfView: { $0.window },
+        changes: [
+            NSWindow.didBecomeKeyNotification: .key,
+            NSWindow.didResignKeyNotification: .key,
+            NSWindow.didBecomeMainNotification: .main,
+            NSWindow.didResignMainNotification: .main,
+            NSApplication.didBecomeActiveNotification: .application,
+            NSApplication.didResignActiveNotification: .application,
+            NSWindow.didChangeOcclusionStateNotification: .occlusion
+        ]
+    ) { view, change in
+        switch change {
+        case .key:
+            view.windowKeyChanged()
+        case .main, .application:
+            view.syncWindowMaterials()
+        case .occlusion:
+            view.renderer.dustFrozen = view.freezesWindowParticles
+            guard LoomView.nativeEmojiPlayback || view.renderer.playsInBackgroundWindow else {
+                view.renderer.updateHostedVisibility()
+                return
+            }
+            view.refreshInlinePlayback()
+        }
+    }
+}
+
+extension LoomFont {
+    var hasItalicDescriptor: Bool { native.fontDescriptor.symbolicTraits.contains(.italic) }
+}
+
+extension LoomTheme {
+    static var genericRGB: CGColorSpace? { NSColorSpace.genericRGB.cgColorSpace }
+
+    public static func systemColors(dark: Bool) -> [String: CGColor] {
+        let named: [String: NSColor] = LoomThemeBackendPolicy.systemColors(
+            blue: .systemBlue, teal: .systemTeal, orange: .systemOrange, yellow: .systemYellow
+        )
+        var resolved: [String: CGColor] = [:]
+        func resolve() {
+            for (name, color) in named { resolved[name] = (color.usingColorSpace(.sRGB) ?? color).cgColor }
+        }
+        guard #available(macOS 10.14, *),
+              let appearance = NSAppearance(named: LoomThemeBackendPolicy.appearance(dark: dark, lightName: .aqua, darkName: .darkAqua)) else {
+            resolve()
+            return resolved
+        }
+        if #available(macOS 11.0, *) {
+            appearance.performAsCurrentDrawingAppearance(resolve)
+        } else {
+            let saved = NSAppearance.current
+            NSAppearance.current = appearance
+            resolve()
+            NSAppearance.current = saved
+        }
+        return resolved
+    }
+
+    static func brightness(_ c: CGColor, _ amount: CGFloat) -> CGColor? {
+        guard let color = NSColor(cgColor: c)?.usingColorSpace(.deviceRGB) else { return nil }
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        return NSColor(hue: hue, saturation: saturation,
+                       brightness: LoomThemeBackendPolicy.brightness(brightness, amount: amount), alpha: alpha).cgColor
+    }
+}
+
+public extension NSView {
+    func snapshotBitmap(in region: CGRect) -> NSBitmapImageRep? {
+        guard let rep = bitmapImageRepForCachingDisplay(in: region) else { return nil }
+        cacheDisplay(in: region, to: rep)
+        return rep
+    }
+
+    func snapshot(in region: CGRect) -> NSImage? {
+        guard let rep = snapshotBitmap(in: region) else { return nil }
+        let image = NSImage(size: region.size)
+        image.addRepresentation(rep)
+        return image
+    }
+
+    func snapshotLayers() -> CGImage? {
+        guard let layer else { return nil }
+        let scale = backingScaleFactor
+        let size = CGSize(width: (bounds.width * scale).rounded() / scale, height: (bounds.height * scale).rounded() / scale)
+        return LoomRaster.image(in: CGRect(origin: .zero, size: size), scale: scale) { context in
+            displayLayersForSnapshot()
+            layer.render(in: context)
+        }
+    }
+
+    private func displayLayersForSnapshot() {
+        layer?.setNeedsDisplay()
+        layer?.displayIfNeeded()
+        subviews.forEach { $0.displayLayersForSnapshot() }
+    }
+
+    var backingScaleFactor: CGFloat {
+        window == nil ? System.backingScale : convertToBacking(CGSize(width: 1, height: 1)).width
+    }
+
+    var background: CGColor {
+        get {
+            if let view = self as? LoomBackgroundColorView {
+                return view.backgroundColor
+            }
+            return layer?.backgroundColor ?? .white
+        }
+        set {
+            if let view = self as? LoomBackgroundColorView {
+                view.backgroundColor = newValue
+            } else {
+                layer?.backgroundColor = newValue
+            }
+        }
+    }
+}

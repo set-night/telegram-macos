@@ -60,7 +60,7 @@ final class LoomSpriteView: SKView {
         let tint = LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground
         let refs: [ColorRef?] = ramp.isEmpty ? [tint] : ramp.map { ColorRef($0) }
         let colors = e.style.image.hasSuffix(".sks") ? "" : String(describing: refs.map { theme.color($0, default: "white").components ?? [] })
-        let signature: Value = .list([LoomSurfaceValues.unplaced(v), .string(e.style.image), .bool(theme.isDark), .string(colors)])
+        let signature: Value = .list([LoomParticleOptions.unplaced(v), .string(e.style.image), .bool(theme.isDark), .string(colors)])
         if signature != self.signature {
             self.signature = signature
             build(e, theme: theme, limits: limits, scale: scale)
@@ -118,30 +118,28 @@ final class LoomSpriteView: SKView {
         } else {
             node = SKEmitterNode()
             func n(_ key: String, _ d: CGFloat) -> CGFloat { LoomSurfaceValues.number(v, key, default: d) }
-            let size = n("size", 8)
-            let imageName = LoomSurfaceValues.field(v, "image")?.text ?? name
-            let image = imageName.isEmpty ? Renderer.dot(size: size, scale: scale) : (theme.images?(imageName) ?? ImageLayer.render(imageName, size: CGSize(width: size, height: size), color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
-            if let image = image {
+            let cell = LoomParticleOptions(e).cell(v)
+            if let image = Renderer.particleImage(cell, theme: theme, scale: scale) {
                 let texture = SKTexture(cgImage: image)
                 node.particleTexture = texture
-                node.particleSize = CGSize(width: size, height: size)
+                node.particleSize = CGSize(width: cell.size, height: cell.size)
             }
-            node.particleBirthRate = n("birthRate", 10)
-            node.particleLifetime = n("lifetime", 2)
-            node.particleLifetimeRange = n("lifetimeRange", 0)
-            node.particleSpeed = n("velocity", 40)
-            node.particleSpeedRange = n("velocityRange", 0)
-            node.emissionAngle = -n("direction", -90) * .pi / 180
-            node.emissionAngleRange = n("emissionRange", 0) * .pi / 180
-            node.particleRotationSpeed = n("spin", 0) * .pi / 180
-            node.particleRotationRange = n("spinRange", 0) * .pi / 180
-            node.particleScale = n("scale", 1)
-            node.particleScaleRange = n("scaleRange", 0)
-            node.particleScaleSpeed = n("scaleSpeed", 0)
-            node.particleAlphaSpeed = n("alphaSpeed", 0)
-            node.particleAlphaRange = n("alphaRange", 0)
-            node.xAcceleration = n("xAcceleration", 0)
-            node.yAcceleration = -n("yAcceleration", 0)
+            node.particleBirthRate = cell.birthRate
+            node.particleLifetime = cell.lifetime
+            node.particleLifetimeRange = cell.lifetimeRange
+            node.particleSpeed = cell.velocity
+            node.particleSpeedRange = cell.velocityRange
+            node.emissionAngle = -cell.direction
+            node.emissionAngleRange = cell.spread
+            node.particleRotationSpeed = cell.spin
+            node.particleRotationRange = cell.spinRange
+            node.particleScale = cell.scale
+            node.particleScaleRange = cell.scaleRange
+            node.particleScaleSpeed = cell.scaleSpeed
+            node.particleAlphaSpeed = cell.alphaSpeed
+            node.particleAlphaRange = cell.alphaRange
+            node.xAcceleration = cell.xAcceleration
+            node.yAcceleration = -cell.yAcceleration
             node.particlePositionRange = CGVector(dx: n("rangeX", 0), dy: n("rangeY", 0))
             node.numParticlesToEmit = Int(max(0, min(n("count", 0), 1_000_000)))
             node.particleColorBlendFactor = 1

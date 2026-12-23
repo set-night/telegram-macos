@@ -45,4 +45,10 @@ final class SelectionMaterialTests: XCTestCase {
         XCTAssertTrue(backdrop.superlayer === material.root)
         XCTAssertEqual(backdrop.bounds.size, CGSize(width: 30, height: 30))
     }
+
+    func testMaterialNamesMatchAppKit() {
+        let named: [(String, NSVisualEffectView.Material)] = [("titlebar", .titlebar), ("selection", .selection), ("menu", .menu), ("popover", .popover)]
+        for (name, material) in named { XCTAssertEqual(LoomMaterialTemplates.raw(name), material.rawValue, name) }
+        if #available(macOS 10.14, *) { XCTAssertEqual(LoomMaterialTemplates.raw("hudWindow"), NSVisualEffectView.Material.hudWindow.rawValue) }
+    }
 }
