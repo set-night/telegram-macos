@@ -98,7 +98,7 @@ struct Tone: Blended {
 
 struct Track<Value: Blended> {
     private(set) var target: Value
-    private var start: (value: Value, time: Double, curve: LoomCurve)?
+    private(set) var start: (value: Value, time: Double, curve: LoomCurve)?
 
     init(_ value: Value) { target = value }
 
@@ -246,11 +246,12 @@ private struct DesktopKeyframes {
 }
 
 final class Animations {
-    private final class Motion {
+    final class Motion {
         weak var element: Element?
         let link: ElementLink
         let host: ObjectIdentifier?
-        var frames: DesktopKeyframes?
+        fileprivate var frames: DesktopKeyframes?
+        var lateMotion: LateMotion?
         var paint = 0
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>
@@ -354,6 +355,7 @@ final class Animations {
         out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time)
         out.border = max(0, motion.border.aim(look.border, curve, at: time))
         out.edge = motion.edge.aim(look.edge, recolor, at: time)
-        return present(motion, out)
+        let isLate = motion.late(&out, by: lag, at: time), shown = present(motion, out)
+        return (shown.0, shown.1 || isLate)
     }
 }
