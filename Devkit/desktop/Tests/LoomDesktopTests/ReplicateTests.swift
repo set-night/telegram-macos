@@ -1,0 +1,187 @@
+@testable import LoomDesktop
+import LoomCompiler
+import LoomCore
+import XCTest
+
+final class ReplicateTests: XCTestCase {
+    private let size = CGSize(width: 100, height: 100)
+
+    private func places(_ fields: [String: Value], of point: CGPoint) throws -> [(x: Double, y: Double, opacity: Double, delay: Double)] {
+        var places: [(x: Double, y: Double, opacity: Double, delay: Double)] = []
+        try XCTUnwrap(Replicas(.record(LoomRecord(fields)))).forEach(in: size, on: Canvas()) { canvas, delay in
+            let p = canvas.t.apply(Double(point.x), Double(point.y))
+            places.append((p.x, p.y, canvas.alpha, delay))
+        }
+        return places
+    }
+
+    func testCopiesTurnAroundTheMiddleOfTheView() throws {
+        let places = try places(["count": .int(4), "rotation": .double(90), "delay": .double(0.5), "opacity": .double(-0.25)], of: CGPoint(x: 50, y: 10))
+        let expected = [(50.0, 10.0), (90, 50), (50, 90), (10, 50)]
+        XCTAssertEqual(places.count, 4)
+        for (place, point) in zip(places, expected) {
+            XCTAssertEqual(place.x, point.0, accuracy: 1e-9)
+            XCTAssertEqual(place.y, point.1, accuracy: 1e-9)
+        }
+        XCTAssertEqual(places.map(\.opacity), [1, 0.75, 0.5, 0.25])
+        XCTAssertEqual(places.map(\.delay), [0, 0.5, 1, 1.5])
+    }
+
+    func testEveryCopyStartsFromThePreviousOne() throws {
+        let places = try places(["count": .int(3), "x": .double(20), "scale": .double(0.5)], of: CGPoint(x: 70, y: 50))
+        XCTAssertEqual(places.map(\.x), [70, 80, 85])
+        XCTAssertEqual(try self.places(["count": .int(9), "opacity": .double(-0.5)], of: .zero).count, 2)
+    }
+
+    func testAGradientSeenThroughAPartKeepsItsColors() throws {
+        let black = Ink(0, 0, 0), white = Ink(1, 1, 1)
+        let whole = CGRect(x: 0, y: 0, width: 50, height: 100)
+        for turn in [0.0, .pi / 2] {
+            let shading = try XCTUnwrap(Shading(Gradient(stops: [(0, black), (1, white)], angle: 180), whole, on: .rotation(turn)))
+            let part = Affine.rotation(turn).area(CGRect(x: 10, y: 25, width: 20, height: 50))
+            let seen = try XCTUnwrap(shading.gradient(over: part, alpha: 0.5))
+            XCTAssertEqual(seen.stops[0].at, -0.5, accuracy: 1e-9)
+            XCTAssertEqual(seen.stops[1].at, 1.5, accuracy: 1e-9)
+            XCTAssertEqual(seen.stops.map(\.ink.a), [0.5, 0.5])
+            XCTAssertEqual(seen.angle, 180 + turn * 180 / .pi, accuracy: 1e-9)
+        }
+    }
+
+    private func shot(_ body: String, wait: Double = 0.1) throws -> Data {
+        let screen = try Screen(document: LoomCompiler.compile("ZStack(alignment: .topLeading) { \(body) }.frame(width: 100, height: 100)"), title: "", size: size, state: [:])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["copies.loom", "--wait", String(wait), "--shot", file.path])))
+        return try Data(contentsOf: file)
+    }
+
+    private func dot(_ x: Int) -> String { "Rect().fill(\"#ff0000\").frame(width: 10, height: 10).margin(leading: \(x), top: 20)" }
+
+    func testMovedCopiesLookLikeSeparateViews() throws {
+        let copies = try shot("ZStack(alignment: .topLeading) { \(dot(10)) }.frame(width: 100, height: 100).replicate(count: 3, x: 20)")
+        XCTAssertEqual(copies, try shot([10, 30, 50].map(dot).joined(separator: "; ")))
+        XCTAssertNotEqual(copies, try shot(dot(10)))
+    }
+
+    func testTheBackgroundOfAReplicatedViewIsDrawnOnce() throws {
+        func plate(_ copies: String) -> String { "ZStack(alignment: .topLeading) { }.frame(width: 100, height: 100).background(\"#0000ff40\")\(copies)" }
+        XCTAssertEqual(try shot(plate(".replicate(count: 5, opacity: -0.1)")), try shot(plate("")))
+    }
+
+    private final class Stage {
+        let painter: Painter
+        private let session: LoomLayoutSession
+
+        init(_ body: String, state: String = "") throws {
+            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+            let document = try LoomCompiler.compile("\(state)\nZStack(alignment: .topLeading) { \(body) }.frame(width: 100, height: 100)")
+            painter = Painter(type: type, images: images, document: document)
+            session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: true)
+            draw(0)
+        }
+
+        @discardableResult
+        func draw(_ time: Double, _ changes: [String: Value] = [:]) -> Double? {
+            for (name, value) in changes { session.runtime.set(name, value) }
+            let size = CGSize(width: 100, height: 100), root = session.layout(in: size)
+            painter.time = time
+            return painter.paint(root, size: size, background: .clear)
+        }
+
+        func masked() throws -> (mask: Element, canvas: Canvas, area: Area)? {
+            func find(_ e: Element) -> Element? { e.style.mask.asString == "content" ? e : e.children.lazy.compactMap(find).first }
+            return painter.maskedFill(try XCTUnwrap(find(session.runtime.root)), on: Canvas())
+        }
+    }
+
+    func testADelayMakesTheCopiesLag() throws {
+        let stage = try Stage("ZStack { ZStack { Image(\"dot\").frame(width: 10, height: 10) }.frame(width: 40, height: 40).replicate(count: 2, delay: 0.1) }.frame(width: 100, height: 100).replicate(count: 2, delay: 0.5)")
+        var lags: [Double] = []
+        stage.painter.art = { [unowned painter = stage.painter] _, _, _ in
+            lags.append(painter.lag)
+            return true
+        }
+        stage.draw(0)
+        XCTAssertEqual(lags, [0, 0.1, 0.5, 0.6])
+        XCTAssertEqual(stage.painter.lag, 0)
+    }
+
+    func testADelayMakesTheKeyframesOfTheCopiesLag() throws {
+        let stage = try Stage("ZStack(alignment: .topLeading) { Image(\"dot\").frame(width: 10, height: 10).keyframes(x: [0, 40], duration: 1, curve: \"linear\") }.frame(width: 100, height: 100).replicate(count: 3, delay: 0.25)")
+        var places: [Double] = []
+        stage.painter.art = { _, canvas, _ in
+            places.append(canvas.t.tx)
+            return true
+        }
+        func draw(_ time: Double) -> [Double] {
+            places = []
+            stage.draw(time)
+            return places
+        }
+        for (time, expected) in [(0.1, [4, 0, 0]), (0.5, [20, 10, 0]), (0.75, [30, 20, 10])] as [(Double, [Double])] {
+            for (place, x) in zip(draw(time), expected) { XCTAssertEqual(place, x, accuracy: 1e-9, "\(time)") }
+            XCTAssertEqual(places.count, 3)
+        }
+    }
+
+    private func plate(_ x: Int) -> String { "Rect().fill(\"#ffffff\").frame(width: 30, height: 20).margin(leading: \(x), top: 10)" }
+
+    private func ink(_ fill: String, _ shapes: String) -> String { "Rect()\(fill).frame(width: 100, height: 100).mask { ZStack(alignment: .topLeading) { \(shapes) }.frame(width: 100, height: 100) }" }
+
+    func testATranslucentFillIsNotLaidTwiceWhereShapesOverlap() throws {
+        let faint = ".fill(\"#0000ff1a\")", solid = ".fill(\"#0000ff\")", apart = plate(10) + "; " + plate(50), crossed = plate(10) + "; " + plate(30)
+        XCTAssertNil(try Stage(ink(faint, crossed)).masked())
+        XCTAssertNotNil(try Stage(ink(faint, apart)).masked())
+        XCTAssertNotNil(try Stage(ink(solid, crossed)).masked())
+        XCTAssertEqual(try shot(ink(faint, crossed)), try shot("Rect()\(faint).frame(width: 100, height: 100)"))
+        XCTAssertNil(try Stage(ink(faint, "ZStack(alignment: .topLeading) { \(plate(10)) }.frame(width: 100, height: 100).replicate(count: 3, x: 5)")).masked())
+        XCTAssertNil(try Stage(ink(faint, "Rect().fill(\"#ffffff\").border(\"#ffffff\", 4).frame(width: 30, height: 20)")).masked())
+    }
+
+    func testAMaskFollowsTheAnimationOfItsFill() throws {
+        let stage = try Stage(ink(".fill(\"#0000ff\").opacity(on ? 1 : 0).offset(x: on ? 40 : 0).animation(duration: 1, curve: \"linear\")", plate(10)), state: "state on = false")
+        XCTAssertNil(stage.draw(1))
+        XCTAssertEqual(try stage.masked()?.canvas.alpha, 0)
+        XCTAssertNotNil(stage.draw(2, ["on": .bool(true)]))
+        XCTAssertNotNil(stage.draw(2.25))
+        let moving = try XCTUnwrap(stage.masked())
+        XCTAssertEqual(moving.canvas.alpha, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(moving.area.left, 10, accuracy: 1e-9)
+        XCTAssertNil(stage.draw(3))
+        XCTAssertEqual(try stage.masked()?.canvas.alpha, 1)
+        XCTAssertEqual(try stage.masked()?.area.left, 40)
+    }
+
+    func testAFillWithMoreThanAColorIsNotMasked() throws {
+        for style in [".border(\"#ff0000\", 2)", ".cornerRadius(8)", ".shadow(6)", ".rotation(20)", ".blend(\"multiply\")", ".blend(\"destinationOut\")"] {
+            XCTAssertNil(try Stage(ink(".fill(\"#0000ff\")\(style)", plate(10))).masked(), style)
+        }
+        XCTAssertNil(try Stage(ink(".gradient(type: \"conic\", colors: [\"#ff0000\", \"#0000ff\"])", plate(10))).masked())
+        let faint = "[\"#ff0000\", \"#00ff0080\", \"#0000ff\"]"
+        XCTAssertNil(try Stage(ink(".gradient(colors: \(faint))", plate(10))).masked())
+        XCTAssertNotNil(try Stage(ink(".gradient(colors: [\"#ff0000\", \"#00ff00\", \"#0000ff\"])", plate(10))).masked())
+    }
+
+    func testAMaskShowsTheFillOnlyInsideItsShapes() throws {
+        func fill(_ mask: String) -> String { "Rect().gradient(colors: [\"#ff0000\", \"#0000ff\"], angle: 90).frame(width: 100, height: 100)\(mask)" }
+        let ring = "Path(\"M50 10 L90 50 L50 90 L10 50 Z\").contentMode(\"original\").border(\"#FFFFFF\", 4).frame(width: 100, height: 100)"
+        let masked = try shot(fill(".mask { \(ring) }"))
+        XCTAssertNotEqual(masked, try shot(fill("")))
+        XCTAssertNotEqual(masked, try shot(""))
+        XCTAssertEqual(try shot(fill(".mask { ZStack { }.frame(width: 100, height: 100) }")), try shot(""))
+    }
+
+    func testCopiesInsideAMaskAreCutOutOfOneFill() throws {
+        func loading(_ copies: String) -> String {
+            """
+            Rect().gradient(colors: ["#34C76F", "#3DA1FD"], angle: 90).frame(width: 100, height: 100)
+                .mask {
+                    ZStack(alignment: .topLeading) {
+                        Path("M50 10 L56 10").contentMode("original").border("#FFFFFF", 3).lineCap("round").frame(width: 100, height: 100)
+                    }.frame(width: 100, height: 100)\(copies)
+                }
+            """
+        }
+        XCTAssertNotEqual(try shot(loading(".replicate(count: 12, rotation: 30, delay: 0.025)")), try shot(loading("")))
+    }
+}
