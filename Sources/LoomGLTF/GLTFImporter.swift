@@ -27,6 +27,7 @@ public struct GLTFImportOptions {
     public var maxSourceImagePixels: Int
     public var maxReadComponents: Int
     public var resolveURI: ((String) -> Data?)?
+    public var decodeTexture: ((Data) -> ModelPreviewPayload.Texture?)?
 
     public init(limits: ModelPreviewLimits, resolveURI: ((String) -> Data?)? = nil) {
         self.limits = limits

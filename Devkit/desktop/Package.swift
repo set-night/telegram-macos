@@ -42,7 +42,8 @@ let package = Package(
         .target(name: "WindowsClipboard", dependencies: ["CLoomHost"]),
         .testTarget(name: "WindowsClipboardTests", dependencies: ["WindowsClipboard"], linkerSettings: secondTestLink),
         .testTarget(name: "SurfaceLifecycleTests", dependencies: ["CLoomHost"], linkerSettings: secondTestLink),
-        .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop"], linkerSettings: secondTestLink),
+        .target(name: "CLoomMedia", path: "Tests/CLoomMedia"),
+        .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", "CLoomMedia", .product(name: "LoomGLTF", package: "Loom"), .product(name: "LoomModelPayload", package: "Loom")], linkerSettings: secondTestLink),
         .executableTarget(
             name: "LoomDesktop",
             dependencies: ["CLoomHost", .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows]))],
@@ -79,7 +80,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
         .testTarget(name: "HostInputTests", dependencies: ["HostInput"]),
     ]
     package.targets.first { $0.name == "WindowsClipboard" }?.dependencies.append("HostInput")
-    for target in package.targets where target.name != "CLoomHost" {
+    for target in package.targets where !target.name.hasPrefix("CLoom") {
         target.swiftSettings = (target.swiftSettings ?? []) + [.define("LOOM_PLATFORM_SERVICES")]
         target.dependencies.append(.product(name: "PlatformServices", package: "PlatformServices"))
         if target.name == "LoomDesktop" { target.dependencies.append("WindowsClipboard") }

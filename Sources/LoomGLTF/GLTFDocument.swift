@@ -565,7 +565,7 @@ struct GLTFDocument {
         if let found = textureForImage[ii] { return found }
         textureForImage[ii] = -1
         guard textures.count < limits.maxTextures, let data = try imageData(ii),
-              let decoded = GLTFImages.rgba(data, maxDimension: limits.maxTextureDimension, maxSourcePixels: options.maxSourceImagePixels),
+              let decoded = GLTFImages.rgba(data, maxDimension: limits.maxTextureDimension, options: options),
               textureBytes + decoded.pixels.count <= limits.maxTextureBytes else { return -1 }
         let index = Int32(textures.count)
         textures.append(decoded)
@@ -578,7 +578,7 @@ struct GLTFDocument {
         guard let ii = imageIndex(forTexture: ti) else { return nil }
         if let cached = metalRoughAverages[ii] { return cached }
         guard let data = try imageData(ii),
-              let small = GLTFImages.rgba(data, maxDimension: 32, maxSourcePixels: options.maxSourceImagePixels) else { return nil }
+              let small = GLTFImages.rgba(data, maxDimension: 32, options: options) else { return nil }
         var g: Float = 0, b: Float = 0
         guard (1...32).contains(small.width), (1...32).contains(small.height) else { return nil }
         let pixels = small.width * small.height

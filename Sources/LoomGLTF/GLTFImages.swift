@@ -11,8 +11,38 @@ enum GLTFImages {
         return false
     }
 
-    static func rgba(_ data: Data, maxDimension: Int, maxSourcePixels: Int) -> ModelPreviewPayload.Texture? {
+    static func rgba(_ data: Data, maxDimension: Int, options: GLTFImportOptions) -> ModelPreviewPayload.Texture? {
         guard maxDimension >= 1, sniff(data) else { return nil }
-        return GLTFTextureDecoder.rgba(data, maxDimension: maxDimension, maxSourcePixels: maxSourcePixels)
+        guard let decodeTexture = options.decodeTexture else {
+            return GLTFTextureDecoder.rgba(data, maxDimension: maxDimension, maxSourcePixels: options.maxSourceImagePixels)
+        }
+        return decodeTexture(data).flatMap { fitted($0, maxDimension: maxDimension, maxSourcePixels: options.maxSourceImagePixels) }
+    }
+
+    private static func fitted(_ texture: ModelPreviewPayload.Texture, maxDimension: Int, maxSourcePixels: Int) -> ModelPreviewPayload.Texture? {
+        let sides = 1 ... 16384
+        guard sides.contains(texture.width), sides.contains(texture.height), texture.width * texture.height <= maxSourcePixels,
+              texture.pixels.count == texture.width * texture.height * 4 else { return nil }
+        let scale = Double(maxDimension) / Double(max(texture.width, texture.height))
+        guard scale < 1 else { return texture }
+        let width = max(1, Int((Double(texture.width) * scale).rounded()))
+        let height = max(1, Int((Double(texture.height) * scale).rounded()))
+        let source = [UInt8](texture.pixels)
+        var pixels = Data(capacity: width * height * 4)
+        for y in 0 ..< height {
+            let rows = y * texture.height / height ..< (y + 1) * texture.height / height
+            for x in 0 ..< width {
+                let columns = x * texture.width / width ..< (x + 1) * texture.width / width
+                let count = rows.count * columns.count
+                for channel in 0 ..< 4 {
+                    var sum = count / 2
+                    for row in rows {
+                        for column in columns { sum += Int(source[(row * texture.width + column) * 4 + channel]) }
+                    }
+                    pixels.append(UInt8(sum / count))
+                }
+            }
+        }
+        return ModelPreviewPayload.Texture(width: width, height: height, pixels: pixels)
     }
 }
