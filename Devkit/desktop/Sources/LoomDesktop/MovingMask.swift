@@ -27,7 +27,7 @@ extension Painter {
         guard c.t.isStraight else { return nil }
         let value = e.style.mask, shimmers = LoomMovingMask.isShimmer(value)
         let frame = shimmers && e.kind == .text ? bounds.insetBy(dx: -2, dy: -3) : bounds
-        guard let mask = LoomMovingMask(value, width: frame.width, at: time) else { return nil }
+        guard let mask = LoomMovingMask(value, width: frame.width, at: time - lag) else { return nil }
         let origin = Double(frame.minX), t = c.t
         var area = t.area(frame)
         if !shimmers { (area.left, area.right) = (min(area.left, 0), max(area.right, Double(screen.width))) }

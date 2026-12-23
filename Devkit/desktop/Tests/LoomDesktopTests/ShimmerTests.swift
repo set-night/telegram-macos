@@ -11,11 +11,12 @@ final class ShimmerTests: XCTestCase {
         Shimmer(.record(LoomRecord(["type": "shimmer", "colors": .list(["#dddddd", "#ffffff"])].merging(fields) { $1 })), try palette(), size)
     }
 
-    private func frame(_ source: String, at time: Double) throws -> Double? {
+    private func frame(_ source: String, at time: Double, lag: Double = 0) throws -> Double? {
         let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try palette(), images: images), size = CGSize(width: 200, height: 200)
         let session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
         let painter = Painter(type: type, images: images, document: session.runtime.document)
         painter.time = time
+        painter.lag = lag
         return painter.paint(session.layout(in: size), size: size, background: .clear)
     }
 
@@ -48,6 +49,12 @@ final class ShimmerTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(try frame(rect(", static: true"), at: 1.2)), 1.0 / 60, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(try frame(rect(", static: true"), at: 2)), 1, accuracy: 1e-9)
         XCTAssertNil(try frame(rect("", ".offset(x: 135)"), at: 1.2))
+    }
+
+    func testTheShimmerOfADelayedCopyIsLate() throws {
+        let rect = "Rect().gradient(type: \"shimmer\", colors: [\"#dddddd\", \"#ffffff\"], static: true).frame(width: 60, height: 60)"
+        XCTAssertEqual(try XCTUnwrap(try frame(rect, at: 2)), 1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(try frame(rect, at: 2, lag: 0.8)), 1.0 / 60, accuracy: 1e-9)
     }
 
     private static var draw: () -> Void = {}

@@ -94,7 +94,7 @@ final class ReplicateTests: XCTestCase {
         }
 
         func look(lag: Double) throws -> Shown {
-            func find(_ e: Element) -> Element? { e.style.keyframes != nil ? e : e.children.lazy.compactMap(find).first }
+            func find(_ e: Element) -> Element? { e.style.keyframes != nil || e.kind == .rect ? e : e.children.lazy.compactMap(find).first }
             painter.lag = lag
             defer { painter.lag = 0 }
             return painter.shown(try XCTUnwrap(find(session.runtime.root))).look
@@ -154,6 +154,55 @@ final class ReplicateTests: XCTestCase {
         }
         XCTAssertNotNil(filled.draw(1.1))
         XCTAssertNil(filled.draw(1.3))
+    }
+
+    func testStoppedKeyframesSettleInEveryCopyInTurn() throws {
+        let stage = try Stage("ZStack(alignment: .topLeading) { Rect().keyframes(x: on ? [] : [0, 100], duration: 2, curve: \"linear\", settle: 0.5).frame(width: 10, height: 10) }.frame(width: 100, height: 100).replicate(count: 2, delay: 0.25)", state: "state on = false")
+        stage.draw(0.5)
+        stage.draw(1, ["on": .bool(true)])
+        for (time, first, second) in [(1.0, 50.0, 37.5), (1.1, 40, 42.5), (1.35, 15, 40), (1.6, 0, 15)] {
+            XCTAssertNotNil(stage.draw(time), "\(time)")
+            XCTAssertEqual(try stage.look(lag: 0).turn.x, first, accuracy: 0.001, "\(time)")
+            XCTAssertEqual(try stage.look(lag: 0.25).turn.x, second, accuracy: 0.001, "\(time)")
+        }
+        XCTAssertNil(stage.draw(1.8))
+        XCTAssertEqual(try stage.look(lag: 0.25).turn.x, 0)
+    }
+
+    private func recolored(_ style: String) throws -> Stage {
+        try Stage("ZStack(alignment: .topLeading) { Rect()\(style).animation(duration: 1, curve: \"linear\").frame(width: 10, height: 10) }.frame(width: 100, height: 100).replicate(count: 2, delay: 0.25)", state: "state on = false")
+    }
+
+    func testColorKeyframesAndAnimationsOfACopyLagOnce() throws {
+        let stage = try recolored(##".fill("#ffffff").opacity(on ? 1 : 0.5).offset(x: on ? 40 : 0).keyframes(background: ["#000000", "#ff0000"], duration: 4, curve: "linear")"##)
+        stage.draw(2, ["on": .bool(true)])
+        stage.draw(2.5)
+        for (lag, red, opacity, x) in [(0.0, 0.625, 0.75, 20.0), (0.25, 0.5625, 0.625, 10.0)] {
+            let look = try stage.look(lag: lag)
+            XCTAssertEqual(try XCTUnwrap(look.fill.ink).r, red, accuracy: 0.001)
+            XCTAssertEqual(look.opacity, opacity, accuracy: 1e-9)
+            XCTAssertEqual(look.turn.x, x, accuracy: 1e-9)
+        }
+    }
+
+    func testColorKeyframesOfACopyHideTheAnimationOfItsColorUntilTheyEnd() throws {
+        let stage = try recolored(##".fill(on ? "#00ff00" : "#ffffff").keyframes(background: ["#000000", "#ff0000"], duration: 2, curve: "linear")"##)
+        stage.draw(1.5, ["on": .bool(true)])
+        let frames: [(time: Double, first: (r: Double, g: Double), second: (r: Double, g: Double))] = [
+            (1.75, (0.875, 0), (0.75, 0)),
+            (2.125, (0.375, 1), (0.9375, 0)),
+            (2.375, (0.125, 1), (0.375, 1)),
+        ]
+        for frame in frames {
+            XCTAssertNotNil(stage.draw(frame.time))
+            for (lag, expected) in [(0.0, frame.first), (0.25, frame.second)] {
+                let ink = try XCTUnwrap(stage.look(lag: lag).fill.ink)
+                XCTAssertEqual(ink.r, expected.r, accuracy: 0.001, "\(frame.time) \(lag)")
+                XCTAssertEqual(ink.g, expected.g, accuracy: 0.001, "\(frame.time) \(lag)")
+            }
+        }
+        XCTAssertNotNil(stage.draw(2.6))
+        XCTAssertNil(stage.draw(2.8))
     }
 
     private func plate(_ x: Int) -> String { "Rect().fill(\"#ffffff\").frame(width: 30, height: 20).margin(leading: \(x), top: 10)" }
