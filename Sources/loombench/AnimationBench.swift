@@ -1,78 +1,12 @@
-import AppKit
-import LoomCoreAnimation
-import LoomCoreAnimationCA
+import Foundation
 
-private enum Mode: String {
+enum AnimationMode: String {
     case apple, loom, verify
 }
 
 private struct BenchmarkError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
-}
-
-@available(macOS 10.15, *)
-private final class Scene {
-    let surface: AnimationSurface
-    private let clock = CALayer()
-    private let timeline: LoomAnimationTimeline?
-
-    init(_ mode: Mode, layers: Int, surface: AnimationSurface) {
-        self.surface = surface
-        let renderer = mode == .loom ? LoomQuartzRenderer() : nil
-        timeline = renderer.map { LoomAnimationTimeline(render: $0.render) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        clock.frame = surface.root.bounds
-        clock.speed = 0
-        clock.timeOffset = 1
-        surface.root.sublayers = [clock]
-        let timing = LoomAnimationTiming(kind: .timing("linear"), duration: 1, delay: 0)
-        var handles: [LoomAnimationLayer] = []
-        for i in 0..<layers {
-            let x = Double(8 + 40 * (i % 8))
-            let y = Double(8 + 48 * (i / 8))
-            let layer = CALayer()
-            layer.anchorPoint = .zero
-            layer.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
-            layer.backgroundColor = CGColor(srgbRed: 0.2, green: 0.6, blue: 1, alpha: 1)
-            clock.addSublayer(layer)
-            if let timeline, let renderer {
-                let handle = timeline.makeLayer(.init(positionX: x, positionY: y, opacity: 0.25))
-                handles.append(handle)
-                renderer.bind(handle, to: layer)
-            } else {
-                layer.position = CGPoint(x: x + 120, y: y)
-                layer.opacity = 1
-                for (key, from, to) in [("position.x", x, x + 120), ("opacity", 0.25, 1.0)] {
-                    let animation = CABasicAnimation(keyPath: key)
-                    animation.fromValue = from
-                    animation.toValue = to
-                    animation.timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3)
-                    animation.beginTime = 1
-                    animation.duration = 1
-                    layer.add(animation, forKey: key)
-                }
-            }
-        }
-        timeline?.commit(at: 0) { transaction in
-            for handle in handles {
-                transaction.set(handle, .positionX, to: handle.model.positionX + 120, timing: timing)
-                transaction.set(handle, .opacity, to: 1, timing: timing)
-            }
-        }
-        CATransaction.commit()
-        CATransaction.flush()
-    }
-
-    func draw(_ time: Double) throws {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        clock.timeOffset = 1 + time
-        timeline?.advance(to: time)
-        CATransaction.commit()
-        try surface.render()
-    }
 }
 
 private func usage() throws -> (cpu: Double, peak: Int) {
@@ -88,12 +22,12 @@ private func microseconds(since start: UInt64) -> Double {
 }
 
 @available(macOS 10.15, *)
-private func run(_ mode: Mode, layers: Int, fps: Int) throws -> [String: Any] {
+private func run(_ mode: AnimationMode, layers: Int, fps: Int) throws -> [String: Any] {
     let surface = try AnimationSurface(width: 512, height: 512)
     var result: [String: Any] = ["mode": mode.rawValue, "layers": layers, "fps": fps, "device": surface.deviceID]
     if mode == .verify {
-        let apple = Scene(.apple, layers: layers, surface: surface)
-        let loom = try Scene(.loom, layers: layers, surface: AnimationSurface(width: 512, height: 512))
+        let apple = AnimationScene(.apple, layers: layers, surface: surface)
+        let loom = try AnimationScene(.loom, layers: layers, surface: AnimationSurface(width: 512, height: 512))
         guard apple.surface.deviceID == loom.surface.deviceID else {
             throw BenchmarkError("Metal device changed during verification")
         }
@@ -113,15 +47,14 @@ private func run(_ mode: Mode, layers: Int, fps: Int) throws -> [String: Any] {
     }
 
     try autoreleasepool {
-        let warmup = Scene(mode, layers: layers, surface: surface)
+        let warmup = AnimationScene(mode, layers: layers, surface: surface)
         for frame in 0...fps {
             try autoreleasepool { try warmup.draw(Double(frame) / Double(fps)) }
         }
-        surface.root.sublayers = nil
-        CATransaction.flush()
+        surface.clear()
     }
     let setup = DispatchTime.now().uptimeNanoseconds
-    let scene = Scene(mode, layers: layers, surface: surface)
+    let scene = AnimationScene(mode, layers: layers, surface: surface)
     result["setup_us"] = microseconds(since: setup)
     let first = DispatchTime.now().uptimeNanoseconds
     try autoreleasepool { try scene.draw(0) }
@@ -149,7 +82,7 @@ private func run(_ mode: Mode, layers: Int, fps: Int) throws -> [String: Any] {
 
 func animationBench(_ args: [String]) throws {
     guard #available(macOS 10.15, *) else { throw BenchmarkError("Requires macOS 10.15 or newer") }
-    guard args.count == 3, let mode = Mode(rawValue: args[0]),
+    guard args.count == 3, let mode = AnimationMode(rawValue: args[0]),
           let layers = Int(args[1]), [1, 64].contains(layers),
           let fps = Int(args[2]), [60, 120].contains(fps) else {
         throw BenchmarkError("Usage: loombench animation verify|apple|loom 1|64 60|120")
