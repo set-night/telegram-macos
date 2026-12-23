@@ -1,9 +1,11 @@
-import CoreGraphics
+import Foundation
+#if os(macOS)
 import LoomTools
+import LoomUI
+#endif
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-import LoomUI
 import LoomTelegram
 
 final class FixedMeasurer: TextMeasurer {
@@ -36,12 +38,14 @@ extension Element {
     }
 }
 
-final class LoomTests: XCTestCase {
-
+class TelegramProfileTestCase: XCTestCase {
     override func invokeTest() {
         LoomHostProfile.current = .telegram
         super.invokeTest()
     }
+}
+
+final class LoomTests: TelegramProfileTestCase {
     let sample = """
     title "Sample"
     state count = 0
@@ -243,12 +247,7 @@ final class LoomTests: XCTestCase {
     }
 }
 
-final class PriorityTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class PriorityTests: TelegramProfileTestCase {
     func testHigherPriorityKeepsItsWidth() throws {
         let doc = try LoomCompiler.compile("HStack(spacing: 0) { Text(\"aaaaaaaaaaaaaaaaaaaa\"); Text(\"bbbbbbbbbbbbbbbbbbbb\").priority(1) }")
         let rt = LoomRuntime(document: doc)
@@ -259,12 +258,7 @@ final class PriorityTests: XCTestCase {
     }
 }
 
-final class PreludeTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class PreludeTests: TelegramProfileTestCase {
     func testTelegramPreludeCompilesAScreen() throws {
         let doc = try LoomCompiler.compile("""
         state on = false
@@ -274,12 +268,8 @@ final class PreludeTests: XCTestCase {
     }
 }
 
-final class BundledScreensTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+#if os(macOS)
+final class BundledScreensTests: TelegramProfileTestCase {
     func testTheBuildToolCompilesEveryBundledScreenLikeTheCompiler() throws {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { root.deleteLastPathComponent() }
@@ -331,13 +321,9 @@ final class BundledScreensTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(report.passed, 3)
     }
 }
+#endif
 
-final class EditorSupportTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class EditorSupportTests: TelegramProfileTestCase {
     let data = LoomCompletionData(prelude: LoomPrelude.telegram, colorTokens: ["accent", "secondary", "card"], fontStyles: ["title", "body"], images: ["next", "icon.settingsPrivacy"], localizationKeys: ["Archive.Title", "LogoutOptions.Title"])
 
     func labels(_ source: String) -> [String] {
@@ -445,12 +431,7 @@ final class EditorSupportTests: XCTestCase {
     }
 }
 
-final class EditorCompilerTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class EditorCompilerTests: TelegramProfileTestCase {
     func testSourceMapPointsAtUserCalls() throws {
         let src = "state on = true\nScreen {\n    Card {\n        SwitchRow(title: \"A\", on: on, id: \"a\")\n    }\n    Text(\"x\").padding(4)\n}"
         let (doc, map) = try LoomCompiler.compileWithSourceMap(src, prelude: LoomPrelude.telegram)
@@ -478,12 +459,7 @@ final class EditorCompilerTests: XCTestCase {
     }
 }
 
-final class EmbeddedDocsTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class EmbeddedDocsTests: TelegramProfileTestCase {
     func testEveryTopicIsEmbedded() {
         for topic in LoomDocs.topics {
             XCTAssertFalse(LoomDocs.text(topic)?.isEmpty ?? true, topic)
@@ -511,12 +487,7 @@ final class EmbeddedDocsTests: XCTestCase {
     }
 }
 
-final class InputRowTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class InputRowTests: TelegramProfileTestCase {
     func texts(_ e: Element) -> [String] {
         var out: [String] = []
         if e.kind == .text { out.append(e.style.text) }
@@ -576,12 +547,7 @@ final class InputRowTests: XCTestCase {
     }
 }
 
-final class LibraryTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class LibraryTests: TelegramProfileTestCase {
     func registry() -> (LoomLibraries, Box) {
         let box = Box()
         let l = LoomLibraries([LoomStandardLibrary.format, LoomLibrary(name: "account", summary: "Account.", functions: [
@@ -687,12 +653,7 @@ final class LibraryTests: XCTestCase {
 }
 
 
-final class HandlerTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class HandlerTests: TelegramProfileTestCase {
     func testHostEventsRunHandlersAndActionsReplyThroughThem() throws {
         let l = LoomLibraries([LoomLibrary(name: "ui", summary: "UI.", functions: [
             LoomFunction("confirm", ["event", "text"], kind: .action, access: .user, summary: "Asks, then sends event."),
@@ -736,12 +697,7 @@ final class HandlerTests: XCTestCase {
 }
 
 
-final class LongLiteralTests: XCTestCase {
-
-    override func invokeTest() {
-        LoomHostProfile.current = .telegram
-        super.invokeTest()
-    }
+final class LongLiteralTests: TelegramProfileTestCase {
     func testLongListLiteralsKeepEveryItem() throws {
         let constants = (0..<1000).map(String.init).joined(separator: ", ")
         let dynamic = Array(repeating: "n", count: 300).joined(separator: ", ")

@@ -2,7 +2,9 @@ import XCTest
 @testable import LoomCore
 import LoomCompiler
 import LoomTelegram
+#if os(macOS)
 @testable import LoomUI
+#endif
 
 final class AuthWordFlowTests: XCTestCase {
     static let legacyBehaviour = [
@@ -126,6 +128,7 @@ final class AuthWordFlowTests: XCTestCase {
         XCTAssertEqual(calls, ["shake:wordBox", "shake:wordBox"])
     }
 
+    #if os(macOS)
     func testResend() throws {
         let runtime = try makeRuntime(state())
         var context = LoomUIContext(theme: .light, localize: { $0 })
@@ -149,4 +152,5 @@ final class AuthWordFlowTests: XCTestCase {
         view.openLink(hit.0, hit.1)
         XCTAssertEqual(calls, ["resend"])
     }
+    #endif
 }

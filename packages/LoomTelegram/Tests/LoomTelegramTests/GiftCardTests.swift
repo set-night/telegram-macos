@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -80,7 +80,8 @@ final class GiftCardTests: XCTestCase {
         let price = Value.record(base.merging(fields) { _, fitted in fitted })
         let card = Value.record(gift.merging(["price": price]) { _, fitted in fitted })
         for (width, expected) in [(501.0, CGSize(width: 135, height: 26)), (440.0, CGSize(width: 115, height: 25)), (390.0, CGSize(width: 102, height: 24))] {
-            let (_, e) = try layout([card], width: width)
+            let (runtime, e) = try layout([card], width: width)
+            defer { withExtendedLifetime(runtime) {} }
             let frame = absolute(try XCTUnwrap(e["gift.price"]))
             let pill = absolute(try XCTUnwrap(e["price_pill"]))
             XCTAssertEqual(pill.size, expected)

@@ -1,6 +1,12 @@
 // swift-tools-version:5.9
 import PackageDescription
 
+#if os(macOS)
+let macTests = true
+#else
+let macTests = false
+#endif
+
 let package = Package(
     name: "LoomTelegram",
     platforms: [.macOS(.v10_13)],
@@ -45,9 +51,12 @@ let package = Package(
                 .product(name: "LoomAssetWire", package: "Loom"),
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomCompiler", package: "Loom"),
+            ] + (macTests ? [
                 .product(name: "LoomUI", package: "Loom"),
                 .product(name: "LoomTools", package: "Loom"),
-            ]),
+            ] : []),
+            exclude: macTests ? [] : ["BundledDepthTests.swift", "TelegramHostProfileExportTests.swift"]),
+    ] + (macTests ? [
         .testTarget(
             name: "LoomTelegramUITests",
             dependencies: [
@@ -62,5 +71,5 @@ let package = Package(
                 .product(name: "Loom2D", package: "Loom"),
                 .product(name: "Loom3D", package: "Loom"),
             ]),
-    ]
+    ] : [])
 )
