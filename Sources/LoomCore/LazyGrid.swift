@@ -374,6 +374,7 @@ extension LayoutEngine {
         }
         if place {
             if s.gridAnchor != nil {
+                if let trace, let scroll = LayoutEngine.contentTop(e)?.scroll { trace.scrolls(scroll) }
                 c.restoreGridAnchor()
                 band = visibleBand(e, horizontal: false)
             }

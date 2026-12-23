@@ -39,6 +39,7 @@ final class Painter {
     private var pinned: [ObjectIdentifier: CGFloat] = [:]
     private var lastPinned: [ObjectIdentifier: CGFloat] = [:]
     private var hidesDividers = false
+    private var isPainting = false
     var timeEntry: TimeEntry?
     var stepChoice: StepChoice?
     let texts = FieldTexts()
@@ -92,12 +93,15 @@ final class Painter {
             guard let self, e.renderObject is Look, self.animations.keeps(e) else { return }
             _ = self.shown(e)
         }
+        if updates.answersChanges { updates.drawnStyle = { ($0.renderObject as? Look)?.style } }
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
 
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
+        isPainting = true
+        defer { isPainting = false }
         (showsGuarded, isGuarded) = (false, false)
         strips.removeAll(keepingCapacity: true)
         presses.removeSettled(at: time)
@@ -142,7 +146,8 @@ final class Painter {
         let kept = e.renderObject
         if let known = (kept as? Look) ?? StoryRingState.of(e)?.look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
-        if kept == nil || kept is Look { e.renderObject = made }
+        if updates.answersChanges { made.style = e.style.snapshot }
+        if kept == nil || kept is Look, isPainting || !updates.answersChanges { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
         if let matches, matches.covers(e) { made.matched = true }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }

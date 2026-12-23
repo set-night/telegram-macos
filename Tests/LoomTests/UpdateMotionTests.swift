@@ -7,12 +7,14 @@ final class UpdateMotionTests: XCTestCase {
         let session: LoomLayoutSession
         let motion: LoomUpdateMotion
         private(set) var kept: [String: (frame: CGRect, opacity: CGFloat)] = [:]
+        private(set) var records = 0
 
         init(_ source: String, _ state: [String: Value] = [:]) throws {
             let document = try LoomCompiler.compile(source)
             session = LoomLayoutSession(document: document, state: state, measurer: FixedMeasurer(), visibleRowsOnly: true)
             motion = LoomUpdateMotion(document)
             motion.keep = { [weak self] in
+                self?.records += 1
                 if !$0.style.id.isEmpty { self?.kept[$0.style.id] = ($0.frame, $0.style.opacity) }
             }
             session.updateMotion = motion
@@ -20,10 +22,15 @@ final class UpdateMotionTests: XCTestCase {
         }
 
         func update(_ changes: [String: Value] = [:], animation: Double = 0) -> LoomAnimatedUpdate? {
-            kept = [:]
+            (kept, records) = ([:], 0)
             for (name, value) in changes { session.runtime.set(name, value, animation: animation) }
             _ = session.layout(in: CGSize(width: 200, height: 200))
             return motion.take()
+        }
+
+        var places: Int {
+            func count(_ e: Element) -> Int { e.children.reduce(e.kind.isTransparent ? 0 : 1) { $0 + count($1) } }
+            return count(session.runtime.root)
         }
     }
 
@@ -66,6 +73,91 @@ final class UpdateMotionTests: XCTestCase {
         XCTAssertNil(stage.update(["wide": .bool(true)]))
         XCTAssertNil(stage.update(["more": .bool(true)]))
         XCTAssertTrue(stage.kept.isEmpty)
+    }
+
+    func testAStructuralAnimationKeepsPlacesOnlyWhenItRuns() throws {
+        let stage = try Stage(Self.page("meta structuralAnimation = 0.3"))
+        for change in [["title": .string("Two")], ["wide": .bool(true)], ["title": .string("Three"), "wide": .bool(false)]] as [[String: Value]] {
+            XCTAssertNil(stage.update(change))
+            XCTAssertEqual(stage.records, 0, "\(change)")
+        }
+        for more in [true, false] {
+            XCTAssertNotNil(stage.update(["more": .bool(more)]))
+            XCTAssertEqual(stage.records, stage.places)
+        }
+    }
+
+    func testAnAnswerToAChangeKeepsPlacesOnlyWhenItAnimates() throws {
+        let stage = try Stage("""
+        state step = 0
+        state shown = false
+        state wide = false
+        state title = "One"
+        VStack(spacing: 0, alignment: .leading) {
+            Rect().frame(width: wide ? 80 : 40, height: 20).id("box")
+            Rect().frame(width: shown ? 80 : 40, height: 20).id("answer").onChange(of: step) { if step > 1 { withAnimation(0.5) { shown = true } } }
+            Text(title)
+            Spacer()
+        }.fillWidth().fillHeight()
+        """)
+        for change in [["title": .string("Two")], ["step": .int(1)], ["wide": .bool(true)], ["wide": .bool(false)]] as [[String: Value]] {
+            XCTAssertNil(stage.update(change))
+            XCTAssertEqual(stage.records, 0, "\(change)")
+        }
+        let update = try XCTUnwrap(stage.update(["step": .int(2), "wide": .bool(true)]))
+        XCTAssertTrue(update.animatesEverything)
+        XCTAssertEqual(update.curve.duration, 0.5)
+        XCTAssertEqual(stage.records, stage.places)
+        XCTAssertEqual(stage.kept["answer"]?.frame, CGRect(x: 0, y: 20, width: 40, height: 20))
+        XCTAssertEqual(stage.kept["box"]?.frame, CGRect(x: 0, y: 0, width: 40, height: 20))
+    }
+
+    func testATextFieldThatGrowsIsStructural() throws {
+        let stage = try Stage("""
+        meta structuralAnimation = 0.3
+        state text = ""
+        state tall = false
+        state wide = false
+        VStack(spacing: 0, alignment: .leading) {
+            TextField("Message", text: $text).frame(width: 100, height: tall ? 60 : 30).id("field")
+            Rect().frame(width: wide ? 20 : 10, height: 10).id("below")
+            Spacer()
+        }.fillWidth().fillHeight()
+        """)
+        XCTAssertNil(stage.update(["wide": .bool(true)]))
+        XCTAssertNotNil(stage.update(["tall": .bool(true)]))
+        XCTAssertEqual(stage.kept["below"]?.frame, CGRect(x: 0, y: 30, width: 20, height: 10))
+    }
+
+    func testTheAlternativeThatWasShownKeepsItsPlace() throws {
+        let stage = try Stage("""
+        meta structuralAnimation = 0.3
+        state wide = false
+        state more = false
+        VStack(spacing: 0, alignment: .leading) {
+            if more { Rect().frame(width: 10, height: 30) }
+            ViewThatFits {
+                Rect().frame(width: wide ? 300 : 100, height: 20).id("large")
+                Rect().frame(width: 50, height: 20).id("small")
+            }
+            Spacer()
+        }.fillWidth().fillHeight()
+        """)
+        XCTAssertNotNil(stage.update(["wide": .bool(true), "more": .bool(true)]))
+        XCTAssertEqual(stage.kept["large"]?.frame.size, CGSize(width: 100, height: 20))
+        XCTAssertNil(stage.kept["small"])
+        XCTAssertNotNil(stage.update(["more": .bool(false)]))
+        XCTAssertNil(stage.kept["large"])
+        XCTAssertEqual(stage.kept["small"]?.frame.size, CGSize(width: 50, height: 20))
+    }
+
+    func testRowsCreatedByScrollingHaveNoOldPlace() throws {
+        let stage = try Stage(Self.list, Self.items(0..<500))
+        stage.session.runtime.root.scrollOffset.y = 4_000
+        XCTAssertNotNil(stage.update(Self.items(0..<300)))
+        XCTAssertNil(stage.kept["row-100"])
+        XCTAssertNotNil(stage.update(["tall": .int(101)]))
+        XCTAssertNotNil(stage.kept["row-100"])
     }
 
     func testStructuralAnimationNeedsAChangeOfTheStructure() throws {

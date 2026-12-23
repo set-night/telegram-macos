@@ -14,6 +14,7 @@ final class AnimatedUpdateTests: XCTestCase {
         var size = CGSize(width: 300, height: 200)
         private(set) var drawn: [String: Drawn] = [:]
         private(set) var events: [String] = []
+        private var recorded = 0
 
         init(_ source: String, _ state: [String: Value] = [:]) throws {
             screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
@@ -25,7 +26,24 @@ final class AnimatedUpdateTests: XCTestCase {
                 self?.events.append(name)
                 return true
             }
+            let updates = screen.painter.updates, keep = updates.keep
+            updates.keep = { [weak self] in
+                self?.recorded += 1
+                keep?($0)
+            }
             paint(0)
+        }
+
+        func records(_ action: String, at time: Double) -> Int {
+            recorded = 0
+            run(action)
+            paint(time)
+            return recorded
+        }
+
+        var places: Int {
+            func count(_ e: Element) -> Int { e.children.reduce(e.kind.isTransparent ? 0 : 1) { $0 + count($1) } }
+            return count(screen.runtime.root)
         }
 
         func paint(_ time: Double) {
@@ -153,6 +171,132 @@ final class AnimatedUpdateTests: XCTestCase {
         probe.paint(1.5)
         XCTAssertEqual(Double(try XCTUnwrap(probe.drawn["a"]).frame.minX), 100 * Self.half, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(probe.drawn["a"]).alpha, 0.5 + 0.5 * Self.half, accuracy: 1e-6)
+    }
+
+    func testPlacesAreRecordedOnlyForAnimatedUpdates() throws {
+        let structural = try Probe("""
+        meta structuralAnimation = 1
+        state items = []
+        state title = "One"
+        state wide = false
+        state tall = -1
+        VStack(spacing: 0, alignment: .leading) {
+            Text(title).frame(width: wide ? 200 : 100, height: 20).background(wide ? "#ff0000" : "#0000ff")
+            ScrollView {
+                List(spacing: 0) {
+                    for item in items key item { ZStack { Image("row-\\(item)").fillWidth().fillHeight() }.fillWidth().frame(height: item == tall ? 90 : 40) }
+                }
+            }.fillWidth().fillHeight()
+        }.fillWidth().fillHeight()
+        on rename() { title = "Two" }
+        on widen() { wide = true }
+        on grow() { tall = 0 }
+        """, Self.items(0..<4))
+        XCTAssertEqual(structural.records("rename", at: 1), 0)
+        XCTAssertEqual(structural.records("widen", at: 2), 0)
+        XCTAssertEqual(structural.records("grow", at: 3), structural.places)
+        XCTAssertEqual(try XCTUnwrap(structural.tops(3.5)["row-1"]), 60 + 50 * Self.half, accuracy: 1e-6)
+
+        let answers = try Probe("""
+        state step = 0
+        state shown = false
+        state wide = false
+        ZStack(alignment: .topLeading) {
+            Image("a").frame(width: 20, height: 20).margin(leading: shown ? 100 : 0).onChange(of: step) { if step > 1 { withAnimation(1) { shown = true } } }
+            Image("b").frame(width: wide ? 60 : 20, height: 20).opacity(wide ? 1 : 0.5).margin(top: 40)
+        }.fillWidth().fillHeight()
+        on same() { withAnimation(1) { wide = false } }
+        on widen() { wide = true }
+        on advance() { step = step + 1 }
+        """)
+        XCTAssertEqual(answers.records("same", at: 0.5), 0)
+        XCTAssertEqual(answers.records("widen", at: 1), 0)
+        assertRect(answers.drawn["b"]?.frame, 0, 40, 60, 20)
+        XCTAssertEqual(answers.records("advance", at: 2), 0)
+        XCTAssertEqual(answers.records("advance", at: 3), answers.places)
+        answers.paint(3.5)
+        assertRect(answers.drawn["a"]?.frame, 100 * Self.half, 0, 20, 20)
+    }
+
+    func testAnAnswerAnimatesTheRestOfItsUpdate() throws {
+        let probe = try Probe("""
+        state on = false
+        state shown = false
+        ZStack(alignment: .topLeading) {
+            Image("a").frame(width: on ? 120 : 20, height: 20).opacity(on ? 1 : 0.5).margin(leading: shown ? 100 : 0).onChange(of: on) { withAnimation(1) { shown = true } }
+            Rect().fill(on ? "#ff0000" : "#0000ff").cornerRadius(on ? 10 : 0).rotation(on ? 90 : 0).frame(width: 20, height: 20).margin(top: 50).id("box")
+        }.fillWidth().fillHeight()
+        on go() { on = true }
+        """)
+        let box = try probe.element("box")
+        probe.run("go")
+        for (time, progress) in [(1, 0), (1.5, Self.half)] as [(Double, Double)] {
+            probe.paint(time)
+            assertRect(probe.drawn["a"]?.frame, 100 * progress, 0, 20 + 100 * progress, 20)
+            XCTAssertEqual(try XCTUnwrap(probe.drawn["a"]).alpha, 0.5 + 0.5 * progress, accuracy: 1e-6)
+            let look = try XCTUnwrap(probe.screen.painter.animated(box)), ink = try XCTUnwrap(look.fill.ink)
+            XCTAssertEqual(look.radii.tl, 10 * progress, accuracy: 1e-6)
+            XCTAssertEqual(look.turn.angle, 90 * progress, accuracy: 1e-6)
+            if progress == 0 { XCTAssertEqual(ink.b, 1, accuracy: 0.01) } else { XCTAssertGreaterThan(min(ink.r, ink.b), 0.1) }
+        }
+        probe.paint(2.1)
+        assertRect(probe.drawn["a"]?.frame, 100, 0, 120, 20)
+        XCTAssertNil(probe.screen.painter.animated(box))
+    }
+
+    func testAnAnswerStartsFromTheLastPictureAfterAnEarlierLayout() throws {
+        let probe = try Probe("""
+        state step = 0
+        state wide = false
+        state shown = false
+        ZStack(alignment: .topLeading) {
+            Image("a").frame(width: wide ? 120 : 20, height: 20).opacity(wide ? 1 : 0.5).margin(leading: shown ? 100 : 0).onChange(of: step) { withAnimation(1) { shown = true } }
+        }.fillWidth().fillHeight()
+        on widen() { wide = true }
+        on go() { step = 1 }
+        """)
+        probe.run("widen")
+        probe.screen.relayout()
+        probe.screen.down(CGPoint(x: 10, y: 10), button: 0, clicks: 1, modifiers: 0)
+        probe.screen.up(CGPoint(x: 10, y: 10), button: 0, clicks: 1, modifiers: 0)
+        probe.run("go")
+        for (time, progress) in [(1, 0), (1.5, Self.half)] as [(Double, Double)] {
+            probe.paint(time)
+            assertRect(probe.drawn["a"]?.frame, 100 * progress, 0, 20 + 100 * progress, 20)
+            XCTAssertEqual(try XCTUnwrap(probe.drawn["a"]).alpha, 0.5 + 0.5 * progress, accuracy: 1e-6)
+        }
+    }
+
+    func testAMeasuredSizeAnimatesFromTheLastPicture() throws {
+        let probe = try Probe("""
+        state tall = false
+        state box = null
+        state shown = false
+        VStack(spacing: 0, alignment: .leading) {
+            Rect().frame(width: 20, height: tall ? 60 : 20).geometry($box).onChange(of: box.height) { if box.height > 20 { withAnimation(1) { shown = true } } }
+            Image("a").frame(width: 20, height: 20).margin(leading: shown ? 100 : 0)
+            Spacer()
+        }.fillWidth().fillHeight()
+        on go() { tall = true }
+        """)
+        probe.run("go")
+        for (time, progress) in [(1, 0), (1.5, Self.half), (2.1, 1)] as [(Double, Double)] {
+            probe.paint(time)
+            assertRect(probe.drawn["a"]?.frame, 100 * progress, 20 + 40 * progress, 20, 20)
+        }
+    }
+
+    func testRowsCreatedByScrollingStartInPlaceWhenTheListChanges() throws {
+        let probe = try Probe(Self.rows("on cut() { items = slice(items, 0, 150) }", meta: "meta structuralAnimation = 1"), Self.items(0..<200))
+        for (step, offset) in [1_000, 0].enumerated() {
+            probe.scroll(to: CGFloat(offset))
+            probe.paint(Double(step) / 60)
+        }
+        probe.scroll(to: 4_000)
+        probe.run("cut")
+        let shown = probe.tops(1)
+        XCTAssertNotNil(shown["row-100"])
+        for (name, top) in shown { XCTAssertEqual(top, Double((Int(name.dropFirst(4)) ?? 0) * 40 - 4_000), accuracy: 1e-6, name) }
     }
 
     func testANewUpdateContinuesFromWhatIsDrawn() throws {
