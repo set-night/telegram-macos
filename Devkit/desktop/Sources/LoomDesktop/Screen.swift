@@ -274,10 +274,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             child.parent = self
             child.hostElement = element
             child.layoutOriginAtPaint = self.window(element).apply(.zero)
-            child.placement = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
+            let drawn = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
+            child.placement = drawn.then(.translation(-canvas.aside.x, -canvas.aside.y))
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
-                inner.t = child.placement
+                inner.t = drawn
                 child.frame(rect.size, scale: scale, time: time, on: inner, rootScreen: rootScreen, number: number)
             }
             return true
@@ -365,6 +366,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             GlassHost.scale = scale
             GlassClock.frame(time)
         }
+        startShakes(in: root, at: time)
         painter.time = time
         painter.reducesMotion = reducesMotion
         painter.tilts.pointer = pointer

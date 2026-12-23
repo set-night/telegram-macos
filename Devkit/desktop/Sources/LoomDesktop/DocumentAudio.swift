@@ -43,6 +43,9 @@ final class HostAudio: LoomAudioDevice {
             return HostAudio()
         }
         LoomAudio.install()
+        #if os(Windows)
+        Shakes.beep = { loom_sound_beep() }
+        #endif
     }
 
     var isRendering: Bool { loom_audio_playing() }

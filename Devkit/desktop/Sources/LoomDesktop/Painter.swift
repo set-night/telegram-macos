@@ -29,6 +29,7 @@ final class Painter {
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
     var presses = PressScales()
+    var shakes = Shakes()
     var field: Field?
     var selection: TextSelection?
     var reorder: Reorder?
@@ -90,6 +91,7 @@ final class Painter {
         (showsGuarded, isGuarded) = (false, false)
         strips.removeAll(keepingCapacity: true)
         presses.removeSettled(at: time)
+        shakes.removeSettled(at: time, reducesMotion: reducesMotion)
         fades.update(pressed: pressLook, at: time)
         animations.begin(at: time, size: size, tracking: followsPointer)
         followsPointer = false
@@ -228,6 +230,7 @@ final class Painter {
     private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        let canvas = shakes.isEmpty ? canvas : shaken(e, canvas)
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
@@ -1321,6 +1324,7 @@ final class Painter {
         let face = Face(family: Palette.monospaced, size: 24, weight: Palette.weight("medium"))
         let ink = palette.ink(.token(e.style.disabled ? "secondary" : "text"), "text")
         for (index, cell) in FieldLayout(e, type, field: active, texts: texts).cells.enumerated() {
+            let c = shakes.isEmpty ? c : shaken(e, cell: index, c)
             let current = !e.style.disabled && index == active.map { min($0.edit.caret, Field.limit(e) - 1) }
             c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: current ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
             guard digits.indices.contains(index) else { continue }
