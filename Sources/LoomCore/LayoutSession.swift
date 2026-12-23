@@ -4,6 +4,7 @@ public final class LoomLayoutSession {
     public let runtime: LoomRuntime
     public let engine: LayoutEngine
     public var keptElements: [Element] = []
+    public var matchedElements: LoomMatchedElements?
     public private(set) var rowGeneration = 0
     private let visibleRowsOnly: Bool
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
@@ -47,7 +48,7 @@ public final class LoomLayoutSession {
             let pending = runtime.lazyForEaches.filter { visited.insert(ObjectIdentifier($0)).inserted }
             guard !pending.isEmpty else { return }
             for rows in pending where template(rows, contains: kinds) {
-                for index in 0..<rows.rowCount { runtime.realize(rows, row: index) }
+                for index in 0..<rows.rowCount where !rows.isLazyRowRealized(index) { realize(rows, row: index) }
                 rows.orderRealizedRows()
             }
         }
@@ -65,8 +66,26 @@ public final class LoomLayoutSession {
     }
 
     private func update() {
-        _ = runtime.flush()
-        if visibleRowsOnly, realizeRevealedRows() { _ = runtime.flush() }
+        flush()
+        if visibleRowsOnly, realizeRevealedRows() { flush() }
+    }
+
+    private func flush() {
+        let result = runtime.flush()
+        matchedElements?.note(result)
+    }
+
+    @discardableResult
+    public func realize(_ rows: Element, row index: Int) -> Element? {
+        guard let row = runtime.realize(rows, row: index) else { return nil }
+        matchedElements?.noteRealized(row)
+        return row
+    }
+
+    public func realizeRow(withId id: String, in rows: Element? = nil) -> Element? {
+        guard let row = runtime.realizeRow(withId: id, in: rows) else { return nil }
+        matchedElements?.noteRealized(row)
+        return row
     }
 
     private func realizeRevealedRows() -> Bool {
@@ -74,7 +93,7 @@ public final class LoomLayoutSession {
         for rows in runtime.lazyForEaches where rows.layoutParentKind == .hlist && !rows.isConcealed {
             var node = rows.layoutParent?.layoutParent
             while let current = node, current.kind != .hscroll { node = current.layoutParent }
-            if let id = node?.unrealisedRevealId, runtime.realizeRow(withId: id, in: rows) != nil { changed = true }
+            if let id = node?.unrealisedRevealId, realizeRow(withId: id, in: rows) != nil { changed = true }
         }
         return changed
     }
@@ -107,7 +126,7 @@ public final class LoomLayoutSession {
             var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * 0.5) } ?? 0
             while true {
                 index = rows.firstUnrealizedLazyRow(from: index, offsets: offsets, limit: limit, forward: true)
-                guard index < offsets.count, offsets[index] <= limit, runtime.realize(rows, row: index) != nil else { break }
+                guard index < offsets.count, offsets[index] <= limit, realize(rows, row: index) != nil else { break }
                 changed = true
                 if needsEstimate { break }
                 index += 1

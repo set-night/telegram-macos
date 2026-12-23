@@ -141,6 +141,13 @@ final class Animations {
             edge = Track(look.edge)
         }
 
+        func aim(_ look: Shown, _ curve: LoomCurve, at time: Double) {
+            _ = center.aim(CGPoint(x: look.frame.midX, y: look.frame.midY), curve, at: time)
+            _ = size.aim(look.frame.size, curve, at: time)
+            _ = opacity.aim(look.opacity, curve, at: time)
+            _ = radii.aim(look.radii, curve, at: time)
+        }
+
         var running: Bool {
             center.running || size.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running
         }
@@ -152,13 +159,14 @@ final class Animations {
     private var lastOffsets: [ObjectIdentifier: CGPoint] = [:]
     private var paint = 0
     private var time = 0.0
-    private var still = false
+    private(set) var still = false
     private var size = CGSize.zero
     var carried = false
     weak var reordered: Element?
+    var update: LoomCurve?
 
     init(_ document: Document) {
-        nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .animation || $0.key == .colorAnimation } }.map(Int32.init))
+        nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { [.animation, .colorAnimation, .matchedGeometry].contains($0.key) } }.map(Int32.init))
     }
 
     func covers(_ e: Element) -> Bool { !nodes.isEmpty && nodes.contains(e.node) }
@@ -184,8 +192,15 @@ final class Animations {
         return lastOffsets[id].map { $0 != e.scrollOffset } ?? false
     }
 
+    func place(_ e: Element, _ look: Shown, from start: Shown, _ curve: LoomCurve) {
+        let motion = Motion(e, start)
+        motion.aim(look, curve, at: time)
+        motion.paint = paint
+        motions[ObjectIdentifier(e)] = motion
+    }
+
     func shown(_ e: Element, _ look: Shown) -> (look: Shown, running: Bool) {
-        let id = ObjectIdentifier(e), s = e.style
+        let id = ObjectIdentifier(e), s = e.style, look = s.matchedGeometry.isEmpty ? look : look.withCorners(of: e)
         guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
             let made = Motion(e, look)
             made.paint = paint
@@ -193,7 +208,8 @@ final class Animations {
             return (look, false)
         }
         motion.paint = paint
-        let curve = still || s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
+        let own = s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
+        let curve = still ? nil : own ?? (motion.running ? update : nil)
         let recolor = still ? nil : s.colorCurve ?? curve
         let center = CGPoint(x: look.frame.midX, y: look.frame.midY)
         let slides = reordered != nil && e.layoutParent === reordered
