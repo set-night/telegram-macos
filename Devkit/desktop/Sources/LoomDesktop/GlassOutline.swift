@@ -6,14 +6,19 @@ struct GlassPath {
     var box: CGRect
 
     init?(_ content: VectorContent, _ node: VectorNode, into rect: CGRect) {
-        var raw: [(VectorVerb, [(x: Double, y: Double)])] = []
-        content.steps(node) { verb, points in raw.append((verb, points.map { ($0.x, $0.y) })) }
-        guard let source = Self.bounds(raw), source.width > 0, source.height > 0, rect.width > 0, rect.height > 0 else { return nil }
+        guard let source = Self.bounds(Self.raw(content, node, Affine())), source.width > 0, source.height > 0, rect.width > 0, rect.height > 0 else { return nil }
         let k = min(Double(rect.width / source.width), Double(rect.height / source.height))
         let dx = Double(rect.minX) + (Double(rect.width) - Double(source.width) * k) / 2 - Double(source.minX) * k
         let dy = Double(rect.minY) + (Double(rect.height) - Double(source.height) * k) / 2 - Double(source.minY) * k
-        steps = raw.compactMap { verb, points in
-            let p = points.map { [$0.x * k + dx, $0.y * k + dy] }
+        self.init(content, node, at: Affine(a: k, b: 0, c: 0, d: k, tx: dx, ty: dy))
+    }
+
+    init?(_ content: VectorContent, _ node: VectorNode, at place: Affine) {
+        let raw = Self.raw(content, node, place)
+        guard let bounds = Self.bounds(raw), bounds.width > 0, bounds.height > 0 else { return nil }
+        box = bounds
+        steps = raw.map { verb, points in
+            let p = points.map { [$0.x, $0.y] }
             switch verb {
             case .move: return .move(p[0])
             case .line: return .line(p[0])
@@ -22,7 +27,12 @@ struct GlassPath {
             case .close: return .close
             }
         }
-        box = CGRect(x: Double(source.minX) * k + dx, y: Double(source.minY) * k + dy, width: Double(source.width) * k, height: Double(source.height) * k)
+    }
+
+    private static func raw(_ content: VectorContent, _ node: VectorNode, _ place: Affine) -> [(VectorVerb, [(x: Double, y: Double)])] {
+        var raw: [(VectorVerb, [(x: Double, y: Double)])] = []
+        content.steps(node) { verb, points in raw.append((verb, points.map { place.apply($0.x, $0.y) })) }
+        return raw
     }
 
     private static func flatten(_ raw: [(VectorVerb, [(x: Double, y: Double)])], pieces: Int) -> [[(x: Double, y: Double)]] {
