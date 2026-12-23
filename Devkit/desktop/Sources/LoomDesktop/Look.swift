@@ -37,6 +37,7 @@ final class Look {
     private var corners: (size: CGSize, radii: Radii)?
     private var text: Text?
     var changes: ShownContent?
+    var bar: LinearBar?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll

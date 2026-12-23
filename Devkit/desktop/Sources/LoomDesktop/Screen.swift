@@ -222,6 +222,10 @@ final class Screen: LoomRuntimeDelegate {
         checkReorder()
         if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
            e.kind == .colorPicker || Painter.KnobSlider(e) != nil { drag = nil }
+        if let e = drag, LinearBar.holds(e), e.parent == nil && e !== root {
+            drag = nil
+            painter.scrubber.drop()
+        }
         if let pressed = painter.pressed, pressed.kind == .button, pressed.style.disabled {
             cancelLongPress()
             painter.pressed = nil
@@ -252,6 +256,7 @@ final class Screen: LoomRuntimeDelegate {
             GlassClock.frame(time)
         }
         painter.time = time
+        (painter.media, painter.scale) = (clock.media, scale)
         painter.reducesMotion = reducesMotion
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
@@ -420,6 +425,7 @@ final class Screen: LoomRuntimeDelegate {
             if let found, let action = found.element.style.onHover { runtime.perform(action: action, on: found.element, arguments: arguments(true, found.element, found.local)) }
             hoverTarget = found?.element
         }
+        if drag == nil, runtime.scrubHandlers { painter.scrubber.hover(p.flatMap { hit($0, LinearScrubber.tracks) }, runtime) }
         loom_host_redraw()
     }
 
@@ -508,7 +514,10 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
-        if !held { cancelReorder() }
+        if !held {
+            cancelReorder()
+            cancelScrub()
+        }
         if let menu = painter.menu {
             pointer = p
             painter.menu?.selected = menu.command(at: p)
@@ -740,6 +749,7 @@ final class Screen: LoomRuntimeDelegate {
         if button != 0, painter.reorder?.isHeld == true { return }
         finishReorder()
         cancelGlass()
+        if button == 0 { cancelScrub() }
         pressedAt = p
         swipePress = button == 0 && pressSwipe(p)
         if swipePress { return }
@@ -836,8 +846,12 @@ final class Screen: LoomRuntimeDelegate {
                 return
             }
             drag = e
-            slide(e, p)
-            liftStep(e)
+            if LinearBar.holds(e) {
+                painter.scrubber.press(e, local, runtime)
+            } else {
+                slide(e, p)
+                liftStep(e)
+            }
             return
         }
         if e.kind == .chartPreview {
@@ -900,7 +914,9 @@ final class Screen: LoomRuntimeDelegate {
         selecting = false
         selectingText = false
         if button == 0, let e = drag, Painter.KnobSlider(e) != nil { slide(e, p) }
+        if let e = drag, LinearBar.holds(e) { release(e, at: p, cancelled: button != 0 || e.style.disabled || isBusy(e)) }
         drag = nil
+        if runtime.scrubHandlers, hit(p, LinearScrubber.tracks) == nil { painter.scrubber.hover(nil, runtime) }
         loom_host_redraw()
         guard button == 0 else { return }
         if let e = pressedSpoiler {
@@ -1109,11 +1125,30 @@ final class Screen: LoomRuntimeDelegate {
         return dropped
     }
 
+    private func cancelScrub() {
+        if let e = drag, LinearBar.holds(e) {
+            drag = nil
+            _ = painter.scrubber.release(e, .zero, cancelled: true, runtime)
+            loom_host_redraw()
+        }
+        for child in nested.values { child.cancelScrub() }
+    }
+
+    private func release(_ e: Element, at p: CGPoint, cancelled: Bool) {
+        guard let local = window(e).inverse?.apply(p), let value = painter.scrubber.release(e, local, cancelled: cancelled, runtime) else { return painter.scrubber.drop() }
+        change(e, .double(value))
+        painter.scrubber.report(e, "move", nil, runtime)
+    }
+
     private func slide(_ e: Element, _ p: CGPoint) {
         guard !e.style.disabled else { return }
         guard let local = window(e).inverse?.apply(p) else { return }
         if e.kind == .colorPicker {
             if let color = ColorPicker.of(e).drag(to: local, in: e.frame.size) { change(e, .string(color)) }
+            return
+        }
+        if LinearBar.holds(e) {
+            if let value = painter.scrubber.drag(e, local, runtime) { change(e, .double(value)) }
             return
         }
         let s = e.style

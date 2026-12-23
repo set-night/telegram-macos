@@ -3436,8 +3436,7 @@ final class BarLayer: LoomLayer {
             configure(e, style: s, theme: theme())
             return
         }
-        let span = s.maxValue - s.minValue
-        fraction = CGFloat(span > 0 ? max(0, min(1, (s.value - s.minValue) / span)) : 0)
+        fraction = LoomLinearGeometry.value(s.value, from: s.minValue, to: s.maxValue)
         let width = max(0, lw)
         lineWidth = width
         bar.motion(playback: s.playback, fraction: fraction, lineWidth: width, bounds: bounds, scale: contentsScale, curve: curve)
@@ -3446,7 +3445,7 @@ final class BarLayer: LoomLayer {
     func configure(_ e: Element, style s: ElementStyle, theme: LoomTheme) {
         let span = s.maxValue - s.minValue
         let low = s.minValue
-        fraction = CGFloat(span > 0 ? max(0, min(1, (s.value - low) / span)) : 0)
+        fraction = LoomLinearGeometry.value(s.value, from: low, to: s.maxValue)
         hasKnob = e.kind == .slider
         lineWidth = e.kind == .slider ? s.lineWidth.map { max(0, $0) } : nil
         verticalPadding = e.kind == .slider && s.vertical ? s.padding : nil
