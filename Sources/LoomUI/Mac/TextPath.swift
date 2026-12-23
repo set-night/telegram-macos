@@ -37,9 +37,7 @@ final class TextPathLetters {
         var clusters: [Cluster] = []
         clusters.reserveCapacity(atlas.glyphs.count)
         let lineBox = box.lines.isEmpty ? 0 : box.size.height / CGFloat(box.lines.count)
-        let ordered = pens.sorted { ($0.value.lineStart + $0.value.x, $0.key.location) < ($1.value.lineStart + $1.value.x, $1.key.location) }
-        var rank: [PenKey: Int] = [:]
-        for (k, pen) in ordered.enumerated() { rank[pen.key] = k }
+        let distances = Dictionary(uniqueKeysWithValues: zip(pens.keys, LoomTextPathCluster.distances(Array(pens.values), tracking: spec.tracking)))
         for copy in 0..<spec.copies {
             for g in atlas.glyphs {
                 let key = PenKey(line: g.line, location: g.location)
@@ -55,8 +53,7 @@ final class TextPathLetters {
                 l.anchorPoint = CGPoint(x: (centre.x - g.frame.minX) / g.frame.width, y: (centre.y - g.frame.minY) / g.frame.height)
                 l.position = centre
                 container.addSublayer(l)
-                let tracked = pen.lineStart + pen.x + pen.advance / 2 + spec.tracking * (CGFloat(rank[key] ?? 0) + 0.5)
-                clusters.append(Cluster(layer: l, distance: tracked, copy: copy))
+                clusters.append(Cluster(layer: l, distance: distances[key] ?? 0, copy: copy))
             }
         }
         layout = (spec.centered, spec.copies, spec.tracking)
@@ -77,18 +74,13 @@ final class TextPathLetters {
         let location: Int
     }
 
-    struct Pen {
-        let x: CGFloat
-        let advance: CGFloat
-        let lineStart: CGFloat
-    }
-
-    static func pens(_ box: TextBox) -> [PenKey: Pen] {
-        var out: [PenKey: Pen] = [:]
+    static func pens(_ box: TextBox) -> [PenKey: LoomTextPathCluster] {
+        var out: [PenKey: LoomTextPathCluster] = [:]
         var lineStart: CGFloat = 0
         for (index, line) in box.lines.enumerated() {
             for cluster in line.clusters(in: box.string) {
-                out[PenKey(line: index, location: cluster.location)] = Pen(x: cluster.extent.minX, advance: max(0, cluster.extent.maxX - cluster.extent.minX), lineStart: lineStart)
+                out[PenKey(line: index, location: cluster.location)] = LoomTextPathCluster(line: index, location: cluster.location, x: cluster.extent.minX,
+                                                                                             advance: max(0, cluster.extent.maxX - cluster.extent.minX), lineStart: lineStart)
             }
             lineStart += line.metrics.width
         }
@@ -107,11 +99,10 @@ final class TextPathLetters {
         placed = spec
         self.carried = moving ? carried.truncatingRemainder(dividingBy: max(1, path.length)) : 0
         animatedFrom = nil
-        let spacing = path.length / CGFloat(spec.copies)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for c in clusters {
-            let at = path.point(at: c.distance + spec.offset + self.carried + CGFloat(c.copy) * spacing, inset: spec.inset)
+            let at = path.point(at: spec.distance(c.distance, copy: c.copy, travelled: self.carried, length: path.length), inset: spec.inset)
             c.layer.position = at.point
             c.layer.transform = CATransform3DMakeRotation(at.angle, 0, 0, 1)
             c.layer.removeAnimation(forKey: TextPathLetters.animationKey)
@@ -134,7 +125,7 @@ final class TextPathLetters {
             let begin = container.convertTime(CACurrentMediaTime(), from: nil)
             animatedFrom = begin
             for c in clusters {
-                var start = (c.distance + spec.offset + self.carried + CGFloat(c.copy) * spacing).truncatingRemainder(dividingBy: path.length)
+                var start = spec.distance(c.distance, copy: c.copy, travelled: self.carried, length: path.length).truncatingRemainder(dividingBy: path.length)
                 if start < 0 { start += path.length }
                 let move = CAKeyframeAnimation(keyPath: "position")
                 move.values = points

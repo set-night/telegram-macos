@@ -211,7 +211,7 @@ impl Group {
                 Shape::Image(draw) => {
                     group.add(item.clip, draw.bounds.intersect(&draw.image), Part::Picture(draw.bounds, draw.image, draw.radii, draw.data.clone()));
                 }
-                Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) => return None,
+                Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Turned(..) => return None,
             }
             if group.parts.len() > MAX_PARTS {
                 return None;
@@ -517,7 +517,7 @@ pub fn loom_blur_end(sigma: f32) -> bool {
 mod tests {
     use super::super::{
         STAGE, begin, loom_blend, loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad,
-        loom_shadow, reset,
+        loom_shadow, loom_text_turned_paint, reset,
     };
     use super::*;
     use crate::desktop::media::tests::exclusive;
@@ -616,6 +616,10 @@ mod tests {
         square(10., 10.);
         assert!(!loom_blur_end(4.));
         assert_eq!((count(), images().len()), (3, 0));
+        loom_blur_begin();
+        loom_text_turned_paint(1, 0, 0, 0., 1., -1., 0., 10., 10., 1., false, 0);
+        assert!(!loom_blur_end(4.));
+        assert_eq!((count(), images().len()), (4, 0));
         for sigma in [0., -1., f32::NAN, f32::INFINITY] {
             loom_blur_begin();
             square(10., 10.);
@@ -624,7 +628,7 @@ mod tests {
         loom_blur_begin();
         assert!(!loom_blur_end(4.));
         assert!(!loom_blur_end(4.));
-        assert_eq!((count(), held()), (7, 0));
+        assert_eq!((count(), held()), (8, 0));
         reset();
     }
 
