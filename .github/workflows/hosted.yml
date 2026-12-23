@@ -9,24 +9,24 @@ permissions:
 jobs:
   rows:
     if: github.repository == 'set-night/telegram-macos' && github.ref == 'refs/heads/ci/row-selection-identity'
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 15
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       GIT_TERMINAL_PROMPT: '0'
     steps:
       - name: Check native macOS and Swift
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           sw_vers
           test -d "$DEVELOPER_DIR"
           xcodebuild -version
-          xcodebuild -version | grep -Fx 'Xcode 26.6'
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
           xcrun --sdk macosx --show-sdk-version
           swift --version
-          swift --version | grep -F 'Swift version 6.3.3'
+          swift --version | grep -F 'Swift version 6.2.4'
           python3 --version
       - name: Assemble the isolated row package from pinned public trees
         shell: bash
