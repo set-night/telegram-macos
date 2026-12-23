@@ -179,11 +179,76 @@ fn layers(bounds: Option<Bounds<Pixels>>, angle: f32, stops: &[Stop]) -> Vec<(Op
     vec![(None, stops[0], stops[stops.len() - 1])]
 }
 
+const GRADIENT_CELLS: f32 = 1024.;
+
+fn needs_cells(bounds: Bounds<Pixels>, angle: f32, stops: &[Stop]) -> bool {
+    stops.len() > 2 && strip(bounds, angle, 0., 1.).is_none() && stops.iter().any(|stop| stop.1.a < 1.)
+}
+
+fn cells(bounds: Bounds<Pixels>, visible: Bounds<Pixels>, scale: f32, angle: f32, stops: &[Stop]) -> Vec<(Bounds<Pixels>, Stop, Stop)> {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (dx, dy) = (sin, -cos);
+    let (width, height) = (f32::from(bounds.size.width) * scale, f32::from(bounds.size.height) * scale);
+    let length = (dx * width).abs() + (dy * height).abs();
+    let seen = bounds.intersect(&visible);
+    if length <= 0. || seen.is_empty() {
+        return Vec::new();
+    }
+    let rows = dx.abs() >= dy.abs();
+    let (main, cross) = if rows { (dx, dy) } else { (dy, dx) };
+    let device = |from: Pixels, to: Pixels| ((f32::from(from) * scale).floor(), (f32::from(to) * scale).ceil());
+    let (across, down) = (device(seen.left(), seen.right()), device(seen.top(), seen.bottom()));
+    let ((left, right), (top, bottom)) = if rows { (across, down) } else { (down, across) };
+    let center = bounds.center();
+    let (x, y) = (f32::from(center.x) * scale, f32::from(center.y) * scale);
+    let (middle, level) = if rows { (x, y) } else { (y, x) };
+    let last = stops.len() - 2;
+    let step = ((bottom - top) * (last + 1) as f32 / GRADIENT_CELLS).ceil().max(1.);
+    let mut cells = Vec::new();
+    let mut row = top;
+    while row < bottom {
+        let end = (row + step).min(bottom);
+        let edge = |at: f32| {
+            let along = (at - 0.5) * length - cross * ((row + end) / 2. - level);
+            (middle + along / main).round().clamp(left, right)
+        };
+        for (i, pair) in stops.windows(2).enumerate() {
+            if pair[0].1.a <= 0. && pair[1].1.a <= 0. {
+                continue;
+            }
+            let (start, stop) = if main > 0. { (left, right) } else { (right, left) };
+            let from = if i == 0 { start } else { edge(pair[0].0) };
+            let to = if i == last { stop } else { edge(pair[1].0) };
+            let (low, high) = (from.min(to), from.max(to));
+            if high > low {
+                let cell = |v: f32| px(v / scale);
+                let bounds = if rows {
+                    Bounds::new(point(cell(low), cell(row)), size(cell(high - low), cell(end - row)))
+                } else {
+                    Bounds::new(point(cell(row), cell(low)), size(cell(end - row), cell(high - low)))
+                };
+                cells.push((bounds, pair[0], pair[1]));
+            }
+        }
+        row = end;
+    }
+    cells
+}
+
 impl Fill {
     fn paint(&self, window: &mut Window, bounds: Option<Bounds<Pixels>>, draw: impl Fn(&mut Window, Background, bool)) {
         match self {
             Fill::Solid(color) => draw(window, (*color).into(), true),
             Fill::Gradient(angle, stops) => {
+                if let Some(bounds) = bounds.filter(|bounds| needs_cells(*bounds, *angle, stops)) {
+                    let visible = window.content_mask().bounds;
+                    for (mask, from, to) in cells(bounds, visible, window.scale_factor(), *angle, stops) {
+                        window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                            draw(window, two(*angle, from, to), false);
+                        });
+                    }
+                    return draw(window, rgba(0).into(), true);
+                }
                 let layers = layers(bounds, *angle, stops);
                 let count = layers.len();
                 for (i, (mask, from, to)) in layers.into_iter().enumerate() {
@@ -589,5 +654,57 @@ mod tests {
             let clear = Hsla { a: 0., ..stops[2].1 };
             assert_eq!(painted, [(None, stops[0], stops[1]), (None, (0.5, clear), stops[2])]);
         }
+    }
+
+    fn at(cells: &[(Bounds<Pixels>, Stop, Stop)], x: f32, y: f32) -> Vec<(f32, f32)> {
+        cells
+            .iter()
+            .filter(|(bounds, ..)| bounds.contains(&point(px(x), px(y))))
+            .map(|(_, from, to)| (from.0, to.0))
+            .collect()
+    }
+
+    #[test]
+    fn a_diagonal_gradient_with_a_clear_stop_covers_every_pixel_once() {
+        let stops: Vec<Stop> = [0xffffff20_u32, 0xffffff80, 0xff000040, 0xffffff10]
+            .into_iter()
+            .zip([0., 0.38, 0.47, 1.])
+            .map(|(color, at)| (at, rgba(color).into()))
+            .collect();
+        let bounds = rect(10., 20., 60., 40.);
+        for scale in [1., 1.25, 2.] {
+            for angle in [30., 45., 70., 125., 200., 250., 300., 343.] {
+                assert!(needs_cells(bounds, angle, &stops));
+                let cells = cells(bounds, rect(0., 0., 200., 200.), scale, angle, &stops);
+                let (sin, cos) = f32::to_radians(angle).sin_cos();
+                let length = 60. * sin.abs() + 40. * cos.abs();
+                for row in 0..(39. * scale) as i32 {
+                    for column in 0..(59. * scale) as i32 {
+                        let (x, y) = (((10. * scale).ceil() + column as f32 + 0.5) / scale, ((20. * scale).ceil() + row as f32 + 0.5) / scale);
+                        let found = at(&cells, x, y);
+                        assert_eq!(found.len(), 1, "{x}, {y} at {angle} and scale {scale}");
+                        let place = 0.5 + ((x - 40.) * sin - (y - 40.) * cos) / length;
+                        let slack = 1.1 / (length * scale);
+                        assert!(place >= found[0].0 - slack && place <= found[0].1 + slack, "{place} in {found:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_band_of_light_takes_only_its_own_cells() {
+        let stops: Vec<Stop> = [0xffffff00_u32, 0xffffff00, 0xffffff1f, 0xffffff00, 0xffffff00]
+            .into_iter()
+            .zip([0., 0.38, 0.427, 0.473, 1.])
+            .map(|(color, at)| (at, rgba(color).into()))
+            .collect();
+        let bounds = rect(-80., -80., 240., 240.);
+        let seen = cells(bounds, rect(0., 0., 80., 80.), 2., 135., &stops);
+        assert!(!seen.is_empty() && seen.len() <= 320);
+        assert!(at(&seen, 20., 20.).len() == 1 && at(&seen, 70., 70.).is_empty());
+        assert!(cells(bounds, rect(200., 0., 10., 10.), 2., 135., &stops).is_empty());
+        assert!(!needs_cells(bounds, 90., &stops) && !needs_cells(bounds, 135., &stops[..2]));
+        assert!(cells(rect(0., 0., 9000., 9000.), rect(0., 0., 9000., 9000.), 2., 135., &stops).len() <= 1100);
     }
 }
