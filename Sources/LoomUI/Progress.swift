@@ -341,7 +341,7 @@ final class RadialProgressLayer: LoomLayer {
     var paint: RadialPaint?
     var configured = false
     var images: ((String) -> CGImage?)?
-    var appliedRotation: (CFTimeInterval, CGFloat, Double)?
+    var appliedRotation: RadialRotation?
     var lastKey: [AnyHashable] = []
     var reduce = false
     var horizon: CFTimeInterval = 0
@@ -455,7 +455,7 @@ final class RadialProgressLayer: LoomLayer {
                 l.part = nil
             }
         }
-        let frames = events(from: time)
+        let frames = model.frames(from: time, reduceMotion: reduce)
         if p.cutout {
             arc.contents = nil
             arc.part = nil
@@ -472,26 +472,10 @@ final class RadialProgressLayer: LoomLayer {
             cut.part = nil
         }
         applyRotation(frames, to: p.cutout ? cut : arc)
-        let animating = horizon > time && !relayout
-        if animating && animated && body.part != nil {
-            if wraps { CATransaction.commit() }
-            startTicking()
-            return
-        }
-        displayFrame(at: time)
+        let playback = RadialPlayback(horizon: horizon).update(at: time, animated: animated, relayout: relayout, drawn: body.part != nil)
+        if case .draw = playback { displayFrame(at: time) }
         if wraps { CATransaction.commit() }
-        if horizon > time { startTicking() } else { stopTicking() }
-    }
-
-    func events(from time: CFTimeInterval) -> [RadialFrame] {
-        let ends = [model.flowTrack?.end, model.ring.progressTrack?.end, model.ring.alphaTrack?.end, model.morphTrack?.end, model.swapTrack?.end, horizon].compactMap { $0 }.filter { $0 > time }
-        var m = model
-        var out = [RadialFrame(m, at: time, reduceMotion: reduce)]
-        for t in Set(ends).sorted() {
-            m.advance(to: t)
-            out.append(RadialFrame(m, at: t, reduceMotion: reduce))
-        }
-        return out
+        if playback == .draw(ticks: false) { stopTicking() } else { startTicking() }
     }
 
     func iconID(_ c: RadialFrame.Content?) -> ObjectIdentifier? {
@@ -501,10 +485,8 @@ final class RadialProgressLayer: LoomLayer {
 
     func draw(at time: CFTimeInterval) {
         guard let p = paint else { return }
-        var m = model
-        m.advance(to: time)
-        let f = RadialFrame(m, at: time, reduceMotion: reduce)
-        let resting = time >= horizon
+        let f = model.frame(at: time, reduceMotion: reduce)
+        let resting = RadialPlayback(horizon: horizon).ends(at: time)
         func show(_ layer: RadialPartLayer, _ part: RadialRaster.Part) {
             guard layer.part != part else { return }
             let first = layer.part == nil
@@ -518,23 +500,21 @@ final class RadialProgressLayer: LoomLayer {
         }
         show(body, .body(f.body, iconID(f.content), iconID(f.old)))
         if p.cutout {
-            if resting && f.ring.alpha <= 0 {
+            switch f.ring.mask(resting: resting, shown: body.mask != nil) {
+            case .remove:
                 body.mask = nil
                 cut.part = nil
                 cut.contents = nil
-            } else if f.ring.alpha > 0 || body.mask != nil {
+            case .show:
                 show(cut, .cut(f.ring))
                 body.mask = cut
+            case .keep:
+                break
             }
         } else {
-            let r = f.ring
-            if r.alpha > 0 && r.alpha < 1 {
-                show(arc, .ring(RadialRingKey(alpha: 1, progress: r.progress)))
-                arc.opacity = Float(r.alpha)
-            } else {
-                show(arc, .ring(r))
-                arc.opacity = 1
-            }
+            let ring = f.ring.layered
+            show(arc, .ring(ring.key))
+            arc.opacity = Float(ring.opacity)
         }
     }
 
@@ -548,10 +528,11 @@ final class RadialProgressLayer: LoomLayer {
     func tick(at time: CFTimeInterval? = nil) {
         ticks += 1
         let t = time ?? now()
-        displayFrame(at: min(t, horizon))
-        if t >= horizon {
+        let playback = RadialPlayback(horizon: horizon)
+        displayFrame(at: playback.shown(at: t))
+        if playback.ends(at: t) {
             stopTicking()
-            if appliedRotation != nil, appliedRotation?.2.isFinite == true {
+            if appliedRotation?.isEndless == false {
                 arc.removeAnimation(forKey: "rotation")
                 cut.removeAnimation(forKey: "rotation")
                 appliedRotation = nil
@@ -601,7 +582,7 @@ final class RadialProgressLayer: LoomLayer {
 
     func reviveRotation() {
         guard configured, let p = paint, appliedRotation != nil else { return }
-        applyRotation(events(from: now()), to: p.cutout ? cut : arc)
+        applyRotation(model.frames(from: now(), reduceMotion: reduce), to: p.cutout ? cut : arc)
     }
 
     func reattachClock() {
@@ -617,28 +598,20 @@ final class RadialProgressLayer: LoomLayer {
     }
 
     private func applyRotation(_ frames: [RadialFrame], to target: CALayer) {
-        guard let last = frames.last else { return }
-        var wanted: (CFTimeInterval, CGFloat, Double)?
-        if last.rotating {
-            wanted = (last.rotationBegin, last.rotationFrom, .infinity)
-        } else if let i = frames.lastIndex(where: { $0.rotating }) {
-            let on = frames[i]
-            let stop = i + 1 < frames.count ? frames[i + 1].time : on.time
-            wanted = (on.rotationBegin, on.rotationFrom, stop - on.rotationBegin)
-        }
+        let wanted = RadialRotation(frames)
         let other = target === arc ? cut : arc
         other.removeAnimation(forKey: "rotation")
-        if let w = wanted, let a = appliedRotation, a.0 == w.0, a.1 == w.1, a.2 == w.2, target.animation(forKey: "rotation") != nil { return }
+        if wanted != nil, appliedRotation == wanted, target.animation(forKey: "rotation") != nil { return }
         if wanted == nil, appliedRotation == nil { return }
         target.removeAnimation(forKey: "rotation")
         appliedRotation = wanted
         guard let w = wanted else { return }
         let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.fromValue = w.1
-        a.toValue = w.1 + 2 * .pi
-        a.duration = Double(2 * CGFloat.pi / RadialProgressModel.rotationSpeed)
-        a.beginTime = w.0
-        if w.2.isFinite { a.repeatDuration = max(0, w.2) } else { a.repeatCount = .infinity }
+        a.fromValue = w.from
+        a.toValue = w.from + 2 * .pi
+        a.duration = RadialRotation.turn
+        a.beginTime = w.begin
+        if w.isEndless { a.repeatCount = .infinity } else { a.repeatDuration = max(0, w.length) }
         a.timingFunction = CAMediaTimingFunction(name: .linear)
         a.isRemovedOnCompletion = true
         target.add(a, forKey: "rotation")
@@ -652,7 +625,7 @@ final class InfiniteProgressLayer: LoomLayer {
     var progress: CGFloat?
     var started = false
     var lastKey: (Double, Double, Double)?
-    var determinate: (from: CGFloat, to: CGFloat, begin: CFTimeInterval, duration: Double)?
+    var determinate: LoomProgressFill?
     var lineWidthValue: CGFloat?
     var inset: CGFloat = 0
 
@@ -703,32 +676,28 @@ final class InfiniteProgressLayer: LoomLayer {
         updateProgress()
     }
 
-    var laidOut: (CGSize, CGFloat?, CGFloat, CGFloat)?
+    var laidOut: (ring: LoomProgressRing, scale: CGFloat)?
 
     override func layoutContent() {
-        let geometry = (bounds.size, lineWidthValue, inset, contentsScale)
-        if let l = laidOut, l.0 == geometry.0, l.1 == geometry.1, l.2 == geometry.2, l.3 == geometry.3 { return }
-        laidOut = geometry
+        let ring = LoomProgressRing(size: bounds.size, lineWidth: lineWidthValue, inset: inset)
+        if let laidOut, laidOut.ring == ring, laidOut.scale == contentsScale { return }
+        laidOut = (ring, contentsScale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shape.contentsScale = max(1, contentsScale)
         shape.frame = bounds
-        let size = bounds.size
-        let factor = size.width / 50
-        let lw = lineWidthValue ?? max(1.6, 2.25 * factor)
-        let diameter = lineWidthValue != nil ? size.width - lw - inset : size.width - lw - 2.5 * 2 - inset
         let path = CGMutablePath()
-        path.addArc(center: CGPoint(x: size.width / 2, y: size.height / 2), radius: max(0, diameter / 2), startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi, clockwise: false)
-        shape.lineWidth = lw
+        path.addArc(center: CGPoint(x: ring.size.width / 2, y: ring.size.height / 2), radius: ring.radius, startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi, clockwise: false)
+        shape.lineWidth = ring.lineWidth
         shape.path = path
         CATransaction.commit()
     }
 
     private func startRotation() {
         let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.duration = 1.5
-        a.fromValue = Float.pi + 0.58
-        a.toValue = Float.pi + 0.58 + Float.pi * 2
+        a.duration = LoomEndlessProgress.turn
+        a.fromValue = LoomEndlessProgress.angle
+        a.toValue = LoomEndlessProgress.angle + Float.pi * 2
         a.repeatCount = .infinity
         a.timingFunction = CAMediaTimingFunction(name: .linear)
         a.beginTime = convertTime(CACurrentMediaTime(), from: nil)
@@ -739,18 +708,16 @@ final class InfiniteProgressLayer: LoomLayer {
         if let progress = progress {
             shape.removeAnimation(forKey: "progressIndefinite")
             let current = currentStrokeEnd()
-            var duration = 0.2
-            let delta = max(0, progress - current)
-            if delta > 0.25 { duration += Double(min(0.45, 0.45 * ((delta - 0.25) * 5))) }
+            let fill = LoomProgressFill(from: current, to: progress, begin: convertTime(CACurrentMediaTime(), from: nil))
             shape.strokeStart = 0
             shape.strokeEnd = progress
             let a = CABasicAnimation(keyPath: "strokeEnd")
             a.fromValue = current
             a.toValue = progress
-            a.duration = duration
+            a.duration = fill.duration
             a.timingFunction = InfiniteProgressLayer.ease
             shape.add(a, forKey: "progressDeterminate")
-            determinate = (current, progress, convertTime(CACurrentMediaTime(), from: nil), duration)
+            determinate = fill
         } else {
             determinate = nil
             shape.removeAnimation(forKey: "progressDeterminate")
@@ -761,17 +728,17 @@ final class InfiniteProgressLayer: LoomLayer {
             grow.fromValue = 0
             grow.toValue = 1
             grow.beginTime = 0
-            grow.duration = 1.25
+            grow.duration = LoomEndlessProgress.grow
             grow.fillMode = .forwards
             let shrink = CABasicAnimation(keyPath: "strokeStart")
             shrink.fromValue = 0
             shrink.toValue = 1
-            shrink.beginTime = 1.25
-            shrink.duration = 1.25
+            shrink.beginTime = LoomEndlessProgress.grow
+            shrink.duration = LoomEndlessProgress.shrink
             shrink.fillMode = .backwards
             let group = CAAnimationGroup()
             group.animations = [grow, shrink]
-            group.duration = 2.5
+            group.duration = LoomEndlessProgress.cycle
             group.repeatCount = .infinity
             group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             group.beginTime = convertTime(CACurrentMediaTime(), from: nil)
@@ -782,21 +749,7 @@ final class InfiniteProgressLayer: LoomLayer {
     private func currentStrokeEnd() -> CGFloat {
         guard shape.animation(forKey: "progressIndefinite") == nil else { return (shape.presentation() ?? shape).strokeEnd }
         guard let d = determinate, shape.animation(forKey: "progressDeterminate") != nil else { return shape.strokeEnd }
-        let t = d.duration > 0 ? min(1, max(0, (convertTime(CACurrentMediaTime(), from: nil) - d.begin) / d.duration)) : 1
-        return d.from + (d.to - d.from) * InfiniteProgressLayer.easeInEaseOut(CGFloat(t))
-    }
-
-    static func easeInEaseOut(_ x: CGFloat) -> CGFloat {
-        guard x > 0 else { return 0 }
-        guard x < 1 else { return 1 }
-        func bx(_ t: CGFloat) -> CGFloat { 3 * (1 - t) * (1 - t) * t * 0.42 + 3 * (1 - t) * t * t * 0.58 + t * t * t }
-        func by(_ t: CGFloat) -> CGFloat { 3 * (1 - t) * t * t + t * t * t }
-        var lo: CGFloat = 0, hi: CGFloat = 1, t = x
-        for _ in 0..<24 {
-            if bx(t) < x { lo = t } else { hi = t }
-            t = (lo + hi) / 2
-        }
-        return by(t)
+        return d.end(at: convertTime(CACurrentMediaTime(), from: nil))
     }
 }
 
