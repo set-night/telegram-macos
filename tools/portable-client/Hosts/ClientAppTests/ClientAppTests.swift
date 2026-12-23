@@ -37,9 +37,20 @@ final class ClientAppTests: XCTestCase {
 
     private static let documents = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../app/fixtures").standardized
 
+    private static let logs = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+    private static let logging: Void = {
+        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        Logger.setSharedLogger(Logger(rootPath: logs.path, basePath: logs.path))
+        Logger.shared.logToConsole = false
+    }()
+
+    override class func tearDown() { try? FileManager.default.removeItem(at: logs) }
+
     private func sample() throws -> ClientApp {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        _ = Self.logging
         return try ClientApp(ClientOptions(["--root", root.path, "--documents", Self.documents.path, "--sample"]))
     }
 
@@ -221,6 +232,43 @@ final class ClientAppTests: XCTestCase {
     func testOnlyMarkedAnimationsTakeTheTextColor() {
         XCTAssertTrue(["lottie:menu_reply:menu", "lottie:menu_reply:menu:hot", "lottie:ton_logo:tint:loop"].allSatisfy(Painter.takesColor))
         XCTAssertFalse(["lottie:menu", "lottie:duck_empty", "lottie:menu_add:still", "gif:sample:menu"].contains(where: Painter.takesColor))
+    }
+
+    func testEditingAndReplyingStayVisibleWhenAChatIsOpenedAgain() throws {
+        let app = try sample(), window = try XCTUnwrap(app.window)
+        var time = 0.0
+        func wait(_ ready: () -> Bool) {
+            let end = Date().addingTimeInterval(30)
+            repeat {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                client_main_queue_drain()
+                time += 0.02
+                window.frame(Self.size, scale: 1, time: time)
+            } while !ready() && Date() < end
+        }
+        app.start()
+        wait { app.main?.chats?.ids.count == 6 }
+        let main = try XCTUnwrap(app.main), chats = try XCTUnwrap(main.chats).ids
+        for (action, title) in [("Message.Context.Edit", "Chat.Input.Accessory.EditMessage"), ("Message.Context.Reply1", nil)] as [(String, String?)] {
+            main.open(chats[0])
+            let id = MessageId(peerId: chats[0], namespace: Namespaces.Message.Cloud, id: 303)
+            wait { main.history?.message(id) != nil }
+            let history = try XCTUnwrap(main.history), message = try XCTUnwrap(history.message(id))
+            main.history(history, menu: message)
+            wait { window.value("menu") != .null }
+            let items = window.value("menu").asList ?? []
+            let index = try XCTUnwrap(items.firstIndex { $0.fields?["title"]?.asString == main.labels.text(action) }, action)
+            _ = window.emitted?("menuPick", [.int(index)])
+            wait { window.value("quote") != .null }
+            let shown = window.value("quote")
+            if let title { XCTAssertEqual(shown.fields?["title"]?.asString, main.labels.text(title)) }
+            main.open(chats[1])
+            wait { window.value("quote") == .null }
+            XCTAssertEqual(window.value("quote"), .null)
+            main.open(chats[0])
+            wait { main.history?.message(id) != nil }
+            XCTAssertEqual(window.value("quote"), shown)
+        }
     }
 
     func testWarningSurvivesWithoutErrorOutput() {
