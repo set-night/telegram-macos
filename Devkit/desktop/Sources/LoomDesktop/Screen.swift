@@ -489,6 +489,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hoverSegments(p)
         hoverScrub(p)
         tooltips.aim(at: p.flatMap { painter.pressed == nil && gesture?.active != true && painter.reorder?.isLifted != true ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
+        hoverLooks(at: p)
         let top = p.flatMap { hit($0, { !$0.kind.isTransparent }) }
         painter.hovered = top?.element
         if let top, [.chart, .pieChart].contains(top.element.kind) { painter.chartPointer = top.local }
@@ -677,6 +678,22 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.leftPress = hit(p) { $0 === e } == nil ? e : nil
         }
         hover(p)
+    }
+
+    var highlighted: Element? { painter.hoverColored }
+
+    private func hoverLooks(at p: CGPoint?) {
+        var colored: Element?, content: Element?
+        if let p, painter.hoverColors || painter.stateContent {
+            _ = hit(runtime.root, p) { e, _ in
+                guard !e.style.disabled else { return false }
+                if colored == nil, painter.hoverColors, e.style.hoverColor != nil { colored = e }
+                if content == nil, painter.stateContent, Painter.changesContent(e) { content = e }
+                return (colored != nil || !painter.hoverColors) && (content != nil || !painter.stateContent)
+            }
+        }
+        painter.hoverColored = colored.flatMap { isBusy($0) ? nil : $0 }
+        painter.hoverContent = content.flatMap { isBusy($0) ? nil : $0 }
     }
 
     var reorder: Reorder? { painter.reorder }
