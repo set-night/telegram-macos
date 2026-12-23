@@ -1,5 +1,6 @@
 @testable import ClientApp
 import Postbox
+import TelegramCore
 import XCTest
 
 final class ClientDraftTests: XCTestCase {
@@ -23,6 +24,16 @@ final class ClientDraftTests: XCTestCase {
         draft.closeQuote()
         XCTAssertNil(draft.reply)
         XCTAssertEqual(draft.text, "  Tomorrow 👋\n")
+    }
+
+    func testSpacesAroundADraftKeepItsFormatting() {
+        var draft = ClientMain.Draft()
+        draft.receive(ClientDraft(text: "Hi Mira", entities: [MessageTextEntity(range: 3 ..< 7, type: .Bold)]))
+        draft.text = "  Hi Mira"
+        draft.text = "  Hi Mira \n"
+        let sent = draft.outgoing("Hi Mira")
+        XCTAssertEqual(sent.text, "Hi Mira")
+        XCTAssertEqual(sent.entities, [MessageTextEntity(range: 3 ..< 7, type: .Bold)])
     }
 
     func testPendingForwardIsSuspendedWhileEditing() {

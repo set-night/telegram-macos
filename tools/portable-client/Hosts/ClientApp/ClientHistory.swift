@@ -169,9 +169,9 @@ final class ClientHistory {
         if isFirst { present() }
     }
 
-    func send(_ text: String, reply: MessageId?) {
-        let subject = reply.map { EngineMessageReplySubject(messageId: $0, quote: nil, innerSubject: nil) }
-        send([.message(text: text, attributes: [], inlineStickers: [:], mediaReference: nil, threadId: nil, replyToMessageId: subject, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])])
+    func send(_ text: String, _ entities: [MessageTextEntity] = [], reply: EngineMessageReplySubject?) {
+        send([.message(text: text, attributes: entities.isEmpty ? [] : [TextEntitiesMessageAttribute(entities: entities)], inlineStickers: [:], mediaReference: nil, threadId: nil, replyToMessageId: reply, replyToStoryId: nil,
+                       localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])])
     }
 
     func send(_ messages: [EnqueueMessage]) {

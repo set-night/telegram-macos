@@ -56,6 +56,39 @@ final class ClientAccountSwitchTests: XCTestCase {
         checkEmptyComposer()
     }
 
+    func testEachAccountKeepsItsUnsentText() throws {
+        let sample = try SampleApp(self), first = sample.account.id
+        try addAccount(sample)
+        let window = try XCTUnwrap(sample.app.window), second = try XCTUnwrap(sample.app.main?.account.id)
+        XCTAssertNotEqual(first, second)
+        func open(_ text: String) throws {
+            let peer = SamplePeers.id(7, Namespaces.Peer.CloudGroup)
+            try sample.settle("chats") { sample.app.main?.chats?.ids.contains(peer) == true }
+            sample.app.main?.open(peer)
+            try sample.settle("composer") { window.focus(on: "draft") && window.value("draft").asString == text }
+        }
+        func change(to account: AccountRecordId) throws {
+            sample.app.session.switchToAccount(account)
+            try sample.settle("switched") { sample.app.main?.account.id == account && window.value("stage") == "main" }
+        }
+        try open("")
+        sample.type("for the second")
+        sample.app.main?.keepDraft()
+        XCTAssertEqual(ClientDrafts.pending, 1)
+        try change(to: first)
+        sample.app.main?.finish()
+        XCTAssertEqual(ClientDrafts.pending, 0)
+        try open("")
+        sample.type("for the first")
+        try change(to: second)
+        try open("for the second")
+        sample.type("!")
+        try change(to: first)
+        try open("for the first")
+        try change(to: second)
+        try open("for the second!")
+    }
+
     func testAccountMenuAndExceptionMenuStaySeparate() throws {
         let sample = try SampleApp(self)
         try addAccount(sample)
