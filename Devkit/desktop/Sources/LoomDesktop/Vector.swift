@@ -138,6 +138,7 @@ extension Canvas {
     }
 
     private func shape(_ c: VectorContent, _ n: VectorNode, _ current: Ink, _ tint: Ink?) {
+        if slants { return slantedShape(c, n, current, tint) }
         func paint(_ paint: VectorPaint, _ opacity: Float) -> (ink: Ink, gradient: Bool)? {
             let k = Double(opacity) * alpha
             if let stencil, !paint.isNone {
@@ -188,6 +189,10 @@ extension Canvas {
 
     func arc(_ center: CGPoint, _ radius: Double, _ from: Double, _ to: Double, width: Double, _ ink: Ink, round: Bool = true) {
         guard abs(to - from) > 0.001, radius > 0 else { return }
+        if slants {
+            let points = Contour.arc(Spot(Double(center.x), Double(center.y)), radius, from: from, by: to - from, scale: t.stretch)
+            return stroke([Contour(points: points, closed: false)], Nib(width: width, cap: round ? 1 : 0, join: 1, scale: t.stretch), ink)
+        }
         loom_path_begin()
         addArc(center, radius, from, to)
         loom_path_stroke((stencil?.tint(ink) ?? ink).faded(alpha).packed, Float(width * t.magnitude), round ? 1 : 0, 1)

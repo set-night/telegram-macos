@@ -247,6 +247,7 @@ final class Painter {
         if shown != nil || swipe != nil || look.moves(e) {
             beside.t = (shown?.turn.pose(frame) ?? Self.pose(e)).then(canvas.t)
             c.t = swipe == nil ? beside.t : Affine.translation(Double(swipes.offset(e)), 0).then(beside.t)
+            c.follow(e, shown?.turn)
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
@@ -308,7 +309,7 @@ final class Painter {
             paintBorder = border > 0 ? { c.fill(bounds, radii, nil, border: border, borderInk: line) } : nil
         case .custom: paintBorder = box(e, surface, bounds, radii, resting: resting, in: visible)
         }
-        if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible, shown?.dividerInk) }
+        if look.draws { content(e, look, c.facing(e, bounds), shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible, shown?.dividerInk) }
         if look.hasParticleOverlay {
             if look.bounded {
                 c.clipping(bounds, radii) { particleOverlay(e, $0, bounds) }
@@ -727,6 +728,7 @@ final class Painter {
         guard let (vector, node, inner) = outline(e, c, bounds) else { return }
         let box = inner.t.bounds(vector.box(node) ?? bounds)
         if let mask = c.mask, s.fillRule == "evenOdd", mask.isFramed(by: box, vector, node) { return }
+        if c.slants { return slantedPath(e, c, vector, node, on: inner.t, shown) }
         if let ink = shown?.fill.ink ?? palette.ink(s.background ?? s.foreground) {
             loom_path_begin()
             inner.trace(vector, node)

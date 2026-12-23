@@ -21,6 +21,16 @@ final class Shading {
         span = (abs(own.x) * Double(bounds.width) + abs(own.y) * Double(bounds.height)) * length
     }
 
+    init?(from start: Spot, to end: Spot, _ stops: [(at: Double, ink: Ink)], on t: Affine) {
+        let way = end - start, size = t.a * t.d - t.b * t.c, length = Contour.dot(way, way)
+        guard length > 0, abs(size) > 1e-12 else { return nil }
+        let own = Spot(t.d * way.x - t.b * way.y, t.a * way.y - t.c * way.x) / (size * length), steepness = Contour.length(own)
+        self.stops = stops
+        across = (own.x / steepness, own.y / steepness)
+        span = 1 / steepness
+        middle = Contour.dot(t.at(start), own) / steepness + span / 2
+    }
+
     func gradient(over box: Area, alpha: Double) -> Gradient? {
         let reach = abs(across.x) * box.width + abs(across.y) * box.height
         guard reach > 0, reach.isFinite else { return nil }
@@ -88,7 +98,7 @@ extension Painter {
         let shown = animated(fill), pose = shown.map { $0.turn.pose($0.frame) } ?? pose(fill), t = pose.then(canvas.t)
         let bounds = CGRect(origin: .zero, size: shown?.frame.size ?? fill.frame.size)
         let gradient = Self.gradient(fill.style.gradient, bounds, palette, shown: shown) ?? (shown?.fill ?? self.fill(fill)).ink.map { Gradient(stops: [(0, $0), (1, $0)], angle: 180) }
-        guard let gradient, pose.isStraight, let shading = Shading(gradient, bounds, on: t) else { return nil }
+        guard let gradient, pose.isStraight, let shading = canvas.slant == nil ? Shading(gradient, bounds, on: t) : Shading.across(gradient, bounds, on: t) else { return nil }
         if gradient.stops.contains(where: { $0.ink.a < 1 }) {
             var shapes: [Area] = []
             collectShapes(mask, canvas.t, &shapes)
