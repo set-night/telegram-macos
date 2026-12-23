@@ -685,6 +685,12 @@ pub fn loom_blend(mode: u32, linear: bool) {
 }
 
 #[ffi_export]
+pub fn loom_blend_around(x: f32, y: f32, width: f32, height: f32, conic: bool) {
+    let [x, y, width, height] = [x, y, width, height].map(finite);
+    stage(|s| s.blend = s.blend.map(|blend| blend.around([x, y], [width, height], conic)));
+}
+
+#[ffi_export]
 pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32, color: u32, border: f32, border_color: u32) {
     stage(|s| {
         let bounds = rect(x, y, w, h);

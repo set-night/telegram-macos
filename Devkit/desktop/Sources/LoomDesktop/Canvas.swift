@@ -57,9 +57,10 @@ struct Gradient {
     var angle: Double
     var radial: (center: CGPoint, radius: CGSize)?
     var conic: CGPoint?
+    var isPlaced = false
 
     func moved(from a: CGRect, to b: CGRect) -> Gradient {
-        guard a != b else { return self }
+        guard a != b, !isPlaced else { return self }
         let turn = (angle - 90) * .pi / 180, x = cos(turn), y = sin(turn)
         func span(_ r: CGRect) -> Double { max(0.001, abs(x) * Double(r.width) + abs(y) * Double(r.height)) }
         let start = (Double(a.midX - b.midX) * x + Double(a.midY - b.midY) * y - span(a) / 2) / span(b) + 0.5, scale = span(a) / span(b)
@@ -174,6 +175,7 @@ struct Canvas {
             plain.blend = nil
             return plain.fill(rect, radii, ink, gradient: g, border: border, borderInk: borderInk, dash: dash)
         }
+        if let g, let mixed = mixing(g, in: rect) { return mixed.canvas.fill(rect, radii, nil, gradient: mixed.gradient) }
         #if !os(Android)
         if let g, let center = g.conic {
             guard let inverse = t.inverse else { return }

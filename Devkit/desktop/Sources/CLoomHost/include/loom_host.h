@@ -70,6 +70,7 @@ typedef struct {
 bool loom_conic(float x, float y, float w, float h, LoomConic fill);
 #endif
 void loom_blend(uint32_t mode, bool linear);
+void loom_blend_around(float x, float y, float width, float height, bool conic);
 void loom_quad(float x, float y, float w, float h, float tl, float tr, float br, float bl, uint32_t color, float border, uint32_t border_color);
 void loom_shadow(float x, float y, float w, float h, float tl, float tr, float br, float bl, float dx, float dy, float blur, float spread, bool inset, uint32_t color);
 void loom_path_begin(void);

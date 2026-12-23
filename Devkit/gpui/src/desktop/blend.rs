@@ -18,9 +18,17 @@ const MODES: u32 = 19;
 pub const MAX_STOPS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct Around {
+    center: [f32; 2],
+    size: [f32; 2],
+    conic: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blend {
     mode: u32,
     linear: bool,
+    around: Option<Around>,
 }
 
 pub struct Pattern {
@@ -109,7 +117,21 @@ fn draw(
 
 impl Blend {
     pub fn new(mode: u32, linear: bool) -> Option<Self> {
-        (1..=MODES).contains(&mode).then_some(Self { mode, linear })
+        let blend = Self { mode, linear, around: None };
+        (1..=MODES).contains(&mode).then_some(blend)
+    }
+
+    pub fn around(self, center: [f32; 2], size: [f32; 2], conic: bool) -> Self {
+        Self { around: Some(Around { center, size, conic }), ..self }
+    }
+
+    fn scaled(self, scale: f32) -> Self {
+        let around = self.around.map(|around| Around {
+            center: around.center.map(|v| v * scale),
+            size: around.size.map(|v| v * scale),
+            ..around
+        });
+        Self { around, ..self }
     }
 
     fn params(
@@ -121,6 +143,11 @@ impl Blend {
     ) -> Vec<f32> {
         let (sin, cos) = angle.to_radians().sin_cos();
         let length = (sin * bounds.size.width).abs() + (cos * bounds.size.height).abs();
+        let (course, line) = match self.around {
+            None => (0., [sin, -cos, length, 0.]),
+            Some(Around { center: [x, y], size: [w, h], conic: false }) => (1., [x, y, 1. / w, 1. / h]),
+            Some(Around { center: [x, y], size: [w, h], conic: true }) => (2., [x, y, w / h, angle]),
+        };
         let mut out = vec![
             bounds.origin.x,
             bounds.origin.y,
@@ -133,12 +160,9 @@ impl Blend {
             self.mode as f32,
             f32::from(u8::from(self.linear)),
             stops.len() as f32,
-            0.,
-            sin,
-            -cos,
-            length,
-            0.,
+            course,
         ];
+        out.extend(line);
         out.extend((0..MAX_STOPS).map(|i| stops.get(i).map_or(0., |stop| stop.0)));
         out.extend((0..MAX_STOPS).flat_map(|i| {
             let color = stops.get(i).map_or(Rgba::default(), |stop| stop.1.into());
@@ -159,7 +183,7 @@ impl Blend {
         let Some(area) = area(bounds, scale) else {
             return;
         };
-        let params = self.params(
+        let params = self.scaled(scale).params(
             area.map(|v| v.as_f32()),
             radii.map(|radius| f32::from(*radius) * scale),
             angle,
@@ -226,7 +250,7 @@ pub mod capture {
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::capture::{near, quad, shot};
-    use super::super::stage::{loom_blend, loom_gradient, loom_gradient_stop, loom_quad};
+    use super::super::stage::{loom_blend, loom_blend_around, loom_gradient, loom_gradient_stop, loom_quad};
 
     const BASE_AND_COLOR: [(u32, u32); 4] = [
         (0x3366ccff, 0x808080ff),
@@ -276,29 +300,87 @@ mod tests {
         (19, true, [0x6dceff, 0xffff58, 0x214d1a, 0xffffff]),
     ];
 
+    const FILLS: [&str; 4] = ["color", "linear", "radial", "conic"];
+
+    fn gradient(angle: f32, from: u32, to: u32) {
+        loom_gradient(angle);
+        loom_gradient_stop(0., from);
+        loom_gradient_stop(1., to);
+    }
+
     #[test]
     fn every_mode_matches_core_animation_and_core_image() {
         let shot = shot("modes", 320., || {
             for (i, (mode, linear, _)) in CORE_ANIMATION_AND_CORE_IMAGE.iter().enumerate() {
                 for (j, (base, color)) in BASE_AND_COLOR.iter().enumerate() {
-                    let (x, y) = ((j * 8) as f32, (i * 8) as f32);
-                    quad(x, y, 8., *base);
-                    loom_blend(*mode, *linear);
-                    quad(x + 2., y + 2., 4., *color);
+                    for (k, fill) in FILLS.iter().enumerate() {
+                        let (x, y) = ((k * 40 + j * 8) as f32, (i * 8) as f32);
+                        quad(x, y, 8., *base);
+                        if *fill != "color" {
+                            gradient(0., *color, *color);
+                        }
+                        loom_blend(*mode, *linear);
+                        if *fill == "radial" || *fill == "conic" {
+                            loom_blend_around(x + 4., y + 4., 2., 2., *fill == "conic");
+                        }
+                        quad(x + 2., y + 2., 4., *color);
+                    }
                 }
             }
         });
         let mut wrong = Vec::new();
         for (i, (mode, linear, colors)) in CORE_ANIMATION_AND_CORE_IMAGE.iter().enumerate() {
             for (j, color) in colors.iter().enumerate() {
-                let (x, y) = ((j * 8) as f32, (i * 8) as f32);
-                if let Err(message) = near(&shot, x + 4., y + 4., *color, 3) {
-                    wrong.push(format!("mode {mode} linear {linear} case {j}: {message}"));
+                for (k, fill) in FILLS.iter().enumerate() {
+                    let (x, y) = ((k * 40 + j * 8) as f32, (i * 8) as f32);
+                    if let Err(message) = near(&shot, x + 4., y + 4., *color, 3) {
+                        wrong.push(format!("{fill}, mode {mode} linear {linear} case {j}: {message}"));
+                    }
+                    near(&shot, x + 1., y + 1., BASE_AND_COLOR[j].0 >> 8, 0).unwrap();
                 }
-                near(&shot, x + 1., y + 1., BASE_AND_COLOR[j].0 >> 8, 0).unwrap();
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn radial_and_conic_gradients_lie_around_their_center() {
+        let shot = shot("around", 64., || {
+            quad(0., 0., 64., 0x000000ff);
+            gradient(0., 0x000000ff, 0xff0000ff);
+            loom_blend(17, false);
+            loom_blend_around(16., 16., 16., 8., false);
+            quad(0., 0., 32., 0);
+            gradient(0., 0x000000ff, 0xff0000ff);
+            loom_blend(17, false);
+            loom_blend_around(32., 40., 64., 16., true);
+            loom_quad(0., 32., 64., 16., 0., 0., 0., 0., 0, 0., 0);
+            gradient(std::f32::consts::FRAC_PI_2, 0x000000ff, 0xff0000ff);
+            loom_blend(17, false);
+            loom_blend_around(8., 56., 16., 16., true);
+            loom_quad(0., 48., 16., 16., 0., 0., 0., 0., 0, 0., 0);
+            gradient(90., 0x000000ff, 0xff0000ff);
+            loom_blend(17, false);
+            loom_quad(32., 48., 32., 16., 0., 0., 0., 0., 0, 0., 0);
+        });
+        let all = [
+            (16., 16., 0x090000),
+            (24., 16., 0x840000),
+            (16., 20., 0x880000),
+            (31., 31., 0xff0000),
+            (0., 0., 0xff0000),
+            (62., 40., 0x010000),
+            (48., 44., 0x210000),
+            (32., 46., 0x3f0000),
+            (2., 40., 0x7e0000),
+            (32., 34., 0xc00000),
+            (2., 56., 0x3e0000),
+            (8., 50., 0x810000),
+            (14., 56., 0xc10000),
+            (48., 56., 0x820000),
+        ]
+        .map(|(x, y, color)| near(&shot, x, y, color, 2));
+        assert_eq!(all, [const { Ok(()) }; 14]);
     }
 
     #[test]

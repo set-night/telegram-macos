@@ -18,12 +18,25 @@ fn stop_at(i: u32) -> f32 {
     return P.ats[i / 4u][i % 4u];
 }
 
+fn place_at(p: vec2f) -> f32 {
+    let course = u32(P.look.w);
+    let d = p - P.line.xy;
+    if (course == 1u) {
+        return length(d * P.line.zw);
+    }
+    if (course == 2u) {
+        let turn = select(atan2(d.y * P.line.z, d.x), 0.0, all(d == vec2f(0.0)));
+        return fract((turn - P.line.w) / 6.283185307179586);
+    }
+    return 0.5 + dot(p - P.bounds.xy - P.bounds.zw * 0.5, P.line.xy) / max(P.line.z, 1e-6);
+}
+
 fn paint_at(p: vec2f) -> vec4f {
     let count = u32(P.look.z);
     if (count < 2u) {
         return P.colors[0];
     }
-    let t = 0.5 + dot(p - P.bounds.xy - P.bounds.zw * 0.5, P.line.xy) / max(P.line.z, 1e-6);
+    let t = place_at(p);
     var color = P.colors[0];
     for (var i = 1u; i < count; i++) {
         let low = stop_at(i - 1u);

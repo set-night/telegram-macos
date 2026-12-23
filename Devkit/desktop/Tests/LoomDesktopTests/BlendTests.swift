@@ -63,4 +63,46 @@ final class BlendTests: XCTestCase {
         XCTAssertNotEqual(mixed, try shot(over("#0000ff", gradient)))
         XCTAssertNotEqual(mixed, try shot(over("#0000ff", "")))
     }
+
+    #if !os(Android)
+    private let conic = "gradient(type: \"conic\", colors: [\"#ff0000\", \"#ff0000\", \"#000000\", \"#000000\"], stops: [0, 0.5, 0.5, 1]"
+
+    func testRadialAndConicGradientsAreMixedLikeAColor() throws {
+        for name in ["plusL", "multiply", "softLightBlendMode", "luminosityBlendMode"] {
+            let color = try shot(over("#c06040", "Rect().fill(\"#4080a0\").frame(width: 30, height: 20).cornerRadius(6).blend(\"\(name)\")"))
+            for type in ["radial", "conic"] {
+                let gradient = "Rect().frame(width: 30, height: 20).gradient(type: \"\(type)\", colors: [\"#4080a0\", \"#4080a0\"]).cornerRadius(6)"
+                XCTAssertEqual(try shot(over("#c06040", gradient + ".blend(\"\(name)\")")), color, "\(type) \(name)")
+                XCTAssertNotEqual(try shot(over("#c06040", gradient)), color, "\(type) \(name)")
+            }
+        }
+    }
+
+    func testAMixedConicGradientKeepsItsCenterAndItsAngle() throws {
+        for place in [")", ", center: [0.25, 0.75])", ", startAngle: 1.5707963267948966)", ", startAngle: 0).keyframes(startAngle: [0, 3.141592653589793], duration: 1, curve: \"linear\").scrub(by: 0.5)"] {
+            let gradient = "Rect().frame(width: 40, height: 20).\(conic)\(place)"
+            let magenta = gradient.replacingOccurrences(of: "#ff0000", with: "#ff00ff").replacingOccurrences(of: "#000000", with: "#0000ff")
+            XCTAssertEqual(try shot(over("#0000ff", gradient + ".blend(\"plusL\")")), try shot(over("#0000ff", magenta)), place)
+        }
+    }
+
+    func testAMixedGradientStaysInPlaceUnderTheCornersOfItsParent() throws {
+        func cut(_ gradient: String) throws -> Data {
+            try shot(over("#0000ff", "ZStack { Rect().frame(width: 60, height: 40).\(gradient).blend(\"plusL\") }.frame(width: 40, height: 30).cornerRadius(15).clip()"))
+        }
+        let whole = try shot(over("#0000ff", "Rect().frame(width: 40, height: 30).\(conic)).cornerRadius(15).blend(\"plusL\")"))
+        XCTAssertEqual(try cut(conic + ", center: [0.5, 0.375])"), whole)
+        XCTAssertNotEqual(try cut(conic + ")"), whole)
+    }
+
+    func testAGradientWithTooManyStopsAndATurnedOneAreDrawnAsUsual() throws {
+        let many = (0..<17).map { $0 % 2 == 0 ? "\"#ff0000\"" : "\"#00ff00\"" }.joined(separator: ", ")
+        for type in ["radial", "conic"] {
+            for shape in ["colors: [\(many)])", "colors: [\"#ff0000\", \"#00ff00\"]).rotation(30)"] {
+                let gradient = "Rect().frame(width: 30, height: 20).gradient(type: \"\(type)\", \(shape)"
+                XCTAssertEqual(try shot(over("#0000ff", gradient + ".blend(\"plusL\")")), try shot(over("#0000ff", gradient)), "\(type) \(shape)")
+            }
+        }
+    }
+    #endif
 }
