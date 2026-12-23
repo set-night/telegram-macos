@@ -1,0 +1,89 @@
+name: Instant Page on Intel
+on:
+  push:
+    branches: ['ci/instant-page-intel-e738b1971']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: Check source and restore only the isolated harness
+        id: setup
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test -d "$DEVELOPER_DIR"
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+          test "$(git rev-parse HEAD^)" = e738b1971980700aa8b2149090ebfebd7fbd6e2c
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/check.yml
+          git ls-tree HEAD packages/{PlatformMac,PlatformServices,InstantPageUI,Loom}
+          test "$(git rev-parse HEAD:packages/PlatformMac)" = 7c2a75de0d9cde2a9c5ed880c07d532dd5829242
+          test "$(git rev-parse HEAD:packages/PlatformServices)" = a3d3f41fc48a941252e2d852784a0cc57f2b3388
+          test "$(git rev-parse HEAD:packages/InstantPageUI)" = 2838e8f0b357b1709e2c0d03638cad304ed2d1d4
+          test "$(git rev-parse HEAD:packages/Loom)" = 38a246add08f1fa8792afd3b32c47bccfdc90476
+          test "$(git rev-parse HEAD:packages/LoomTelegram)" = 343f725d56f7abb2c4fb0ade65398399d200fd4b
+          test "$(git rev-parse HEAD:packages/Strings)" = d9ef6f6c0e1eb2bf60393500d2b06c6b22acefd8
+          test "$(git rev-parse HEAD:packages/PlatformIsolation)" = ae8e68d861ac72a32c6566c34e713c50524f0fd3
+          test "$(git rev-parse HEAD:packages/BoundedInflate)" = a0b31bee37540eefa861abca8fd0fc41f9cea9ac
+          test "$(git rev-parse HEAD:packages/LoomAppKit/Sources/LoomAppKit)" = 7d1a7a0c269015a05d5b57ca0f5952235d706d7d
+          previous=942a26ad51027a226402b95aee46fb94d207423f
+          git fetch --depth=1 --no-tags origin "$previous"
+          test "$(git rev-parse "$previous:packages/InstantPageHarness")" = c5a6452d110adf542501ad7bbe1a122683dc871d
+          test "$(git rev-parse "$previous:packages/LoomCI")" = 0715391c387f8b22d1193736e71b7d52d9c661f7
+          git restore --source="$previous" --worktree -- packages/InstantPageHarness packages/LoomCI
+          echo "Isolated harness only. No private telegram-ios, app, or Metal shaders."
+          echo "Uses Telegram module and LoomScreenController stand-ins, plus the earlier embed for comparison."
+          mv packages/InstantPageHarness/Sources/InstantPageUI/PictureReader.swift "$RUNNER_TEMP/"
+          verified=0
+          for file in packages/InstantPageHarness/Sources/{InstantPageUI,InstantPageState}/*.swift packages/InstantPageHarness/Sources/InstantPageUI/Loom/* packages/InstantPageHarness/Tests/{InstantPageStateTests/InstantPageStateTests,InstantPageUITests/InstantPageGifFocusTests}.swift; do
+            real=packages/InstantPageUI/${file#packages/InstantPageHarness/}
+            case $file in */Stand.swift) echo "stand-in $file";; *) cmp "$file" "$real"; verified=$((verified+1)); echo "same $real";; esac
+          done
+          test "$verified" = 17
+          harness=packages/InstantPageHarness
+          test "$(git rev-parse "$previous:$harness/Sources/FoundationUtils")" = "$(git rev-parse HEAD:packages/FoundationUtils/Sources/FoundationUtils)"
+          cmp "$harness/Sources/InAppSettings/Shortcuts.swift" packages/InAppSettings/Sources/InAppSettings/Shortcuts.swift
+          cp -R packages/LoomAppKit/Sources/LoomAppKit/. "$harness/Sources/LoomAppKit/"
+          diff -qr packages/LoomAppKit/Sources/LoomAppKit "$harness/Sources/LoomAppKit"
+          matched=0
+          while IFS= read -r path; do
+            cmp "$harness/Sources/LoomAppKit/$path" "packages/LoomAppKit/Sources/LoomAppKit/$path"
+            matched=$((matched+1))
+            echo "same LoomAppKit/$path"
+          done < <(git ls-tree -r --name-only HEAD:packages/LoomAppKit/Sources/LoomAppKit)
+          test "$matched" = 25
+          echo "Matched $verified Instant Page and $matched LoomAppKit inputs."
+          python3 -I - <<'PY'
+          from pathlib import Path
+          manifest = Path("packages/InstantPageHarness/Package.swift")
+          data = manifest.read_text()
+          data = data.replace('let pictures = Context.environment["PICTURES"] == "1"\n\n', '')
+          data = data.split('    ] + (pictures ? [')[0] + '    ]\n)\n'
+          manifest.write_text(data)
+          PY
+          test "$(git hash-object packages/InstantPageHarness/Package.swift)" = e31cbe65946df543bc613a9f064c2955d70134d5
+          sed -i '' 's@path: "../Loom"@path: "../LoomCI"@' packages/{PlatformMac,LoomTelegram}/Package.swift
+          sed -i '' 's/\.macOS(\.v10_13)/.macOS(.v12)/' packages/{LoomCI,InstantPageHarness,InstantPageUI,PlatformMac,PlatformIsolation,PlatformServices,BoundedInflate,LoomTelegram,Strings}/Package.swift
+          git diff --exit-code HEAD -- packages/{PlatformMac,PlatformServices,InstantPageUI,LoomAppKit}/{Sources,Tests}
+          swift package --package-path "$harness" dump-package > "$RUNNER_TEMP/manifest.json"
+      - name: Six PlatformMac tests with WKWebView
+        shell: bash
+        run: |
+          swift test --package-path packages/PlatformMac --scratch-path "$RUNNER_TEMP/spm" --jobs 3 --filter MacWebEmbedTests 2>&1 | tee "$RUNNER_TEMP/web.log"
+          grep -F "Test Suite 'MacWebEmbedTests' passed" "$RUNNER_TEMP/web.log"
+          grep -F 'Executed 6 tests, with 0 failures' "$RUNNER_TEMP/web.log"
+      - name: Isolated article, navigation, state, GIF and old vs new embeds
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: |
+          swift test --package-path packages/InstantPageHarness --scratch-path "$RUNNER_TEMP/spm" --jobs 3 2>&1 | tee "$RUNNER_TEMP/article.log"
+          grep -F 'Executed 15 tests, with 0 failures' "$RUNNER_TEMP/article.log"
