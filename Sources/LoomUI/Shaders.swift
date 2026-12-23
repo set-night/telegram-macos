@@ -1430,6 +1430,188 @@ final class LoomShaderState {
     }
 }
 
+final class LoomShaderTexture: LoomShaderAtlas {
+    let texture: MTLTexture
+    let sampler: MTLSamplerState
+    private let reservation: LoomTextureReservation
+    var source: CGImage?
+
+    init(texture: MTLTexture, sampler: MTLSamplerState, reservation: LoomTextureReservation) {
+        self.texture = texture
+        self.sampler = sampler
+        self.reservation = reservation
+    }
+
+    var hasMipmaps: Bool { texture.mipmapLevelCount > 1 }
+
+    private static func sampler(_ spec: LoomShaderTextureSpec, device: MTLDevice) -> MTLSamplerState? {
+        let wrap: MTLSamplerAddressMode
+        switch spec.wrap {
+        case .clamp: wrap = .clampToEdge
+        case .repeat: wrap = .repeat
+        case .mirror: wrap = .mirrorRepeat
+        case .zero: wrap = .clampToZero
+        }
+        let filter: MTLSamplerMinMagFilter = spec.filter == .nearest ? .nearest : .linear
+        let descriptor = MTLSamplerDescriptor()
+        descriptor.sAddressMode = wrap
+        descriptor.tAddressMode = wrap
+        descriptor.minFilter = filter
+        descriptor.magFilter = filter
+        if spec.mipmapped { descriptor.mipFilter = .linear }
+        return device.makeSamplerState(descriptor: descriptor)
+    }
+
+    static func make(_ spec: LoomShaderTextureSpec, copy: LoomLayerCopy, width: Int, height: Int, scale: CGFloat, device: MTLDevice, reservation: LoomTextureReservation) -> LoomShaderTexture? {
+        guard let queue = LoomShaders.shared.queue, let sampler = sampler(spec, device: device),
+              let texture = LoomElementCapture.texture(copy, width: width, height: height, scale: scale, mipmapped: spec.mipmapped, device: device, queue: queue) else { return nil }
+        return LoomShaderTexture(texture: texture, sampler: sampler, reservation: reservation)
+    }
+
+    static func make(_ spec: LoomShaderTextureSpec, image rawImage: CGImage?, layout: LoomGlyphAtlasLayout?, width: Int, height: Int, device: MTLDevice, reservation: LoomTextureReservation) -> LoomShaderTexture? {
+        let image = layout.flatMap { $0.render() } ?? rawImage
+        guard let sampler = sampler(spec, device: device) else { return nil }
+        let format: MTLPixelFormat
+        let bytes: [UInt8]
+        let stride: Int
+        if let generated = LoomShaderTextureBytes(spec.source) {
+            format = generated.format == .gray ? .r8Unorm : .r32Float
+            bytes = generated.bytes
+            stride = generated.bytesPerRow
+        } else {
+            format = .bgra8Unorm
+            guard let image, let ctx = LoomShaderState.context(width, height) else { return nil }
+            ctx.setBlendMode(.copy)
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let raster = ctx.makeImage(), let data = raster.dataProvider?.data, CFDataGetLength(data) == raster.bytesPerRow * height else { return nil }
+            stride = raster.bytesPerRow
+            bytes = Array(data as Data)
+        }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: spec.mipmapped)
+        d.usage = .shaderRead
+        d.storageMode = device.loomUnifiedMemory ? .shared : .managed
+        guard let texture = device.makeTexture(descriptor: d) else { return nil }
+        texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes, bytesPerRow: stride)
+        if spec.mipmapped, texture.mipmapLevelCount > 1 {
+            guard let queue = LoomShaders.shared.queue, let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
+            buffer.commit()
+            buffer.waitUntilCompleted()
+        }
+        let result = LoomShaderTexture(texture: texture, sampler: sampler, reservation: reservation)
+        if spec.mipmapped { result.source = rawImage }
+        result.columns = spec.columns
+        result.rows = spec.rows
+        if let layout {
+            let cells = layout.cells()
+            result.glyphCells = cells.byGlyph
+            result.orderedCells = cells.ordered
+        }
+        return result
+    }
+}
+
+struct LoomShaderElementLayer {
+    private let layer: CALayer
+    private var active = false
+
+    init?(_ element: Element) {
+        guard let layer = element.renderObject as? CALayer else { return nil }
+        self.layer = layer
+    }
+
+    var size: CGSize { CGSize(width: layer.bounds.width, height: layer.bounds.height) }
+
+    mutating func sign(_ signature: inout Hasher, frame: Double?) -> Bool {
+        var playing = false
+        LoomShaderTextures.hash(layer, into: &signature, active: &active, playing: &playing)
+        if active { signature.combine(frame ?? CACurrentMediaTime()) }
+        return active || playing
+    }
+
+    func needsCopy(mipmapped: Bool) -> Bool { mipmapped || LoomLayerCopy.filtersAlpha(layer) }
+
+    func copy() -> LoomLayerCopy? { LoomLayerCopy(layer, presentation: active) }
+
+    func image(width: Int, height: Int, scale: CGFloat) -> CGImage? {
+        let source = active ? layer.presentation() ?? layer : layer
+        guard let ctx = LoomShaderState.context(width, height) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: scale, y: -scale)
+        ctx.translateBy(x: -source.bounds.minX, y: -source.bounds.minY)
+        source.render(in: ctx)
+        return ctx.makeImage()
+    }
+}
+
+extension LoomShaderTextures {
+    static func hash(_ layer: CALayer, into h: inout Hasher, active: inout Bool, playing: inout Bool) {
+        h.combine(ObjectIdentifier(layer))
+        h.combine(layer.shownContents.map(ObjectIdentifier.init))
+        h.combine(layer.backgroundColor)
+        h.combine(layer.borderColor)
+        h.combine(layer.borderWidth)
+        h.combine(layer.cornerRadius)
+        h.combine(layer.opacity)
+        h.combine(layer.isHidden)
+        if let loom = layer as? LoomLayer {
+            h.combine(loom.owner?.styleStamp)
+            if let morphology = loom.surface?.morphology { h.combine(morphology.tint) }
+            if loom.modelShadowOpacity > 0 { h.combine(loom.shadowColor) }
+            if loom.hostedPlaying { playing = true }
+        }
+        if let live = layer as? LiveTextLayer { h.combine(live.version) }
+        if let path = layer as? CAShapeLayer { h.combine(path.path.map(ObjectIdentifier.init)); h.combine(path.fillColor) }
+        if let mask = layer.mask { hash(mask, into: &h, active: &active, playing: &playing) }
+        if layer.animationKeys()?.isEmpty == false { active = true }
+        for child in layer.sublayers ?? [] {
+            h.combine(child.position.x)
+            h.combine(child.position.y)
+            h.combine(child.bounds.width)
+            h.combine(child.bounds.height)
+            h.combine(NSValue(caTransform3D: child.transform))
+            hash(child, into: &h, active: &active, playing: &playing)
+        }
+    }
+}
+
+extension LoomMaterialTextures {
+    package var textures: [MTLTexture?] { (inputs?.bindings ?? []).map { $0?.texture } }
+
+    package var samplers: [MTLSamplerState?] { (inputs?.bindings ?? []).map { $0?.sampler } }
+}
+
+extension LoomShaderChain {
+    static func drawInstances(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture, uniforms: [Float], data: [Float], count: Int, inputs: [LoomShaderTexture?]) -> Bool {
+        let shaders = LoomShaders.shared
+        guard let device = shaders.device else { return false }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        defer { encoder.endEncoding() }
+        guard count > 0 else { return true }
+        let length = data.count * MemoryLayout<Float>.size
+        guard length > 0, let instances = device.makeBuffer(bytes: data, length: length, options: device.loomUnifiedMemory ? .storageModeShared : .storageModeManaged) else { return false }
+        var values = uniforms
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBytes(&values, length: values.count * MemoryLayout<Float>.size, index: 0)
+        encoder.setVertexBuffer(instances, offset: 0, index: 1)
+        encoder.setFragmentBytes(&values, length: values.count * MemoryLayout<Float>.size, index: 0)
+        for index in 0..<2 {
+            let input = index < inputs.count ? inputs[index] : nil
+            encoder.setFragmentTexture(input?.texture ?? shaders.placeholder, index: 1 + index)
+            encoder.setFragmentSamplerState(input?.sampler ?? shaders.defaultSampler, index: index)
+        }
+        encoder.setFragmentTexture(shaders.placeholder, index: 3)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+        return true
+    }
+}
+
 enum LoomLayerRedirects {
     private static var subclasses: [ObjectIdentifier: AnyClass] = [:]
     private static var bases: [ObjectIdentifier: AnyClass] = [:]
