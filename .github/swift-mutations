@@ -1,0 +1,6 @@
+Sources/LoomDesktop/Painter.swift	reach = reach.flatMap { known in look.reach(at: flushes).map(known.joined) }	reach = look.reach(at: flushes) ?? reach	HitTests
+Sources/LoomDesktop/Painter.swift	look.moves(e) ? Self.pose(e).area(area.rect) : area.moved(	area.moved(	HitTests
+Sources/LoomDesktop/Look.swift	reach.flushes == flushes ? reach.area : nil	reach.flushes >= 0 ? reach.area : nil	HitTests
+Sources/LoomDesktop/Screen.swift	painter.swipes.isIdle ? runtime.stats.flushes : nil	runtime.stats.flushes	HitTests
+Sources/LoomDesktop/Screen.swift	look.reach(at: flushes)?.holds(p, within: 0.01) == false	look.reach(at: flushes)?.holds(p, within: .infinity) == false	HitTests
+Sources/LoomDesktop/Painter.swift	        c.backgrounds(of: placed)\n        c.text(block, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)	        c.text(block, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)\n        c.backgrounds(of: placed)	TextPaintOrderTests
