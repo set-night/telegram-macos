@@ -145,6 +145,7 @@ extension Painter {
                 if role.isBoundary || role.blocksChildren(joined: joined) { continue }
                 collect(child, resting, factor)
             }
+            for pin in pins(in: e) { collect(pin.row, t.moved(0, Double(pin.dy)), factor) }
         }
         if container.kind.isScroll {
             let carried = animations.carried

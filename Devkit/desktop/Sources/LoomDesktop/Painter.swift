@@ -9,6 +9,7 @@ final class Painter {
     let animations: Animations
     let tilts: PointerTilts
     let cubes: Cubes
+    let headers: LoomHeaderPins
     var palette: Palette { type.palette }
     var scale: CGFloat = 1
     var time = 0.0 {
@@ -89,6 +90,7 @@ final class Painter {
         animations = Animations(document)
         tilts = PointerTilts(document)
         cubes = Cubes(document)
+        headers = LoomHeaderPins(document)
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -139,7 +141,7 @@ final class Painter {
     }
 
     func forEachShown(_ e: Element, backwards: Bool = false, _ body: (Element, Look) -> Bool) {
-        let children = e.children
+        let children = e.children, pinned = pin(of: e)?.row
         guard !e.isPager, !children.contains(where: raises) else {
             let sorted = ordered(e)
             for i in sorted.indices {
@@ -151,7 +153,7 @@ final class Painter {
         let chooses = e.kind == .fits || e.kind.isTransparent && e.layoutParentKind == .fits
         for i in children.indices {
             let c = children[backwards ? children.count - 1 - i : i], look = look(c)
-            if look.skipped || chooses && !e.hostsChosenAlternative(c) { continue }
+            if look.skipped || c === pinned || chooses && !e.hostsChosenAlternative(c) { continue }
             if !body(c, look) { return }
         }
     }
@@ -159,11 +161,12 @@ final class Painter {
     static func pose(_ e: Element) -> Affine { Cubes.Face(e)?.pose(e.frame) ?? Turn(e).pose(e.frame) }
 
     static func window(_ e: Element) -> Affine {
-        var pose = pose(e), parent = e.parent
-        while let x = parent {
+        var pose = pose(e), child = e
+        while let x = child.parent {
+            pose = pose.pinned(child, in: x)
             if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
             if !x.kind.isTransparent { pose = pose.then(self.pose(x)) }
-            parent = x.parent
+            child = x
         }
         return pose
     }
@@ -180,8 +183,8 @@ final class Painter {
     private func raises(_ e: Element) -> Bool { e.style.zIndex != 0 || e.kind.isTransparent && e.children.contains(where: raises) }
 
     private func gather(_ e: Element, into siblings: inout [Element]) {
-        let lifted = reorder.flatMap { $0.isLifted ? $0.loop : nil }
-        for c in e.children where !look(c).skipped && e.hostsChosenAlternative(c) {
+        let lifted = reorder.flatMap { $0.isLifted ? $0.loop : nil }, pinned = pin(of: e)?.row
+        for c in e.children where c !== pinned && !look(c).skipped && e.hostsChosenAlternative(c) {
             if !c.kind.isTransparent || c.style.zIndex != 0 || c === lifted || e === lifted { siblings.append(c) } else { gather(c, into: &siblings) }
         }
     }
@@ -210,6 +213,7 @@ final class Painter {
             draw(child, look, canvas, visible)
             return true
         }
+        for pin in pins(in: e) { draw(pin.row, look(pin.row), pin.canvas(canvas), visible) }
     }
 
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
