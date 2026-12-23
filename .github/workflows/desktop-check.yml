@@ -1,0 +1,50 @@
+name: Desktop swipes on macOS
+
+on:
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-ffmpeg
+      - run: |
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+          swift --version
+      - uses: actions/cache/restore@v4
+        id: gpui
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: gpui-mac-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ hashFiles('Devkit/gpui/src/**') }}
+          restore-keys: gpui-mac-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-
+      - name: Renderer library
+        working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib"
+      - name: Swipe tests
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+        run: swift test --filter 'SwipeTests|GlideTests|ScrollBarTests|ReorderTests'
+      - name: Rust tests
+        if: ${{ !cancelled() }}
+        working-directory: Devkit/gpui
+        run: cargo test --release --locked --features capture --lib -- desktop::window --test-threads=1
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.gpui.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: gpui-mac-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ hashFiles('Devkit/gpui/src/**') }}
