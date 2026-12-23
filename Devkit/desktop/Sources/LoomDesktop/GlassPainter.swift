@@ -109,17 +109,19 @@ extension Painter {
     func group(_ container: Element, _ c: Canvas) {
         var members: [GlassMember] = []
         func collect(_ e: Element, _ t: Affine, _ factor: Double) {
+            let pin = PinnedRow(e)
             for child in Self.children(e) {
                 let s = child.style
                 if s.hidden { continue }
                 var t = t
                 if let reorder, reorder.isLifted {
                     if child === reorder.row { continue }
-                    if child.parent === reorder.loop {
+                    if child.parent === reorder.loop, child !== pin?.row {
                         let shift = reorder.slide(of: child, at: time)
                         t = t.moved(Double(shift.x), Double(shift.y))
                     }
                 }
+                if let pin, pin.row === child { t = t.moved(0, Double(pin.dy)) }
                 if child.kind.isTransparent {
                     collect(child, t, factor)
                     continue
