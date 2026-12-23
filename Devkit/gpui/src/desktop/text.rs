@@ -13,6 +13,7 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+use unicode_bidi::{BidiInfo, ParagraphInfo};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -46,6 +47,7 @@ struct Segment {
     start: usize,
     len: usize,
     text: SharedString,
+    rtl: bool,
     layout: Option<Arc<LineLayout>>,
     styles: Vec<(usize, Style)>,
     gaps: Vec<Gap>,
@@ -169,10 +171,37 @@ struct Shaper<'a> {
     system: &'a WindowTextSystem,
     text: &'a str,
     spans: &'a [Span],
+    bidi: Option<BidiInfo<'a>>,
 }
 
-impl Shaper<'_> {
+impl<'a> Shaper<'a> {
+    fn new(system: &'a WindowTextSystem, text: &'a str, spans: &'a [Span]) -> Self {
+        Self { system, text, spans, bidi: right_to_left(text).then(|| BidiInfo::new(text, None)) }
+    }
+
+    fn paragraph(&self, index: usize) -> Option<&ParagraphInfo> {
+        let paragraphs = &self.bidi.as_ref()?.paragraphs;
+        paragraphs.get(paragraphs.partition_point(|p| p.range.end <= index))
+    }
+
+    fn opens_right_to_left(&self, index: usize) -> bool {
+        self.paragraph(index).is_some_and(|p| p.level.is_rtl())
+    }
+
+    fn visual_runs(&self, range: &Range<usize>) -> Vec<(Range<usize>, bool)> {
+        let Some((bidi, paragraph)) = self.bidi.as_ref().zip(self.paragraph(range.start)) else { return vec![(range.clone(), false)] };
+        let line = range.start..range.end.min(paragraph.range.end);
+        if line.is_empty() || !paragraph.level.is_rtl() && !right_to_left(&self.text[line.clone()]) {
+            return vec![(range.clone(), false)];
+        }
+        let (levels, runs) = bidi.visual_runs(paragraph, line);
+        runs.into_iter().map(|run| (run.clone(), levels[run.start].is_rtl())).collect()
+    }
+
     fn unchanged(&self, known: &Source) -> usize {
+        if right_to_left(&known.text) != self.bidi.is_some() {
+            return 0;
+        }
         let text = self.text.bytes().zip(known.text.bytes()).take_while(|(a, b)| a == b).count();
         let mut end = 0;
         for (a, b) in self.spans.iter().zip(&known.spans) {
@@ -191,20 +220,38 @@ impl Shaper<'_> {
     fn shape(&self, range: Range<usize>) -> Line {
         let mut segments = Vec::<Segment>::new();
         let mut x = 0.;
+        for (run, rtl) in self.visual_runs(&range) {
+            let mut pieces = self.pieces(run, rtl);
+            if rtl {
+                pieces.reverse();
+            }
+            for piece in &mut pieces {
+                piece.x = x;
+                x += piece.width;
+            }
+            segments.append(&mut pieces);
+        }
+        segments.sort_by_key(|s| s.start);
+        Line::new(Row { range, cut: None }, x, segments)
+    }
+
+    fn pieces(&self, range: Range<usize>, rtl: bool) -> Vec<Segment> {
+        let mut segments = Vec::<Segment>::new();
+        let turns = self.opens_right_to_left(range.start) != rtl;
+        let gap = |span: &Span| if span.range.end > range.end || turns && span.range.end == range.end { 0. } else { span.style.gap };
+        let style = |span: &Span| Style { gap: gap(span), ..span.style.clone() };
         let mut i = self.spans.partition_point(|s| s.range.end <= range.start);
         while i < self.spans.len() && self.spans[i].range.start < range.end {
             let first = &self.spans[i].style;
             let start = self.spans[i].range.start.max(range.start);
             let mut end = self.spans[i].range.end.min(range.end);
             if let Some(width) = first.attachment {
-                let gaps = vec![Gap { glyph: 1, end: end - start, width: first.gap }];
-                let width = width + first.gap;
-                segments.push(Segment { x, width, start, len: end - start, text: SharedString::default(), layout: None, styles: vec![], gaps });
-                x += width;
+                let gaps = vec![Gap { glyph: usize::from(!rtl), end: end - start, width: gap(&self.spans[i]) }];
+                let width = width + gaps[0].width;
+                segments.push(Segment { x: 0., width, start, len: end - start, rtl, text: SharedString::default(), layout: None, styles: vec![], gaps });
                 i += 1;
                 continue;
             }
-            let style = |span: &Span| Style { gap: if span.range.end > range.end { 0. } else { span.style.gap }, ..span.style.clone() };
             let mut styles = vec![(end - start, style(&self.spans[i]))];
             i += 1;
             while i < self.spans.len()
@@ -217,16 +264,32 @@ impl Shaper<'_> {
                 styles.push((end - start, style(&self.spans[i])));
                 i += 1;
             }
-            let (text, before, after) = (&self.text[start..end], self.letter_before(start), self.letter_after(end));
-            let segment = if before.is_empty() && after.is_empty() {
-                self.segment(x, text, start, styles)
-            } else {
-                placed(x, text, start, self.layout_in_word(text, before, after, &styles), styles)
-            };
-            x += segment.width;
-            segments.push(segment);
+            let text = &self.text[start..end];
+            if !rtl || right_to_left(text) {
+                let (before, after) = (self.letter_before(start), self.letter_after(end));
+                segments.push(if before.is_empty() && after.is_empty() {
+                    self.segment(text, start, rtl, styles)
+                } else {
+                    placed(text, start, rtl, self.layout_in_word(text, before, after, &styles), styles)
+                });
+                continue;
+            }
+            let ends: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
+            for pair in ends.windows(2) {
+                let (end, mut style) = styles[styles.partition_point(|(end, _)| *end <= pair[0])].clone();
+                if pair[1] != end {
+                    style.gap = 0.;
+                }
+                segments.push(self.segment(&text[pair[0]..pair[1]], start + pair[0], rtl, vec![(pair[1] - pair[0], style)]));
+            }
         }
-        Line::new(Row { range, cut: None }, x, segments)
+        let last = self.spans.partition_point(|s| s.range.end < range.end);
+        if let Some(first) = segments.first_mut()
+            && let Some(span) = self.spans.get(last).filter(|s| turns && s.range.end == range.end && s.style.gap > 0.)
+        {
+            first.part(range.end, span.style.gap);
+        }
+        segments
     }
 
     fn cuts_word(&self, index: usize) -> bool {
@@ -261,9 +324,13 @@ impl Shaper<'_> {
         Arc::new(if splits.is_empty() { layout } else { shape(&splits) })
     }
 
-    fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
-        let layout = self.layout(text, &styles);
-        placed(x, text, start, layout, styles)
+    fn segment(&self, text: &str, start: usize, rtl: bool, styles: Vec<(usize, Style)>) -> Segment {
+        let layout = if rtl && !right_to_left(text) {
+            self.layout(&text.chars().map(mirrored).collect::<String>(), &styles)
+        } else {
+            self.layout(text, &styles)
+        };
+        placed(text, start, rtl, layout, styles)
     }
 
     fn layout(&self, text: &str, styles: &[(usize, Style)]) -> Arc<LineLayout> {
@@ -300,27 +367,34 @@ impl Shaper<'_> {
     }
 
     fn line(&self, row: &Row, base: &Style) -> Line {
+        let rtl = self.opens_right_to_left(row.range.start);
         let Some(cut) = row.cut.clone() else {
-            let line = self.shape(row.range.clone());
+            let mut line = self.shape(row.range.clone());
             let ink = self.trimmed(row.range.clone());
             if ink != row.range {
-                return Line::new(line.row, self.shape(ink).width, line.segments);
+                let width = self.shape(ink).width;
+                if rtl {
+                    line.shift(width - line.width);
+                }
+                return Line::new(line.row, width, line.segments);
             }
             return line;
         };
-        let head = self.shape(row.range.start..cut.start);
-        let mut width = head.width;
-        let mut segments = head.segments;
-        let mut dots = self.segment(width, ELLIPSIS, cut.start, vec![(ELLIPSIS.len(), base.clone())]);
+        let mut head = self.shape(row.range.start..cut.start);
+        let mut dots = self.segment(ELLIPSIS, cut.start, rtl, vec![(ELLIPSIS.len(), base.clone())]);
         dots.len = 0;
-        width += dots.width;
-        segments.push(dots);
-        let tail = self.shape(self.trimmed(cut.end..row.range.end));
-        for mut segment in tail.segments {
-            segment.x += width;
-            segments.push(segment);
+        let mut tail = self.shape(self.trimmed(cut.end..row.range.end));
+        if rtl {
+            dots.x = tail.width;
+            head.shift(tail.width + dots.width);
+        } else {
+            dots.x = head.width;
+            tail.shift(head.width + dots.width);
         }
-        width += tail.width;
+        let width = head.width + dots.width + tail.width;
+        let mut segments = head.segments;
+        segments.push(dots);
+        segments.append(&mut tail.segments);
         Line::new(row.clone(), width, segments)
     }
 
@@ -368,6 +442,11 @@ fn clean_line(text: &str) -> Cow<'_, str> {
     }
 }
 
+fn mirrored(c: char) -> char {
+    const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>'), ('\u{ab}', '\u{bb}')];
+    PAIRS.iter().find_map(|&(a, b)| if c == a { Some(b) } else if c == b { Some(a) } else { None }).unwrap_or(c)
+}
+
 fn plain_run(len: usize, font: &Font) -> TextRun {
     TextRun {
         len,
@@ -400,15 +479,15 @@ fn runs(styles: &[(usize, Style)], splits: &[usize]) -> Vec<TextRun> {
         .collect()
 }
 
-fn placed(x: f32, text: &str, start: usize, mut layout: Arc<LineLayout>, styles: Vec<(usize, Style)>) -> Segment {
+fn placed(text: &str, start: usize, rtl: bool, mut layout: Arc<LineLayout>, styles: Vec<(usize, Style)>) -> Segment {
     if styles[0].1.kern != 0. {
         layout = Arc::new(spaced(&layout, px(styles[0].1.kern)));
     }
-    let gaps = gaps(&layout, &styles);
+    let gaps = gaps(&layout, &styles, rtl);
     if !gaps.is_empty() {
         layout = Arc::new(parted(&layout, &gaps));
     }
-    Segment { x, width: layout.width.into(), start, len: text.len(), text: SharedString::from(text), layout: Some(layout), styles, gaps }
+    Segment { x: 0., width: layout.width.into(), start, len: text.len(), rtl, text: SharedString::from(text), layout: Some(layout), styles, gaps }
 }
 
 fn within(layout: &LineLayout, range: Range<usize>) -> LineLayout {
@@ -461,7 +540,7 @@ fn parted(layout: &LineLayout, gaps: &[Gap]) -> LineLayout {
     LineLayout { runs: layout.runs.iter().map(&mut part).collect(), width, ..*layout }
 }
 
-fn gaps(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<Gap> {
+fn gaps(layout: &LineLayout, styles: &[(usize, Style)], rtl: bool) -> Vec<Gap> {
     if styles.iter().all(|(_, style)| style.gap <= 0.) {
         return vec![];
     }
@@ -472,8 +551,7 @@ fn gaps(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<Gap> {
         let next = order.partition_point(|&glyph| glyphs[glyph] < *end);
         let last = *order[..next].last()?;
         let first = order[..next].partition_point(|&glyph| glyphs[glyph] < glyphs[last]);
-        let is_right_to_left = if first > 0 { order[first - 1] > last } else { order.get(next).is_some_and(|&glyph| glyph < last) };
-        Some(Gap { glyph: if is_right_to_left { order[first] } else { last + 1 }, end: *end, width: style.gap })
+        Some(Gap { glyph: if rtl { order[first] } else { last + 1 }, end: *end, width: style.gap })
     };
     let mut gaps: Vec<_> = styles.iter().filter(|(_, style)| style.gap > 0.).filter_map(gap).collect();
     gaps.sort_by_key(|gap| gap.glyph);
@@ -550,7 +628,8 @@ impl Line {
             }
             trailing += s.gaps.iter().filter(|g| (range.start + 1..=range.end).contains(&(s.start + g.end))).map(|g| g.width).sum::<f32>();
             let Some(layout) = &s.layout else {
-                add(s.x, s.x + s.width - s.gaps[0].width);
+                let gap = |before: bool| s.gaps.iter().filter(|g| (g.glyph == 0) == before).map(|g| g.width).sum::<f32>();
+                add(s.x + gap(true), s.x + s.width - gap(false));
                 continue;
             };
             let mut gaps = s.gaps.iter().peekable();
@@ -571,78 +650,135 @@ impl Line {
     fn glyphs(&self) -> Vec<(usize, f32)> {
         let mut advances = vec![];
         for s in &self.segments {
-            let Some(layout) = &s.layout else {
-                advances.push((s.start, s.width));
-                continue;
-            };
-            let mut glyphs = layout.runs.iter().flat_map(|r| r.glyphs.iter()).peekable();
-            while let Some(glyph) = glyphs.next() {
-                let end = glyphs.peek().map_or(layout.width, |next| next.position.x);
-                advances.push((s.start + glyph.index, f32::from(end - glyph.position.x)));
-            }
+            advances.extend(s.advances().into_iter().map(|(i, advance)| (s.start + i, advance)));
         }
         advances.sort_by_key(|(i, _)| *i);
         advances
     }
 
+    fn shift(&mut self, x: f32) {
+        self.segments.iter_mut().for_each(|s| s.x += x);
+    }
+
     fn x(&self, index: usize) -> f32 {
         for s in &self.segments {
-            if index >= s.start + s.len {
-                continue;
+            if index < s.start + s.len {
+                return s.x + s.offset(index.saturating_sub(s.start));
             }
-            if index <= s.start {
-                return s.x;
-            }
-            return s.x + s.offset(index - s.start);
         }
-        self.segments.last().map_or(0., |s| s.x + s.width)
+        self.segments.last().map_or(0., |s| s.x + s.offset(s.len))
     }
 
     fn index(&self, x: f32) -> usize {
-        for s in &self.segments {
-            if x < s.x + s.width {
-                let local = x - s.x;
-                let Some(layout) = &s.layout else {
-                    return if local * 2. < s.width { s.start } else { s.start + s.len };
-                };
-                let index = layout.index_for_x(px(local)).and_then(|glyph| s.ligature(glyph + 1)).map(|ligature| ligature.index(local));
-                return s.start + index.unwrap_or_else(|| layout.closest_index_for_x(px(local))).min(s.len);
+        let left = |a: &&Segment, b: &&Segment| a.x.total_cmp(&b.x);
+        if let Some(s) = self.segments.iter().filter(|s| x < s.x + s.width).min_by(left) {
+            let local = x - s.x;
+            let Some(layout) = &s.layout else {
+                return if (local * 2. < s.width) != s.rtl { s.start } else { s.start + s.len };
+            };
+            if s.rtl {
+                return s.start + s.nearest(local);
             }
+            let index = layout.index_for_x(px(local)).and_then(|glyph| s.ligature(glyph + 1)).map(|ligature| ligature.index(local));
+            return s.start + index.unwrap_or_else(|| layout.closest_index_for_x(px(local))).min(s.len);
         }
-        self.row.range.end
+        self.segments.iter().max_by(left).filter(|s| s.rtl).map_or(self.row.range.end, |s| s.start)
+    }
+
+    fn extents(&self, range: Range<usize>) -> Vec<Range<f32>> {
+        let mut extents: Vec<Range<f32>> = self
+            .segments
+            .iter()
+            .filter(|s| s.len > 0 && s.start < range.end && range.start < s.start + s.len)
+            .map(|s| {
+                let (a, b) = (s.offset(range.start.saturating_sub(s.start)), s.offset(range.end.min(s.start + s.len) - s.start));
+                s.x + a.min(b)..s.x + a.max(b)
+            })
+            .collect();
+        extents.sort_by(|a, b| a.start.total_cmp(&b.start));
+        extents.dedup_by(|next, last| {
+            let joined = next.start - last.end < 0.01;
+            if joined {
+                last.end = last.end.max(next.end);
+            }
+            joined
+        });
+        extents
     }
 }
 
 struct Ligature {
     letters: Vec<usize>,
-    left: f32,
-    right: f32,
+    from: f32,
+    to: f32,
 }
 
 impl Ligature {
     fn letter(&self) -> f32 {
-        (self.right - self.left) / (self.letters.len() - 1) as f32
+        (self.to - self.from) / (self.letters.len() - 1) as f32
     }
 
     fn x(&self, index: usize) -> f32 {
-        self.left + self.letter() * self.letters.partition_point(|&i| i < index) as f32
+        self.from + self.letter() * self.letters.partition_point(|&i| i < index) as f32
     }
 
     fn index(&self, x: f32) -> usize {
-        let place = ((x - self.left) / self.letter()).round().max(0.) as usize;
+        let place = ((x - self.from) / self.letter()).round().max(0.) as usize;
         self.letters[place.min(self.letters.len() - 1)]
     }
 }
 
 impl Segment {
+    fn part(&mut self, end: usize, width: f32) {
+        let glyphs = self.layout.as_ref().map_or(1, |l| l.runs.iter().map(|r| r.glyphs.len()).sum());
+        let gap = Gap { glyph: if self.rtl { glyphs } else { 0 }, end: end - self.start, width };
+        if let Some(layout) = &mut self.layout {
+            *layout = Arc::new(parted(layout, std::slice::from_ref(&gap)));
+        }
+        self.width += width;
+        self.gaps.insert(if self.rtl { self.gaps.len() } else { 0 }, gap);
+    }
+
+    fn advances(&self) -> Vec<(usize, f32)> {
+        let Some(layout) = &self.layout else { return vec![(0, self.width)] };
+        let mut glyphs = layout.runs.iter().flat_map(|r| r.glyphs.iter()).peekable();
+        let mut advances = vec![];
+        while let Some(glyph) = glyphs.next() {
+            let end = glyphs.peek().map_or(layout.width, |next| next.position.x);
+            advances.push((glyph.index, f32::from(end - glyph.position.x)));
+        }
+        advances
+    }
+
+    fn nearest(&self, x: f32) -> usize {
+        let distance = |i: &usize| (self.offset(*i) - x).abs();
+        let letters = GraphemeClusterSegmenter::new().segment_str(&self.text).filter(|i| *i <= self.len);
+        letters.min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap_or(0)
+    }
+
     fn offset(&self, index: usize) -> f32 {
-        let Some(layout) = &self.layout else { return 0. };
-        self.ligature(index).map_or_else(|| layout.x_for_index(index).into(), |ligature| ligature.x(index))
+        let edge = if self.rtl { self.width } else { 0. };
+        if index >= self.len {
+            return self.width - edge;
+        }
+        if index == 0 || self.layout.is_none() {
+            return edge;
+        }
+        self.ligature(index).map_or_else(|| self.edge(index), |ligature| ligature.x(index))
+    }
+
+    fn edge(&self, index: usize) -> f32 {
+        if self.rtl {
+            return self.width - self.advances().iter().filter(|(i, _)| *i < index).map(|(_, advance)| advance).sum::<f32>();
+        }
+        self.layout.as_ref().map_or(0., |layout| layout.x_for_index(index).into())
     }
 
     fn ligature(&self, index: usize) -> Option<Ligature> {
         let layout = self.layout.as_ref()?;
-        let starts_glyph = |r: &ShapedRun| r.glyphs.binary_search_by_key(&index, |g| g.index).is_ok();
+        let starts_glyph = |r: &ShapedRun| {
+            if self.rtl { r.glyphs.iter().any(|g| g.index == index) } else { r.glyphs.binary_search_by_key(&index, |g| g.index).is_ok() }
+        };
         if index >= self.len || layout.runs.iter().any(starts_glyph) {
             return None;
         }
@@ -650,9 +786,9 @@ impl Segment {
         let start = starts().filter(|&i| i < index).max()?;
         let end = starts().filter(|&i| i > start).min().unwrap_or(self.len);
         let letters: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(&self.text[start..end]).map(|i| start + i).collect();
-        let gap: f32 = self.gaps.iter().filter(|gap| gap.end == end).map(|gap| gap.width).sum();
-        let (left, right) = (layout.x_for_index(start).into(), f32::from(layout.x_for_index(end)) - gap);
-        (letters.len() > 2 && left < right).then_some(Ligature { letters, left, right })
+        let gap: f32 = self.gaps.iter().filter(|gap| gap.end == end && gap.glyph > 0 && !self.rtl).map(|gap| gap.width).sum();
+        let (from, to) = (self.edge(start), self.edge(end) - gap);
+        (letters.len() > 2 && if self.rtl { to < from } else { from < to }).then_some(Ligature { letters, from, to })
     }
 
     fn style(&self, index: usize) -> &Style {
@@ -673,7 +809,7 @@ impl Block {
             let Some(layout) = &s.layout else { continue };
             let mut from = 0;
             for (end, style) in &s.styles {
-                let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
+                let (a, b) = if s.len == 0 { (0., s.width) } else { (s.offset(from), s.offset(*end)) };
                 from = *end;
                 let left = px(x + (s.x + a.min(b)) * scale);
                 let width = px((b - a).abs() * scale);
@@ -740,7 +876,7 @@ impl Block {
                     if !style.underline && !style.strike {
                         continue;
                     }
-                    let (a, b) = (s.offset(start), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
+                    let (a, b) = if s.len == 0 { (0., s.width) } else { (s.offset(start), s.offset(*end)) };
                     let left = px(x + (s.x + a.min(b)) * scale);
                     let width = px((b - a).abs() * scale);
                     let color = ink.unwrap_or(style.color).opacity(opacity);
@@ -881,7 +1017,7 @@ pub fn loom_text_end() -> u32 {
     STATE.with_borrow_mut(|s| {
         let Some(system) = s.system.clone() else { return 0 };
         let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
-        let shaper = Shaper { system: &system, text: &s.text, spans: &s.spans };
+        let shaper = Shaper::new(&system, &s.text, &s.spans);
         let first_end = s.rows.first().map(|r| r.range.end).filter(|&end| end < s.text.len());
         let best = first_end.zip(source_key(&s.text, &base)).and_then(|(first_end, key)| {
             let ids = s.sources.get(&key)?;
@@ -951,7 +1087,7 @@ pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32
         return 0;
     }
     let spans = [Span { range: 0..text.len(), style: text_style(family, size, weight, flags, 0, 0., kern) }];
-    let shaper = Shaper { system: &system, text, spans: &spans };
+    let shaper = Shaper::new(&system, text, &spans);
     STATE.with_borrow_mut(|s| {
         shaper.clusters(&mut s.clusters);
         s.clusters.len() as u32
@@ -1043,6 +1179,23 @@ pub fn loom_text_byte(id: u32, line: u32, x: f32) -> u32 {
     read_line(id, line, |l| l.index(finite(x)) as u32)
 }
 
+#[ffi_export]
+pub fn loom_text_right_to_left(id: u32, line: u32) -> bool {
+    read_line(id, line, |l| l.segments.iter().any(|s| s.rtl))
+}
+
+#[ffi_export]
+pub fn loom_text_extents(id: u32, line: u32, from: u32, to: u32) -> u32 {
+    read_line(id, line, |l| l.extents(from as usize..to as usize).len() as u32)
+}
+
+#[ffi_export]
+pub fn loom_text_extent_edge(id: u32, line: u32, from: u32, to: u32, index: u32, end: bool) -> f32 {
+    read_line(id, line, |l| {
+        l.extents(from as usize..to as usize).get(index as usize).map_or(0., |e| if end { e.end } else { e.start })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1074,6 +1227,103 @@ mod tests {
         block.lines.iter().map(|l| (l.row.clone(), l.width, segments(l))).collect()
     }
 
+    fn sized(text: &str, parts: &[(usize, f32)]) -> Vec<Span> {
+        let mut from = 0;
+        parts.iter().map(|&(end, size)| Span { range: std::mem::replace(&mut from, end)..end.min(text.len()), style: Style { size, ..style(400., 0.) } }).collect()
+    }
+
+    fn places(line: &Line) -> Vec<(Range<usize>, f32)> {
+        let mut places: Vec<_> = line.segments.iter().map(|s| (s.start..s.start + s.len, s.x)).collect();
+        places.sort_by(|a, b| a.1.total_cmp(&b.1));
+        places
+    }
+
+    #[test]
+    fn pieces_of_a_right_to_left_line_stand_from_right_to_left() {
+        let system = system();
+        let text = "אחד שתיים שלוש";
+        let (one, two) = (text.find('ש').unwrap(), text.rfind(' ').unwrap());
+        let mut spans = sized(text, &[(one, 13.), (two, 17.), (text.len(), 13.)]);
+        let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+        assert_eq!(places(&line).into_iter().map(|(range, _)| range).collect::<Vec<_>>(), [two..text.len(), one..two, 0..one]);
+        assert_eq!(line.x(0), line.width);
+        assert!(line.x(text.len()).abs() < 0.01);
+        spans[1].style.attachment = Some(20.);
+        let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+        let picture = line.extents(one..two);
+        assert_eq!(picture.len(), 1);
+        assert!((picture[0].end - picture[0].start - 20.).abs() < 0.01);
+        assert!((line.extents(0..one)[0].start - picture[0].end).abs() < 0.01);
+    }
+
+    #[test]
+    fn latin_words_and_numbers_keep_their_order_between_hebrew_ones() {
+        let system = system();
+        let text = "שלום one two 12 עולם";
+        let spans = sized(text, &[(text.len(), 13.)]);
+        let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+        let at = |word: &str| line.extents(text.find(word).map(|i| i..i + word.len()).unwrap())[0].start;
+        assert!(at("עולם") < at("one") && at("one") < at("two") && at("two") < at("12") && at("12") < at("שלום"));
+        let text = "one שלום עולם two";
+        let spans = sized(text, &[(text.len(), 13.)]);
+        let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+        let at = |word: &str| line.extents(text.find(word).map(|i| i..i + word.len()).unwrap())[0].start;
+        assert!(at("one") < at("עולם") && at("עולם") < at("שלום") && at("שלום") < at("two"));
+    }
+
+    #[test]
+    fn brackets_around_a_number_face_it_in_a_hebrew_line() {
+        let system = system();
+        let text = "שלום (4) five";
+        let spans = sized(text, &[(text.len(), 13.)]);
+        let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+        let at = |c: char| line.extents(text.find(c).map(|i| i..i + 1).unwrap())[0].start;
+        assert!(at('f') < at(')') && at(')') < at('4') && at('4') < at('('));
+        let space = text.rfind(' ').unwrap();
+        assert!(line.extents(space..space + 1)[0].start < at(')'));
+        assert_eq!((mirrored('('), mirrored('\u{bb}'), mirrored('4')), (')', '\u{ab}', '4'));
+    }
+
+    #[test]
+    fn a_wrapped_right_to_left_text_keeps_its_direction_and_hides_the_space() {
+        let system = system();
+        let text = "שלום לכולם one two";
+        let spans = sized(text, &[(text.len(), 13.)]);
+        let shaper = Shaper::new(&system, text, &spans);
+        let end = text.find("one").unwrap();
+        let first = shaper.shape(0..end - 1);
+        let rows = [Row { range: 0..end, cut: None }, Row { range: end..text.len(), cut: None }];
+        let block = shaper.block(&rows, &style(400., 0.), None);
+        let line = &block.lines[0];
+        assert_eq!(line.width, first.width);
+        assert!((line.x(0) - line.width).abs() < 0.01);
+        assert!(block.lines[1].x(block.lines[1].row.range.start) < 1.);
+    }
+
+    #[test]
+    fn the_ellipsis_of_a_right_to_left_line_is_on_the_left() {
+        let system = system();
+        let text = "שלום לכולם וברוכים הבאים";
+        let spans = sized(text, &[(text.len(), 13.)]);
+        let row = Row { range: 0..text.len(), cut: Some(text.find(' ').unwrap()..text.len()) };
+        let line = Shaper::new(&system, text, &spans).line(&row, &style(400., 0.));
+        let dots = line.segments.iter().find(|s| s.len == 0).unwrap();
+        assert!(dots.x == 0. && line.segments[0].x >= dots.width);
+        assert_eq!(line.x(text.len()), 0.);
+    }
+
+    #[test]
+    fn a_point_finds_the_letter_under_it() {
+        let system = system();
+        let text = "אבגד abc";
+        let spans = sized(text, &[(4, 13.), (text.len(), 18.)]);
+        let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+        for i in text.char_indices().map(|(i, _)| i).filter(|i| *i != 8 && *i != 9) {
+            assert_eq!(line.index(line.x(i)), i);
+        }
+        assert_eq!(line.index(line.width + 50.), 0);
+    }
+
     #[test]
     fn a_text_that_grows_keeps_its_first_lines() {
         let system = system();
@@ -1083,7 +1333,7 @@ mod tests {
         for i in 0..160 {
             text = if i == 120 { text.replacen("streaming", "changed", 3) } else { format!("{text}{} ", words[(i * 5 + i / 7) % words.len()]) };
             let spans = [Span { range: 0..text.len(), style: base.clone() }];
-            let shaper = Shaper { system: &system, text: &text, spans: &spans };
+            let shaper = Shaper::new(&system, &text, &spans);
             let rows = rows(&text, 40);
             let mut block = shaper.block(&rows, &base, known.as_ref());
             assert_eq!(shown(&block), shown(&shaper.block(&rows, &base, None)), "{text}");
@@ -1100,7 +1350,7 @@ mod tests {
         for text in ["Résumé fi 👋🏽 e\u{301}", "שלום, one (12:45)", "مرحبا بالعالم لا", "日本語 a\nb"] {
             for kern in [0., 1.5] {
                 let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
-                let shaper = Shaper { system: &system, text, spans: &spans };
+                let shaper = Shaper::new(&system, text, &spans);
                 let mut clusters = Vec::new();
                 shaper.clusters(&mut clusters);
                 let mut at = 0;
@@ -1120,7 +1370,7 @@ mod tests {
         let system = system();
         let text = "one two three";
         let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
-        let shaper = Shaper { system: &system, text, spans: &spans };
+        let shaper = Shaper::new(&system, text, &spans);
         let row = Row { range: 0..text.len(), cut: Some(3..8) };
         let line = shaper.line(&row, &style(700., 0.));
         let parts: Vec<_> = line.segments.iter().map(|s| (s.start, s.len)).collect();
@@ -1128,6 +1378,59 @@ mod tests {
         assert_eq!(line.segments[1].styles[0].1.font.weight.0, 700.);
         assert_eq!(line.width, line.segments[2].x + line.segments[2].width);
         assert_eq!(line.row, row);
+    }
+
+    fn shaped(glyphs: &[(usize, f32)], width: f32, len: usize, kern: f32, rtl: bool) -> Line {
+        let runs = vec![gpui::ShapedRun {
+            font_id: gpui::FontId(0),
+            glyphs: gpui::ShapedGlyphs::from_vec(
+                glyphs
+                    .iter()
+                    .map(|&(index, x)| gpui::ShapedGlyph { id: gpui::GlyphId(1), position: point(px(x), px(0.)), index, is_emoji: false })
+                    .collect(),
+            ),
+        }];
+        let layout = spaced(&LineLayout { font_size: px(10.), width: px(width), ascent: px(8.), descent: px(2.), runs, len }, px(kern));
+        let style = Style {
+            font: font("test"),
+            size: 10.,
+            color: Hsla::default(),
+            gap: 0.,
+            underline: false,
+            strike: false,
+            kern,
+            attachment: None,
+        };
+        let width = layout.width.into();
+        let segment = Segment { x: 5., width, start: 0, len, rtl, text: SharedString::default(), layout: Some(Arc::new(layout)), styles: vec![(len, style)], gaps: vec![] };
+        Line::new(Row { range: 0..len, cut: None }, width, vec![segment])
+    }
+
+    #[test]
+    fn a_caret_stands_between_the_letters_of_a_right_to_left_ligature() {
+        for (kern, middle) in [(0., 25.), (2., 28.)] {
+            let mut line = shaped(&[(4, 0.), (0, 10.)], 30., 6, kern, true);
+            line.segments[0].text = "لام".into();
+            assert_eq!([0, 2, 4, 6].map(|byte| line.x(byte)), [35. + kern * 2., middle, 15. + kern, 5.]);
+            assert_eq!([0, 2, 4, 6].map(|byte| line.index(line.x(byte))), [0, 2, 4, 6]);
+            assert_eq!((line.index(middle + 4.), line.index(middle - 4.)), (2, 2));
+        }
+    }
+
+    #[test]
+    fn a_point_in_spaced_hebrew_finds_the_letter_drawn_there() {
+        let system = system();
+        let text = "שלום לכולם";
+        for kern in [0., 5.] {
+            let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
+            let line = Shaper::new(&system, text, &spans).shape(0..text.len());
+            for (i, c) in text.char_indices() {
+                let (right, left) = (line.x(i), line.x(i + c.len_utf8()));
+                assert!(right - left > kern, "{c}");
+                assert_eq!(line.index(right - (right - left) * 0.25), i, "{c}");
+                assert_eq!(line.index(right - (right - left) * 0.75), i + c.len_utf8(), "{c}");
+            }
+        }
     }
 
     fn colored(text: &str, changes: &[usize]) -> Vec<Span> {
@@ -1143,7 +1446,7 @@ mod tests {
         for text in ["Mara met Ty and the office staff at the station", "Привет, встреча на станции", "مرحبا بالعالم"] {
             let segment = |changes: &[usize]| {
                 let spans = colored(text, changes);
-                Shaper { system: &system, text, spans: &spans }.shape(0..text.len()).segments.remove(0)
+                Shaper::new(&system, text, &spans).shape(0..text.len()).segments.remove(0)
             };
             let plain = segment(&[]);
             let layout = plain.layout.clone().unwrap();
@@ -1166,9 +1469,32 @@ mod tests {
         let system = system();
         for gap in [0., 4.] {
             let spans = [Span { range: 0..6, style: Style { gap, ..style(400., 10.) } }, Span { range: 6..12, style: style(400., 10.) }];
-            let line = Shaper { system: &system, text: "iiiiiiWWWWWW", spans: &spans }.shape(0..12);
+            let line = Shaper::new(&system, "iiiiiiWWWWWW", &spans).shape(0..12);
             let found: Vec<_> = (0..=12).map(|byte| line.index(line.x(byte))).collect();
             assert_eq!(found, (0..=12).collect::<Vec<_>>(), "{gap}");
+        }
+    }
+
+    #[test]
+    fn gaps_stand_on_both_sides_of_a_word_in_the_other_direction() {
+        let system = system();
+        for (text, start, end) in [("אבג 12 דהו", 7, 9), ("one שלום two", 4, 12)] {
+            for (attachment, kern) in [(None, 0.), (None, 1.5), (Some(16.), 0.)] {
+                let spans = |gap: f32| {
+                    let span = |range: Range<usize>, gap: f32, attachment: Option<f32>| Span { range, style: Style { gap, attachment, ..style(400., kern) } };
+                    [span(0..start, gap, None), span(start..end, gap, attachment), span(end..text.len(), 0., None)]
+                };
+                let (bare, padded) = (spans(0.), spans(4.));
+                let plain = Shaper::new(&system, text, &bare).shape(0..text.len());
+                let line = Shaper::new(&system, text, &padded).shape(0..text.len());
+                assert!((line.width - plain.width - 8.).abs() < 0.01, "{text}");
+                let (word, was) = (line.extent(start..end), plain.extent(start..end));
+                assert!((word.left - was.left - 4.).abs() < 0.01 && (word.right - was.right - 4.).abs() < 0.01, "{text} {word:?} {was:?}");
+                assert_eq!((word.gap, was.gap), (4., 0.), "{text}");
+                for (index, _) in text.char_indices() {
+                    assert_eq!(line.index(line.x(index)), plain.index(plain.x(index)), "{text} {index}");
+                }
+            }
         }
     }
 
@@ -1182,8 +1508,8 @@ mod tests {
                     [span(0..start, gap), span(start..end, gap), span(end..text.len(), 0.)].into_iter().filter(|s| !s.range.is_empty()).collect::<Vec<_>>()
                 };
                 let (bare, padded) = (spans(0.), spans(4.));
-                let plain = Shaper { system: &system, text, spans: &bare }.shape(0..text.len());
-                let shaper = Shaper { system: &system, text, spans: &padded };
+                let plain = Shaper::new(&system, text, &bare).shape(0..text.len());
+                let shaper = Shaper::new(&system, text, &padded);
                 let line = shaper.shape(0..text.len());
                 let shapes = |line: &Line| line.segments[0].layout.iter().flat_map(|l| &l.runs).flat_map(|r| r.glyphs.iter()).map(|g| (g.id, g.index)).collect::<Vec<_>>();
                 assert_eq!(shapes(&line), shapes(&plain), "{text}");
@@ -1199,7 +1525,7 @@ mod tests {
                 let cut = shaper.line(&Row { range: 0..text.len(), cut: Some(start + 2..text.len()) }, &style(400., 0.));
                 let shown = cut.extent(start..end);
                 assert_eq!(shown.gap, 0., "{text}");
-                assert_eq!(shown.right, cut.width, "{text}");
+                assert_eq!(if is_right_to_left { shown.left } else { shown.right - cut.width }, 0., "{text}");
             }
         }
     }
@@ -1210,7 +1536,7 @@ mod tests {
         let text = "Ty met 👩\u{200d}👩\u{200d}👧 there";
         let inside = text.find('\u{200d}').unwrap() + 3;
         let spans = colored(text, &[1, inside]);
-        let shaper = Shaper { system: &system, text, spans: &spans };
+        let shaper = Shaper::new(&system, text, &spans);
         let styles: Vec<_> = spans.iter().map(|s| (s.range.end, s.style.clone())).collect();
         let whole = system.layout_line(SharedString::from(text), px(13.), &runs(&styles, &[]), None);
         assert_eq!(changes_inside_glyphs(&whole, &styles), [inside]);
@@ -1247,10 +1573,10 @@ mod tests {
             let expected_spans = colored(expected, cuts);
             let raw_styles: Vec<_> = raw_spans.iter().map(|s| (s.range.end, s.style.clone())).collect();
             let expected_styles: Vec<_> = expected_spans.iter().map(|s| (s.range.end, s.style.clone())).collect();
-            let raw_shaper = Shaper { system: &system, text: raw, spans: &raw_spans };
-            let expected_shaper = Shaper { system: &system, text: expected, spans: &expected_spans };
-            let raw_segment = raw_shaper.segment(0., raw, 0, raw_styles);
-            let expected_segment = expected_shaper.segment(0., expected, 0, expected_styles.clone());
+            let raw_shaper = Shaper::new(&system, raw, &raw_spans);
+            let expected_shaper = Shaper::new(&system, expected, &expected_spans);
+            let raw_segment = raw_shaper.segment(raw, 0, false, raw_styles);
+            let expected_segment = expected_shaper.segment(expected, 0, false, expected_styles.clone());
             assert_eq!(raw_segment.len, raw.len());
             assert_eq!(raw_segment.width, expected_segment.width);
             assert!(Arc::ptr_eq(
@@ -1268,7 +1594,7 @@ mod tests {
         let text = "iiiiiiiiWWWWWWWW";
         let line = |kern: f32| {
             let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
-            Shaper { system: &system, text, spans: &spans }.shape(0..text.len())
+            Shaper::new(&system, text, &spans).shape(0..text.len())
         };
         let spaced = line(5.);
         assert!((spaced.width - line(0.).width - 5. * text.len() as f32).abs() < 0.01);
@@ -1284,7 +1610,7 @@ mod tests {
         let system = system();
         let text = "السلام عليكم مُحَمَّد";
         let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
-        let shaper = Shaper { system: &system, text, spans: &spans };
+        let shaper = Shaper::new(&system, text, &spans);
         let glyphs = |line: &Line| -> Vec<(usize, u32)> {
             let runs = line.segments.iter().filter(|s| s.len > 0).flat_map(|s| s.layout.iter().map(move |l| (s.start, l)));
             let mut glyphs: Vec<_> = runs.flat_map(|(start, l)| l.runs.iter().flat_map(move |r| r.glyphs.iter().map(move |g| (start + g.index, g.id.0)))).collect();
@@ -1313,7 +1639,7 @@ mod tests {
         let system = bundled();
         for text in ["office fix", "e\u{301} fi", "👩\u{200d}👩\u{200d}👧 fi"] {
             let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
-            let line = Shaper { system: &system, text, spans: &spans }.shape(0..text.len());
+            let line = Shaper::new(&system, text, &spans).shape(0..text.len());
             let letters: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
             for letter in letters.windows(2) {
                 let (left, right) = (line.x(letter[0]), line.x(letter[1]));
@@ -1510,7 +1836,7 @@ mod painted_emoji_tests {
                 let Some(layout) = &s.layout else { continue };
                 let mut from = 0;
                 for (end, style) in &s.styles {
-                    let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
+                    let (a, b) = if s.len == 0 { (0., s.width) } else { (s.offset(from), s.offset(*end)) };
                     from = *end;
                     let left = px(x + s.x + a.min(b));
                     let width = px((b - a).abs());
