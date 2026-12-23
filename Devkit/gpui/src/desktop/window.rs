@@ -59,6 +59,8 @@ thread_local! {
     static STEP: Cell<Option<extern "C" fn(f32, f32, f32, f32) -> bool>> = const { Cell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static PENDING: RefCell<Pending> = RefCell::default();
+    static TOUCH: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static LIFTED: Cell<bool> = const { Cell::new(false) };
     static GLIDE: RefCell<Glide> = RefCell::default();
     static GLIDE_FRAME: Cell<Option<GlideFrame>> = const { Cell::new(None) };
     static GLIDE_GENERATION: Cell<u64> = const { Cell::new(0) };
@@ -131,6 +133,7 @@ pub fn forget() {
     GLIDE.with_borrow_mut(Glide::stop);
     GLIDE_FRAME.take();
     GLIDE_GENERATION.set(GLIDE_GENERATION.get().wrapping_add(1));
+    LIFTED.set(false);
     GENERATION.set(GENERATION.get() + 1);
     SHOWN.set(None);
     NEXT.set(None);
@@ -418,12 +421,21 @@ fn listen(window: &mut Window) {
                 ScrollDelta::Lines(d) => super::scroll::ScrollUnit::Lines { dx: d.x, dy: d.y },
             };
             let normalized = super::scroll::normalize(unit, super::scroll::DEFAULT_LINE_HEIGHT_PX);
+            let touches = e.touch_phase == gpui::TouchPhase::Started || cfg!(target_os = "linux") && !normalized.is_zero() && LIFTED.get();
+            if normalized.precise && touches {
+                LIFTED.set(false);
+                if let Some(touch) = TOUCH.get() {
+                    touch();
+                    settle(window, cx);
+                }
+            }
             if !normalized.is_zero() {
                 GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));
                 input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), normalized.dx, normalized.dy, normalized.precise));
                 settle(window, cx);
             }
             let lifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Ended;
+            LIFTED.set(LIFTED.get() || lifted);
             if lifted && LIFT.get().is_some_and(|lift| lift()) {
                 GLIDE.with_borrow_mut(Glide::stop);
                 settle(window, cx);
@@ -681,11 +693,11 @@ pub fn loom_host_send_text(kind: u32, text: char_p::Ref<'_>, start: u32, end: u3
 }
 
 #[cfg(feature = "capture")]
-#[ffi_export]
-pub fn loom_host_send_scroll(x: f32, y: f32, dx: f32, dy: f32) {
+fn send_scroll(x: f32, y: f32, dx: f32, dy: f32, touch_phase: gpui::TouchPhase) {
     let event = ScrollEvent {
         position: gpui::point(px(x), px(y)),
         delta: ScrollDelta::Pixels(gpui::point(px(dx), px(dy))),
+        touch_phase,
         ..Default::default()
     };
     QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::Scroll(event))));
@@ -693,15 +705,15 @@ pub fn loom_host_send_scroll(x: f32, y: f32, dx: f32, dy: f32) {
 
 #[cfg(feature = "capture")]
 #[ffi_export]
+pub fn loom_host_send_scroll(x: f32, y: f32, dx: f32, dy: f32) {
+    send_scroll(x, y, dx, dy, gpui::TouchPhase::Moved);
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
 pub fn loom_host_send_swipe(x: f32, y: f32, dx: f32) {
-    loom_host_send_scroll(x, y, dx, 0.);
-    let lift = ScrollEvent {
-        position: gpui::point(px(x), px(y)),
-        delta: ScrollDelta::Pixels(gpui::Point::default()),
-        touch_phase: gpui::TouchPhase::Ended,
-        ..Default::default()
-    };
-    QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::Scroll(lift))));
+    send_scroll(x, y, dx, 0., gpui::TouchPhase::Started);
+    send_scroll(x, y, 0., 0., gpui::TouchPhase::Ended);
 }
 
 #[cfg(feature = "capture")]
@@ -818,6 +830,11 @@ pub fn loom_host_on_paste(paste: extern "C" fn()) {
 }
 
 #[ffi_export]
+pub fn loom_host_on_touch(touch: extern "C" fn()) {
+    TOUCH.set(Some(touch));
+}
+
+#[ffi_export]
 pub fn loom_host_on_glide(step: extern "C" fn(f32, f32, f32, f32) -> bool) {
     STEP.set(Some(step));
 }
@@ -905,6 +922,47 @@ mod tests {
                 RECEIVED.take()
             })
             .collect()
+    }
+
+    #[test]
+    fn new_fingers_reach_the_screen_before_their_first_movement() {
+        thread_local! {
+            static SEEN: RefCell<Vec<&'static str>> = RefCell::default();
+        }
+        extern "C" fn moved(_: f32, _: f32, _: f32, _: f32, _: bool) {
+            SEEN.with_borrow_mut(|seen| seen.push("move"));
+        }
+        extern "C" fn touched() {
+            SEEN.with_borrow_mut(|seen| seen.push("touch"));
+        }
+        extern "C" fn lifted() -> bool {
+            SEEN.with_borrow_mut(|seen| seen.push("lift"));
+            true
+        }
+
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, moved, key);
+        loom_host_on_touch(touched);
+        loom_host_on_lift(lifted);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        let mut send = |delta, touch_phase| {
+            let event = ScrollEvent { position: gpui::point(px(50.), px(50.)), delta, touch_phase, ..Default::default() };
+            cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::Scroll(event), cx)).unwrap();
+            SEEN.take()
+        };
+        let pixels = |dx: f32| ScrollDelta::Pixels(gpui::point(px(dx), px(0.)));
+        assert_eq!(send(pixels(-10.), gpui::TouchPhase::Started), ["touch", "move"]);
+        assert_eq!(send(pixels(-10.), gpui::TouchPhase::Moved), ["move"]);
+        assert_eq!(send(pixels(0.), gpui::TouchPhase::Ended), ["lift"]);
+        assert!(send(ScrollDelta::Lines(gpui::point(0., 0.)), gpui::TouchPhase::Started).is_empty());
+        let next: &[&str] = if cfg!(target_os = "linux") { &["touch", "move"] } else { &["move"] };
+        assert_eq!(send(pixels(-10.), gpui::TouchPhase::Moved), next);
+        assert_eq!(send(pixels(-10.), gpui::TouchPhase::Moved), ["move"]);
+        TOUCH.set(None);
+        LIFT.set(None);
+        forget();
     }
 
     #[test]
