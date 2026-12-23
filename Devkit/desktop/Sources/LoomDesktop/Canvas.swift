@@ -70,6 +70,8 @@ struct Canvas {
     var alpha = 1.0
     var pressFactor = 1.0
     var clip: RoundedClip?
+    var mask: Mask?
+    var stencil: Stencil?
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
@@ -132,9 +134,22 @@ struct Canvas {
         for stop in g.stops { loom_gradient_stop(Float(stop.at), stop.ink.faded(alpha).packed) }
     }
 
+    private func isMasked(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, _ g: Gradient?, _ border: Double, _ borderInk: Ink, _ dash: [Double]) -> Bool {
+        if let stencil {
+            var plain = self
+            plain.stencil = nil
+            plain.fill(rect, radii, ink.map(stencil.tint), gradient: stencil.gradient(ink, g, over: t.bounds(rect)), border: border, borderInk: stencil.tint(borderInk), dash: dash)
+            return true
+        }
+        guard let mask, rect.width > 0, rect.height > 0, alpha > 0 else { return false }
+        guard ink == nil, g == nil else { return border == 0 && mask.shows(self, rect, radii, ink, g?.unwound) }
+        return border > 0 && radii.isZero && mask.isCovered(by: t.bounds(rect), slack: 0.5)
+    }
+
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
 
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: [Double] = []) {
+        if stencil != nil || mask != nil, isMasked(rect, radii, ink, g, border, borderInk, dash) { return }
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
         #if !os(Android)
         if let g, let center = g.conic {
@@ -319,13 +334,14 @@ struct Canvas {
     }
 
     func shadow(_ rect: CGRect, _ radii: Radii, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
-        guard ink.a * alpha > 0, rect.width > 0, rect.height > 0 else { return }
+        guard stencil == nil, ink.a * alpha > 0, rect.width > 0, rect.height > 0 else { return }
         let r = t.bounds(rect), k = t.magnitude, c = radii.turned(t).map { $0 * k }
         loom_shadow(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl),
                     Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
     }
 
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
+        let tint = stencil.map { $0.ink(at: t.apply(CGPoint(x: x + width / 2, y: y + Double(block.size.height) / 2))).faded(tint?.a ?? 1) } ?? tint
         let scale = Float(t.magnitude), ink = (tint ?? .clear).packed
         for line in 0..<block.lines {
             let p = t.apply(x + block.lead(line, width: width, align: align), y + block.baselines[line])
@@ -334,7 +350,7 @@ struct Canvas {
     }
 
     func image(_ id: UInt32, _ rect: CGRect, picture: CGRect, _ radii: Radii, time: Double, tint: Ink?) -> Bool {
-        let whole = t.area(picture)
+        let whole = t.area(picture), tint = stencil.map { $0.ink(at: t.apply(CGPoint(x: rect.midX, y: rect.midY))) } ?? tint
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return true }
         return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),

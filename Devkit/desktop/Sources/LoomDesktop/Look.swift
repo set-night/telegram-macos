@@ -38,6 +38,7 @@ final class Look {
     let clips: Bool
     let guarded: Bool
     let bounded: Bool
+    let masked: Bool
     let opacity: Double
     let padding: Insets
     let blur: Double
@@ -62,6 +63,7 @@ final class Look {
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
         guarded = s.preventsCapture
+        masked = s.mask != .null
         opacity = Double(s.opacity)
         padding = s.padding
         blur = e.kind == .image ? min(200, max(0, Double(s.blur))) : 0
