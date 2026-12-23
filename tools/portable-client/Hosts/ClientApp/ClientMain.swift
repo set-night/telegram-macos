@@ -10,8 +10,8 @@ import TelegramCore
 final class ClientMain {
     private struct Draft {
         var text = ""
-        var reply: MessageId?
-        var edit: MessageId?
+        var reply: Message?
+        var edit: Message?
         var forward: [MessageId] = []
     }
 
@@ -94,9 +94,9 @@ final class ClientMain {
     private func showQuote() {
         guard let peerId, let draft = drafts[peerId] else { return app.show(["quote": .null]) }
         func shown(_ title: String, _ text: String, _ icon: String) { app.show(["quote": ["title": .string(title), "text": .string(text.replacingOccurrences(of: "\n", with: " ")), "icon": .string(icon), "forward": .bool(!draft.forward.isEmpty)]]) }
-        if let id = draft.edit, let message = history?.message(id) {
+        if let message = draft.edit {
             shown(labels.text("Chat.Input.Accessory.EditMessage"), labels.preview(message), "theme:Icon_EditImageFontArrow:accent")
-        } else if let id = draft.reply, let message = history?.message(id) {
+        } else if let message = draft.reply {
             shown(labels.person(message.author), labels.preview(message), "theme:Icon_RichText_QuoteOpen:accent")
         } else if !draft.forward.isEmpty {
             shown(labels.text("Message.Context.Forward"), labels.text("Messages.ForwardHeader"), "theme:Icon_MessageActionPanelForward:accent")
@@ -158,13 +158,13 @@ final class ClientMain {
     private func submit(_ text: String) {
         guard let history, let peerId else { return }
         let draft = drafts[peerId] ?? Draft()
-        if let id = draft.edit {
-            guard !text.isEmpty, let message = history.message(id) else { return }
+        if let message = draft.edit {
+            guard !text.isEmpty else { return }
             let entities = Self.carried(message.textEntitiesAttribute?.entities ?? [], from: message.text, to: text)
-            let _ = (engine.messages.requestEditMessage(messageId: id, text: text, media: .keep, entities: entities.isEmpty ? nil : TextEntitiesMessageAttribute(entities: entities), richText: nil, inlineStickers: [:])
+            let _ = (engine.messages.requestEditMessage(messageId: message.id, text: text, media: .keep, entities: entities.isEmpty ? nil : TextEntitiesMessageAttribute(entities: entities), richText: nil, inlineStickers: [:])
                 |> deliverOnMainQueue).start(error: { [weak self] _ in self?.failed() })
         } else {
-            if !text.isEmpty { history.send(text, reply: draft.reply) }
+            if !text.isEmpty { history.send(text, reply: draft.reply?.id) }
             if !draft.forward.isEmpty { history.forward(draft.forward) }
         }
         drafts[peerId] = nil
@@ -266,7 +266,7 @@ extension ClientMain: ClientHistoryDelegate {
         let id = message.id
         switch action {
         case "reply":
-            draft { ($0.reply, $0.edit) = (id, nil) }
+            draft { ($0.reply, $0.edit) = (message, nil) }
             app.focus("draft")
         case "copyLayout": _ = Screen.copy(message.text)
         case "copyLink":
@@ -274,7 +274,7 @@ extension ClientMain: ClientHistoryDelegate {
                 if let link { _ = Screen.copy(link) } else { self?.failed() }
             })
         case "edit":
-            draft { ($0.edit, $0.reply, $0.forward) = (id, nil, []) }
+            draft { ($0.edit, $0.reply, $0.forward) = (message, nil, []) }
             setDraft(message.text)
             app.focus("draft")
         case "pin":
