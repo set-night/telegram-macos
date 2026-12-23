@@ -44,6 +44,26 @@ final class LinuxApplicationTests: XCTestCase {
         }
     }
 
+    func testLauncherReplaysOnceWhenRestartOverlapsFailure() throws {
+        let host = Host()
+        host.badge = "3"
+        weak var active: LinuxLauncherBadge?
+        var counts: [Int64] = []
+        let launcher = try XCTUnwrap(LinuxLauncherBadge(desktopFile: "telegram.desktop") { update in
+            counts.append(update.count)
+            guard update.count == 0, counts.count <= 3 else { return true }
+            active?.launcherDidRestart()
+            return false
+        })
+        active = launcher
+        let app = LinuxApplication(host: host, launcher: launcher)
+        app.dockBadgeLabel = nil
+        XCTAssertEqual(counts, [3, 0, 0])
+        launcher.launcherDidRestart()
+        app.dockBadgeLabel = nil
+        XCTAssertEqual(counts, [3, 0, 0, 0])
+    }
+
     func testLauncherSignalWireFormat() throws {
         var messages: [Data] = []
         let launcher = try XCTUnwrap(LinuxLauncherBadge(desktopFile: "a.desktop") { update in

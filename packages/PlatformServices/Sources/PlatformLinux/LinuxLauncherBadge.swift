@@ -105,12 +105,18 @@ public final class LinuxLauncherBadge {
         guard !sending else { return }
         sending = true
         defer { sending = false }
+        var retriedFailure = false
         while invalidated || delivered != desired {
             invalidated = false
             let count = desired
             let accepted = send(LinuxLauncherUpdate(uri: uri, count: count))
             delivered = accepted ? count : nil
-            if !accepted && desired == count { break }
+            if desired != count {
+                retriedFailure = false
+            } else if !accepted {
+                guard invalidated, !retriedFailure else { break }
+                retriedFailure = true
+            }
         }
     }
 }
