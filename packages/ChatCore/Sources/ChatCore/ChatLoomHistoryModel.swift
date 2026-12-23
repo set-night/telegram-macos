@@ -1111,7 +1111,7 @@ public final class ChatLoomHistoryModel: NSObject, HostedRowOwner, InteractionCo
         let surfaceView = surface?.surfaceView
         if isEmpty {
             let previous = emptyPresentation?.item
-            let entering = previous.map { $0 != emptyItem || type(of: $0) != type(of: emptyItem) } ?? true
+            let entering = previous.map { !$0.isEqual(emptyItem) || type(of: $0) != type(of: emptyItem) } ?? true
             if entering {
                 emptyPresentation?.screen.view.removeFromSuperview()
                 emptyPresentation = (emptyItem as? ChatHistoryEmptyOverlayItem)?.makeEmptyOverlay(frame: container.bounds)

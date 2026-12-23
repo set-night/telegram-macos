@@ -337,7 +337,7 @@ struct ChatLoomStickyHeaderLayout: Equatable {
 
     static func stickRows(in items: [HostedRowItem], of cls: AnyClass) -> [Int] {
         var rows: [Int] = []
-        for (index, item) in items.enumerated() where item.isKind(of: cls) {
+        for (index, item) in items.enumerated() where type(of: item) == cls {
             rows.append(index)
         }
         return rows

@@ -3,7 +3,7 @@ import XCTest
 import LoomUI
 @testable import ChatUI
 
-private final class LabeledStickItem: ChatHistoryStickItem {
+private final class LabeledStickItem: ChatHistoryStickItem, Equatable {
     let title: String?
 
     init(_ size: NSSize, title: String?) {
@@ -19,6 +19,8 @@ private final class LabeledStickItem: ChatHistoryStickItem {
     override var accessibilityLabel: String? {
         return title
     }
+
+    static func == (lhs: LabeledStickItem, rhs: LabeledStickItem) -> Bool { lhs.isEqual(rhs) }
 }
 
 final class ChatHistoryStickRowTests: XCTestCase {

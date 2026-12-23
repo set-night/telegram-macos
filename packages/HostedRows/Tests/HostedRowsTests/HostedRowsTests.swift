@@ -99,8 +99,8 @@ final class HostedRowsTests: XCTestCase {
     }
 
     func testItemsCompareByStableId() {
-        XCTAssertEqual(HostedRowItem(.zero, stableId: 1), HostedRowItem(NSSize(width: 10, height: 10), stableId: 1))
-        XCTAssertNotEqual(HostedRowItem(.zero, stableId: 1), HostedRowItem(.zero, stableId: 2))
+        XCTAssertTrue(HostedRowItem(.zero, stableId: 1).isEqual(HostedRowItem(NSSize(width: 10, height: 10), stableId: 1)))
+        XCTAssertFalse(HostedRowItem(.zero, stableId: 1).isEqual(HostedRowItem(.zero, stableId: 2)))
     }
 
     func testRepeatedFocusKeepsOneHighlightUntilCompletion() throws {
