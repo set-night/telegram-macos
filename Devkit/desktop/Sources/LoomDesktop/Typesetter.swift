@@ -17,6 +17,27 @@ struct Span: Hashable {
     }
 }
 
+struct FontMetrics {
+    let ascent: Double
+    let descent: Double
+
+    init(_ face: Face) {
+        #if !os(macOS)
+        if face.family == Palette.system {
+            ascent = face.size * 1950 / 2048
+            descent = face.size * 494 / 2048
+            return
+        }
+        #endif
+        loom_text_begin()
+        loom_text_span("x", face.family, Float(face.size), Float(face.weight), 0, 0, 0, 0)
+        let id = loom_text_end(.infinity, 1, 0, 0)
+        ascent = Double(loom_text_ascent(id))
+        descent = Double(loom_text_descent(id))
+        loom_text_free(id)
+    }
+}
+
 final class TextBlock {
     fileprivate(set) var id: UInt32 = 0
     let lines: Int
@@ -30,7 +51,7 @@ final class TextBlock {
     private let indent: Double
     var stamp = 0
 
-    fileprivate init(_ key: Typesetter.Key) {
+    fileprivate init(_ key: Typesetter.Key, _ metrics: FontMetrics) {
         let indent = min(key.indent, max(0, key.width - 1))
         self.indent = indent
         loom_text_begin()
@@ -43,8 +64,8 @@ final class TextBlock {
             }
         }
         id = loom_text_end(Float(key.width), UInt32(max(0, key.limit)), key.truncation, Float(indent))
-        ascent = Double(loom_text_ascent(id))
-        descent = Double(loom_text_descent(id))
+        ascent = metrics.ascent
+        descent = metrics.descent
         lines = Int(loom_text_lines(id))
         truncated = loom_text_truncated(id)
         let id = id, ascent = ascent, descent = descent
@@ -111,6 +132,7 @@ final class TextBlock {
 final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     struct Key: Hashable {
         var spans: [Span]
+        var base: Face?
         var width: Double
         var limit = 0
         var truncation: UInt32 = 0
@@ -120,6 +142,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     struct Content {
         var spans: [Span]
+        var base: Face
         var marks: [Mark]
         var tint: Ink?
         var lineHeight: Double?
@@ -136,6 +159,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return bytes.map { $0 == end ? block.widths[0] : block.x(0, $0) }
     }
     private var blocks: [Key: TextBlock] = [:]
+    private var metrics: [Face: FontMetrics] = [:]
     private var frame = 0
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 
@@ -159,9 +183,17 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             known.stamp = frame
             return known
         }
-        let made = TextBlock(key)
+        let made = TextBlock(key, metrics(key.base ?? key.spans.first?.face ?? palette.face(FontSpec())))
         made.stamp = frame
         blocks[key] = made
+        return made
+    }
+
+    private func metrics(_ face: Face) -> FontMetrics {
+        if let known = metrics[face] { return known }
+        let made = FontMetrics(face)
+        if metrics.count > 256 { metrics.removeAll() }
+        metrics[face] = made
         return made
     }
 
@@ -190,14 +222,14 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         }
         let text = parsed?.string ?? s.rawText
         let span = Span(text: text.isEmpty ? "\u{200b}" : text, face: face, flags: flags, kern: Double(s.kerning))
-        return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight)
+        return Content(spans: [span], base: face, marks: [], tint: base, lineHeight: lineHeight)
     }
 
     func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
         let rich = s.markdown.isEmpty ? LoomSpans.parse(spans) : LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk, linkWeight: s.markdownLink)
         guard !rich.string.isEmpty else { return (.zero, 0) }
-        let spans = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1).spans
-        let made = block(Key(spans: spans, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
+        let content = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1)
+        let made = block(Key(spans: content.spans, base: content.base, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: UInt32(min(3, s.truncation)), indent: 0, lineHeight: nil))
         return (made.size, made.lines)
     }
@@ -234,13 +266,13 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             offset += piece.utf8.count
             spans.append(span)
         }
-        return Content(spans: spans, marks: marks)
+        return Content(spans: spans, base: palette.face(spec), marks: marks)
     }
 
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {
         let s = e.style
         let truncation = UInt32(min(3, s.truncation))
-        return block(Key(spans: content.spans, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: truncation,
+        return block(Key(spans: content.spans, base: content.base, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: truncation,
                          indent: Double(s.firstLineIndent), lineHeight: content.lineHeight))
     }
 
