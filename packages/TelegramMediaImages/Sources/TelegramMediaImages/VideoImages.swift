@@ -165,7 +165,7 @@ public func mediaGridMessageVideo(account: Account, fileReference: FileMediaRefe
     
     return signal |> map { data in
         return ImageDataTransformation(data: data, prepare: { arguments, data, completion in
-            prefetchMediaImages(data, fittedSize: mediaGridVideoSize(arguments), scale: scale, includeThumbnail: prefetchNeedsThumbnail(data), completion: completion)
+            prefetchMediaImages(data, fittedSize: mediaGridVideoSize(arguments), scale: scale, includeThumbnail: data.fullSizeData == nil, completion: completion)
         }, execute: { arguments, data in
             return drawMediaGridMessageVideo(arguments: arguments, data: data, scale: scale)
         })

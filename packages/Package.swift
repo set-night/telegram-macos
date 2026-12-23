@@ -24,31 +24,28 @@ let package = Package(
            sources: ["SearchRouting", "SettingsAgentThemeDesign.swift", "LoomDeveloperMCPLaunch.swift"]),
         .testTarget(name: "SettingsUIAccountResetTests", dependencies: ["SettingsUI"],
                     path: "SettingsUI/Tests/SettingsUIAccountResetTests", sources: ["SearchRouting", "ClaudeDesktopConfigTests.swift"]),
-        .target(name: "LockdownMode", dependencies: [services], path: "LockdownMode/Sources/LockdownMode"),
+        .target(name: "CaptureRegions", path: "ChatHeaderPanels/Sources/CaptureRegions"),
+        .target(name: "ChatHeaderPanels", dependencies: ["CaptureRegions", services], path: "ChatHeaderPanels/Sources/ChatHeaderPanels/CaptureExclusion", exclude: ["CaptureProtectedMask.swift"]),
+        .testTarget(name: "ChatHeaderPanelsTests", dependencies: ["ChatHeaderPanels", services], path: "ChatHeaderPanels/Tests/ChatHeaderPanelsTests/CaptureExclusion"),
+        .target(name: "LiveCaptions", path: "LiveCaptions/Sources/LiveCaptions", sources: ["CaptionResampler.swift"]),
+        .testTarget(name: "CaptionTests", dependencies: ["LiveCaptions"], path: "LiveCaptions/Tests/LiveCaptionsCoreTests", sources: ["CaptionResamplerReferenceTests.swift"]),
+        .target(name: "GalleryUI", path: "GalleryUI/Sources/GalleryUI/VideoCaptions", exclude: ["VideoCaptionTiming.swift", "VideoCaptionsAudioSource.swift", "VideoCaptionsController.swift"]),
+        .testTarget(name: "GalleryUITests", dependencies: ["GalleryUI"], path: "GalleryUI/Tests/GalleryUITests/VideoCaptions"),
+        .target(name: "HTMLBubblePolicy", path: "HTMLBubbles/Sources/HTMLBubblePolicy"),
+        .testTarget(name: "HTMLBubblePolicyTests", dependencies: ["HTMLBubblePolicy"], path: "HTMLBubbles/Tests/HTMLBubblePolicyTests"),
+        .target(name: "MediaDecodeValidation", path: "MediaDecodeXPC/Sources/MediaDecodeValidation", sources: ["MediaDecodeLimits.swift"]),
+        .target(name: "MediaDecodeXPC", dependencies: ["MediaDecodeValidation"], path: "MediaDecodeXPC/Sources/MediaDecodeXPC", sources: ["MediaDecodeStandby.swift"]),
+        .testTarget(name: "MediaDecodeXPCTests", dependencies: ["MediaDecodeXPC"], path: "MediaDecodeXPC/Tests/MediaDecodeXPCTests", sources: ["MediaDecodeStandbyTests.swift"]),
     ]
 )
 
-var lockdown: [Target.Dependency] = ["LockdownMode", services]
-var dialogs: [Target.Dependency] = [services, core]
-var files = ["ConfirmationParticles.swift", "LockdownDialogsHooks.swift"]
-var tests: [Target.Dependency] = ["LockdownMode", "LockdownDialogs", "SettingsState", "InputDataUI", core, profile,
-                                 .product(name: "LoomCompiler", package: "Loom")]
+var tests: [Target.Dependency] = ["SettingsState", "InputDataUI", core, profile, .product(name: "LoomCompiler", package: "Loom")]
 
 #if os(macOS)
 let mac = Target.Dependency.product(name: "PlatformMac", package: "PlatformMac")
 let ui = Target.Dependency.product(name: "LoomUI", package: "Loom")
 package.dependencies.append(.package(path: "PlatformMac"))
-package.targets += [
-    .target(name: "TelegramTheme", dependencies: [core, ui], path: "TelegramTheme/Sources/TelegramTheme", sources: ["LoomArtwork.swift"]),
-    .target(name: "LoomAppKit", dependencies: [mac, services, core, ui], path: "LoomAppKit/Sources/LoomAppKit",
-            sources: ["LayerActions.swift", "WindowAttachment.swift"]),
-    .testTarget(name: "LockdownDialogsTests", dependencies: ["LockdownDialogs", colors],
-                path: "LockdownMode/Tests/LockdownDialogsTests", sources: ["ConfirmationParticleRenderingTests.swift"]),
-]
-files.append("LockdownParticleField.swift")
-dialogs += [colors, ui, "TelegramTheme"]
-lockdown.append(mac)
-tests += [mac, "LoomAppKit", .product(name: "LoomTools", package: "Loom")]
+tests += [mac, .product(name: "LoomTools", package: "Loom")]
 #else
 let ui = Target.Dependency.target(name: "LoomUI")
 package.targets.append(.target(name: "LoomUI", dependencies: [core], path: "Loom/Sources/LoomUI/Portable",
@@ -57,8 +54,6 @@ package.targets.append(.target(name: "LoomUI", dependencies: [core], path: "Loom
 
 package.targets += [
     .target(name: "InputDataUI", dependencies: [core, ui], path: "InputDataUI/Sources/InputDataUI", sources: ["LoomChainedImageSource.swift"]),
-    .target(name: "LockdownDialogs", dependencies: dialogs, path: "LockdownMode/Sources/LockdownDialogs", sources: files),
-    .testTarget(name: "LockdownModeTests", dependencies: lockdown, path: "LockdownMode/Tests/LockdownModeTests"),
     .testTarget(name: "PortabilityProbeTests", dependencies: tests + [ui], path: "PortabilityProbe/Tests"),
 ]
 

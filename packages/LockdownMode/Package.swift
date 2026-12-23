@@ -2,32 +2,25 @@
 
 import PackageDescription
 
-#if os(macOS)
-let includeDialogs = true
-#else
-let includeDialogs = false
-#endif
-
 let package = Package(
     name: "LockdownMode",
     platforms: [.macOS(.v10_13)],
     products: [
         .library(name: "LockdownMode", targets: ["LockdownMode"]),
-    ] + (includeDialogs ? [.library(name: "LockdownDialogs", targets: ["LockdownDialogs"])] : []),
-    dependencies: [.package(name: "PlatformServices", path: "../PlatformServices")] + (includeDialogs ? [
+        .library(name: "LockdownDialogs", targets: ["LockdownDialogs"]),
+    ],
+    dependencies: [
         .package(name: "InputDataUI", path: "../InputDataUI"),
         .package(name: "Loom", path: "../Loom"),
         .package(name: "PlatformMac", path: "../PlatformMac"),
+        .package(name: "PlatformServices", path: "../PlatformServices"),
         .package(name: "SharedCore", path: "../SharedCore"),
         .package(name: "TelegramContext", path: "../TelegramContext"),
         .package(name: "TelegramTheme", path: "../TelegramTheme"),
         .package(name: "TelegramUtils", path: "../TelegramUtils"), .package(name: "LoomAppKit", path: "../LoomAppKit"),
-    ] : []),
+    ],
     targets: [
         .target(name: "LockdownMode", dependencies: [.product(name: "PlatformServices", package: "PlatformServices")]),
-        .testTarget(name: "LockdownModeTests", dependencies: ["LockdownMode", .product(name: "PlatformServices", package: "PlatformServices")]
-            + (includeDialogs ? [.product(name: "PlatformMac", package: "PlatformMac")] : [])),
-    ] + (includeDialogs ? [
         .target(
             name: "LockdownDialogs",
             dependencies: [
@@ -42,6 +35,7 @@ let package = Package(
             ],
             path: "Sources/LockdownDialogs",
             resources: [.copy("Resources/LockdownWarning.tgs")]),
+        .testTarget(name: "LockdownModeTests", dependencies: ["LockdownMode", .product(name: "PlatformMac", package: "PlatformMac")]),
         .testTarget(
             name: "LockdownDialogsTests",
             dependencies: [
@@ -53,5 +47,5 @@ let package = Package(
                 .product(name: "TelegramTheme", package: "TelegramTheme"), .product(name: "LoomAppKit", package: "LoomAppKit"),
             ],
             path: "Tests/LockdownDialogsTests"),
-    ] : [])
+    ]
 )

@@ -1,6 +1,5 @@
-NativeTexture test
+PlatformServices test
+PlatformMac test
 Strings test
 NumberPluralization test
 . test
-PlatformServices test
-PlatformMac test
