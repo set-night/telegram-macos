@@ -21,6 +21,11 @@ public protocol LoomHostWindow: AnyObject {
     func makeKeyAndOrderFront(_ sender: Any?)
 }
 
+package protocol LoomPictureSource: AnyObject {
+    var size: CGSize { get }
+    func picture(in rect: inout CGRect) -> LoomPixelImage?
+}
+
 public protocol LoomHostLayer: AnyObject {
     var frame: CGRect { get set }
     var bounds: CGRect { get set }
