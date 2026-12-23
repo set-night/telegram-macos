@@ -42,6 +42,10 @@ public enum LoomMotionPreferences {
     }
 }
 
+extension NSImage: LoomPictureSource {
+    package func picture(in rect: inout CGRect) -> CGImage? { cgImage(forProposedRect: &rect, context: nil, hints: nil) }
+}
+
 public extension LoomHost {
     var appKitView: NSView? { self as? NSView }
 }
