@@ -127,6 +127,11 @@ extension Painter {
                 if LoomGlassMembership.isPlainLeaf(child) { continue }
                 let role = LoomBlendingGlassRole(child, in: document, mergesPaths: true, isRaised: false)
                 if role.isBlocked { continue }
+                if self.look(child).matched {
+                    var host = c
+                    host.t = t
+                    arrive(child, in: host)
+                }
                 let shown = animated(child)
                 guard shown?.opacity ?? Double(s.opacity) > 0.999 else { continue }
                 if s.hidesBackface && (shown?.turn ?? Turn(child)).facesAway || cubes.rest(child) != nil { continue }

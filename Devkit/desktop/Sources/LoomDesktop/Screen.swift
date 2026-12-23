@@ -224,6 +224,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let made = LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
+        made.matchedElements = painter.matches
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
         SystemDisplay.adopt(made.runtime, given: state)
@@ -272,12 +273,17 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             self.nested[name] = child
             child.parent = self
             child.hostElement = element
-            child.layoutOriginAtPaint = self.window(element).apply(.zero)
-            child.placement = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
+            let pose = self.window(element)
+            child.layoutOriginAtPaint = pose.apply(.zero)
+            let shown = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
+            let displaced = self.painter.displaced > 0, rest = displaced ? self.painter.look(element).inner(CGRect(origin: .zero, size: element.frame.size)) : rect
+            child.placement = displaced ? Affine.translation(Double(rest.minX), Double(rest.minY)).then(pose).then(self.placement) : shown
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
-                inner.t = child.placement
-                child.frame(rect.size, scale: scale, time: time, on: inner, rootScreen: rootScreen, number: number)
+                inner.t = shown
+                child.painter.displaced = displaced ? 1 : 0
+                child.frame(rest.size, scale: scale, time: time, on: inner, rootScreen: rootScreen, number: number)
+                child.painter.displaced = 0
             }
             return true
         } }
