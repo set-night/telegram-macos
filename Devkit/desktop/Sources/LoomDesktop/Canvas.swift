@@ -53,6 +53,7 @@ struct Canvas {
     var t = Affine()
     var alpha = 1.0
     var clip: (rect: CGRect, radii: Radii)?
+    var shading: Shading?
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
@@ -90,7 +91,7 @@ struct Canvas {
         return (Area(shared), corners)
     }
 
-    private func outline(_ r: CGRect, _ radii: Radii) {
+    func outline(_ r: CGRect, _ radii: Radii) {
         let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY)
         let k = 0.5522847498
         loom_path_begin()
@@ -130,6 +131,7 @@ struct Canvas {
 
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear) {
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
+        if shading != nil { return fillShaded(rect, radii, ink, border: border, borderInk: borderInk) }
         if let g, let radial = g.radial {
             rings(rect, radii, g, radial)
             if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk) }
