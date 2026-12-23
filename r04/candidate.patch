@@ -1,0 +1,275 @@
+diff --git a/packages/DocumentXPC/Sources/DocumentMessages/DocumentSubjectWire.swift b/packages/DocumentXPC/Sources/DocumentMessages/DocumentSubjectWire.swift
+new file mode 100644
+index 000000000..168f51865
+--- /dev/null
++++ b/packages/DocumentXPC/Sources/DocumentMessages/DocumentSubjectWire.swift
+@@ -0,0 +1,55 @@
++import DocumentRecords
++import Foundation
++
++public enum DocumentSubjectColorSpace {
++    case deviceRGB
++    case named(String)
++    case icc(Data)
++
++    private enum Tag: UInt8 {
++        case deviceRGB = 0
++        case named = 1
++        case icc = 2
++    }
++
++    public init?(wire: Data) {
++        guard wire.count <= DocumentLimits.maximumColorSpaceBytes,
++              let first = wire.first, let tag = Tag(rawValue: first) else { return nil }
++        let payload = wire.dropFirst()
++        switch tag {
++        case .deviceRGB:
++            guard payload.isEmpty else { return nil }
++            self = .deviceRGB
++        case .named:
++            guard !payload.isEmpty, let name = String(data: payload, encoding: .utf8) else { return nil }
++            self = .named(name)
++        case .icc:
++            guard !payload.isEmpty else { return nil }
++            self = .icc(Data(payload))
++        }
++    }
++
++    public var wire: Data? {
++        switch self {
++        case .deviceRGB:
++            return Data([Tag.deviceRGB.rawValue])
++        case let .named(name):
++            let utf8 = name.utf8
++            guard !utf8.isEmpty, utf8.count < DocumentLimits.maximumColorSpaceBytes else { return nil }
++            return Data([Tag.named.rawValue]) + Data(utf8)
++        case let .icc(profile):
++            guard !profile.isEmpty, profile.count < DocumentLimits.maximumColorSpaceBytes else { return nil }
++            return Data([Tag.icc.rawValue]) + profile
++        }
++    }
++}
++
++public enum DocumentSubjectReplyWire {
++    public static func accepts(_ data: Data, layout: DocumentSurfaceLayout, maximumRowBytes: Int) -> DocumentSubject? {
++        guard let metadata = DocumentRecordWire.decode(DocumentSubject.self, data: data),
++              metadata.isValid,
++              layout.isValid(width: metadata.width, height: metadata.height, pixelBytes: 4, format: 0x52474241),
++              layout.bytesPerRow <= maximumRowBytes else { return nil }
++        return metadata
++    }
++}
+diff --git a/packages/DocumentXPC/Sources/DocumentXPC/DocumentProtocol.swift b/packages/DocumentXPC/Sources/DocumentXPC/DocumentProtocol.swift
+index 1997aee35..a5e85790c 100644
+--- a/packages/DocumentXPC/Sources/DocumentXPC/DocumentProtocol.swift
++++ b/packages/DocumentXPC/Sources/DocumentXPC/DocumentProtocol.swift
+@@ -18,7 +18,7 @@ extension DocumentLimits {
+ 
+     public static func makeSurface(width: Int, height: Int, clear: Bool = true, bgra: Bool = false) -> IOSurface? {
+         guard width > 0, width <= 8192 else { return nil }
+-        let row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4)
++        let row = MacRaster.alignedSurfaceRowBytes(width * 4)
+         guard validPixels(width: width, height: height, bytesPerRow: row), let result = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4, .bytesPerRow: row, .pixelFormat: bgra ? 0x42475241 : 0x52474241]), validSurface(result) else { return nil }
+         if clear, !SurfaceBytes.zero(result) { return nil }
+         return result
+diff --git a/packages/DocumentXPC/Sources/DocumentXPC/DocumentSubjectWire.swift b/packages/DocumentXPC/Sources/DocumentXPC/DocumentSubjectWire.swift
+index af8d95276..b9ef13f98 100644
+--- a/packages/DocumentXPC/Sources/DocumentXPC/DocumentSubjectWire.swift
++++ b/packages/DocumentXPC/Sources/DocumentXPC/DocumentSubjectWire.swift
+@@ -1,7 +1,8 @@
+ import BoundedMemory
+-import PlatformRasterMac; import Foundation
+-import IOSurface
++import DocumentMessages
+ import DocumentRecords
++import Foundation
++import PlatformRasterMac
+ 
+ public struct DocumentLiftedSubject {
+     public let image: CGImage
+@@ -11,9 +12,6 @@ public struct DocumentLiftedSubject {
+ public enum DocumentSubjectWire {
+     public static let maximumSide = DocumentLimits.maximumSubjectSide
+     public static let maximumColorSpaceBytes = DocumentLimits.maximumColorSpaceBytes
+-    private static let device: UInt8 = 0
+-    private static let named: UInt8 = 1
+-    private static let icc: UInt8 = 2
+ 
+     public static func transport(_ space: CGColorSpace?) -> (space: CGColorSpace, data: Data)? {
+         if let space, drawable(space), let data = encode(space) {
+@@ -25,30 +23,25 @@ public enum DocumentSubjectWire {
+ 
+     static func encode(_ space: CGColorSpace) -> Data? {
+         if CFEqual(space, CGColorSpaceCreateDeviceRGB()) {
+-            return Data([device])
++            return DocumentSubjectColorSpace.deviceRGB.wire
+         }
+-        if let name = space.name as String?, let resolved = CGColorSpace(name: name as CFString), CFEqual(resolved, space) {
+-            return Data([named]) + Data(name.utf8)
++        if let name = space.name as String?, let resolved = CGColorSpace(name: name as CFString),
++           CFEqual(resolved, space), let wire = DocumentSubjectColorSpace.named(name).wire {
++            return wire
+         }
+-        if let profile = space.copyICCData() as Data?, !profile.isEmpty, profile.count < maximumColorSpaceBytes {
+-            return Data([icc]) + profile
+-        }
+-        return nil
++        return (space.copyICCData() as Data?).flatMap { DocumentSubjectColorSpace.icc($0).wire }
+     }
+ 
+     public static func decode(_ data: Data) -> CGColorSpace? {
+-        guard let tag = data.first, data.count <= maximumColorSpaceBytes else { return nil }
+-        let payload = data.dropFirst()
++        guard let color = DocumentSubjectColorSpace(wire: data) else { return nil }
+         let space: CGColorSpace?
+-        switch tag {
+-        case device:
+-            space = payload.isEmpty ? CGColorSpaceCreateDeviceRGB() : nil
+-        case named:
+-            space = String(data: payload, encoding: .utf8).flatMap { CGColorSpace(name: $0 as CFString) }
+-        case icc:
+-            space = payload.isEmpty ? nil : CGColorSpace(iccData: Data(payload) as CFData)
+-        default:
+-            space = nil
++        switch color {
++        case .deviceRGB:
++            space = CGColorSpaceCreateDeviceRGB()
++        case let .named(name):
++            space = CGColorSpace(name: name as CFString)
++        case let .icc(profile):
++            space = CGColorSpace(iccData: profile as CFData)
+         }
+         guard let space, drawable(space) else { return nil }
+         return space
+@@ -65,13 +58,16 @@ public enum DocumentSubjectWire {
+ 
+     static func validPoint(_ point: CGPoint) -> CGPoint? { (0 ... 1).contains(point.x) && (0 ... 1).contains(point.y) ? point : nil }
+ 
+-    static func accepts(_ data: Data, surface: IOSurface) -> DocumentSubject? {
+-        guard let metadata = DocumentWire.decode(DocumentSubject.self, data: data), metadata.isValid, DocumentLimits.validSurface(surface), surface.pixelFormat == 0x52474241, surface.width == metadata.width, surface.height == metadata.height, surface.bytesPerRow <= IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, surface.width * 4) else { return nil }
+-        return metadata
++    static func accepts(_ data: Data, surface: AnyObject) -> DocumentSubject? {
++        guard let surface = MacRaster.surface(from: surface), validInput(width: surface.width, height: surface.height) else { return nil }
++        let layout = DocumentSurfaceLayout(width: surface.width, height: surface.height, pixelBytes: surface.bytesPerElement, bytesPerRow: surface.bytesPerRow,
++                                           allocationSize: surface.allocationSize, planeCount: surface.planeCount, pixelFormat: surface.pixelFormat)
++        return DocumentSubjectReplyWire.accepts(data, layout: layout, maximumRowBytes: MacRaster.alignedSurfaceRowBytes(surface.width * 4))
+     }
+ 
+-    static func lifted(_ data: Data, surface: IOSurface) -> DocumentLiftedSubject? {
+-        guard let metadata = accepts(data, surface: surface), let image = CGColorSpace(name: CGColorSpace.sRGB).flatMap({ DocumentLimits.image(surface, colorSpace: $0) }) else { return nil }
++    static func lifted(_ data: Data, surface: AnyObject) -> DocumentLiftedSubject? {
++        guard let metadata = accepts(data, surface: surface), let surface = MacRaster.surface(from: surface), let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
++              let image = DocumentLimits.image(surface, colorSpace: colorSpace) else { return nil }
+         return DocumentLiftedSubject(image: image, rect: metadata.rect)
+     }
+ }
+diff --git a/packages/DocumentXPC/Tests/DocumentMessagesTests/DocumentSubjectWireTests.swift b/packages/DocumentXPC/Tests/DocumentMessagesTests/DocumentSubjectWireTests.swift
+new file mode 100644
+index 000000000..ec337c584
+--- /dev/null
++++ b/packages/DocumentXPC/Tests/DocumentMessagesTests/DocumentSubjectWireTests.swift
+@@ -0,0 +1,76 @@
++import DocumentMessages
++import DocumentRecords
++import XCTest
++
++final class DocumentSubjectWireTests: XCTestCase {
++    private let reply = Data(#"{"width":10,"height":20,"rect":[[0.125,0.25],[0.5,0.5]]}"#.utf8)
++
++    private func surface(width: Int = 10, height: Int = 20, pixelBytes: Int = 4, row: Int = 64, allocation: Int = 1280, planes: Int = 0, format: UInt32 = 0x52474241) -> DocumentSurfaceLayout {
++        DocumentSurfaceLayout(width: width, height: height, pixelBytes: pixelBytes, bytesPerRow: row, allocationSize: allocation, planeCount: planes, pixelFormat: format)
++    }
++
++    func testColorSpacesKeepLegacyTagsAndPayloads() throws {
++        let device = Data([0])
++        let name = "kCGColorSpaceDisplayP3"
++        let named = Data([1]) + Data(name.utf8)
++        let profile = Data([0x00, 0xff, 0x80])
++        let icc = Data([2]) + profile
++
++        XCTAssertEqual(DocumentSubjectColorSpace.deviceRGB.wire, device)
++        XCTAssertEqual(DocumentSubjectColorSpace.named(name).wire, named)
++        XCTAssertEqual(DocumentSubjectColorSpace.icc(profile).wire, icc)
++        for bytes in [device, named, icc] {
++            let color = try XCTUnwrap(DocumentSubjectColorSpace(wire: (Data([0xff]) + bytes).dropFirst()))
++            XCTAssertEqual(color.wire, bytes)
++        }
++    }
++
++    func testColorSpacesRejectMalformedAndOversizedWire() throws {
++        let limit = DocumentLimits.maximumColorSpaceBytes
++        let profile = Data(repeating: 0xff, count: limit - 1)
++        let boundary = try XCTUnwrap(DocumentSubjectColorSpace.icc(profile).wire)
++        XCTAssertEqual(boundary.count, limit)
++        XCTAssertEqual(DocumentSubjectColorSpace(wire: boundary)?.wire, boundary)
++        for bytes in [Data(), Data([0, 0]), Data([1]), Data([1, 0xff]), Data([2]), Data([3]), boundary + Data([0])] {
++            XCTAssertNil(DocumentSubjectColorSpace(wire: bytes))
++        }
++        XCTAssertNil(DocumentSubjectColorSpace.named("").wire)
++        XCTAssertNil(DocumentSubjectColorSpace.named(String(repeating: "é", count: limit / 2)).wire)
++        XCTAssertNil(DocumentSubjectColorSpace.icc(Data()).wire)
++        XCTAssertNil(DocumentSubjectColorSpace.icc(profile + Data([0])).wire)
++    }
++
++    func testSubjectReplyAcceptsLegacyJSONAndAlignedRGBA() throws {
++        let result = try XCTUnwrap(DocumentSubjectReplyWire.accepts(reply, layout: surface(), maximumRowBytes: 64))
++        XCTAssertEqual(result.width, 10)
++        XCTAssertEqual(result.height, 20)
++        XCTAssertEqual(result.rect, CGRect(x: 0.125, y: 0.25, width: 0.5, height: 0.5))
++        XCTAssertNotNil(DocumentSubjectReplyWire.accepts(reply, layout: surface(row: 40, allocation: 800), maximumRowBytes: 64))
++    }
++
++    func testSubjectReplyRejectsInvalidMetadataAndSurfaces() throws {
++        XCTAssertNil(DocumentSubjectReplyWire.accepts(reply.dropLast(), layout: surface(), maximumRowBytes: 64))
++        let invalid = DocumentSubject(width: 10, height: 20, rect: .zero)
++        let bytes = try XCTUnwrap(DocumentRecordWire.encode(invalid))
++        XCTAssertNil(DocumentSubjectReplyWire.accepts(bytes, layout: surface(), maximumRowBytes: 64))
++        XCTAssertNil(DocumentSubjectReplyWire.accepts(reply, layout: surface(), maximumRowBytes: 63))
++        for layout in [
++            surface(width: 9), surface(height: 19), surface(pixelBytes: 8), surface(row: 39),
++            surface(row: Int.max, allocation: Int.max), surface(allocation: 1279),
++            surface(allocation: DocumentLimits.maximumPixelBytes + 1), surface(planes: 1),
++            surface(format: 0x42475241)
++        ] {
++            XCTAssertNil(DocumentSubjectReplyWire.accepts(reply, layout: layout, maximumRowBytes: .max))
++        }
++    }
++
++    func testImagePreviewReplyStillUsesItsOwnWire() throws {
++        let preview = DocumentImagePreview(data: Data(repeating: 7, count: 10 * 20 * 4), width: 10, height: 20, size: CGSize(width: 5, height: 10))
++        let bytes = try XCTUnwrap(DocumentImageWire.encode(preview))
++        let result = try XCTUnwrap(DocumentImageWire.decodePreview(bytes))
++        XCTAssertEqual(result.data, preview.data)
++        XCTAssertEqual(result.size, preview.size)
++        XCTAssertNil(DocumentSubjectReplyWire.accepts(bytes, layout: surface(), maximumRowBytes: 64))
++        XCTAssertNil(DocumentImageWire.decodePreview(reply))
++    }
++}
+diff --git a/packages/PlatformMac/Sources/PlatformRasterMac/MacRaster.swift b/packages/PlatformMac/Sources/PlatformRasterMac/MacRaster.swift
+index 10da49b7f..ca2b37fba 100644
+--- a/packages/PlatformMac/Sources/PlatformRasterMac/MacRaster.swift
++++ b/packages/PlatformMac/Sources/PlatformRasterMac/MacRaster.swift
+@@ -18,6 +18,14 @@ public struct MacRasterLayout {
+ public enum MacRaster {
+     public static let readableImageTypes = CGImageSourceCopyTypeIdentifiers() as? [String] ?? []
+ 
++    public static func surface(from attachment: AnyObject) -> IOSurface? {
++        attachment as? IOSurface
++    }
++
++    public static func alignedSurfaceRowBytes(_ activeBytes: Int) -> Int {
++        IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, activeBytes)
++    }
++
+     public static func restrictImageFormats(to types: [String]) -> Bool {
+         guard #available(macOS 14.2, *) else { return false }
+         return CGImageSourceSetAllowableTypes(types as CFArray) == noErr
+@@ -51,7 +59,7 @@ public extension CGImage {
+     }
+ 
+     func visitStrips(of rows: Int, in space: CGColorSpace, _ visit: (CFData) -> Bool) -> Bool {
+-        let row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4)
++        let row = MacRaster.alignedSurfaceRowBytes(width * 4)
+         guard let scratch = IOSurface(properties: [.width: width, .height: rows, .bytesPerElement: 4, .bytesPerRow: row, .pixelFormat: 0x52474241]), SurfaceBytes.zero(scratch),
+               let context = SurfaceBytes.context(scratch, width: width, height: rows, bytesPerRow: row, space: space, bitmapInfo: MacRasterLayout.rgba.info) else { return false }
+         context.setBlendMode(.copy)

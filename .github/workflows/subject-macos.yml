@@ -1,0 +1,45 @@
+name: R04 Document Subject Vision
+on:
+  push:
+    branches: [ci/telegram-document-subject-20261223]
+    paths: [r04/**, .github/workflows/subject-macos.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  subject:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      TELEGRAM_BASE: e568d1c21b5c5932ef67fca61523e527dda14585
+      R04_USE_SPARSE_INDEX: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch exact base with sparse sources
+        shell: bash
+        run: |
+          source_git="$RUNNER_TEMP/telegram-source"
+          git init "$source_git"
+          git -C "$source_git" remote add telegram https://github.com/TelegramMessenger/telegram-macos.git
+          git -C "$source_git" config remote.telegram.promisor true
+          git -C "$source_git" config remote.telegram.partialclonefilter blob:none
+          git -C "$source_git" fetch --no-tags --depth=1 --filter=blob:none telegram "$TELEGRAM_BASE"
+          printf '%s\n' /packages/{BoundedInflate,DocumentXPC,PlatformMac,PlatformServices,Svg,SwiftMath}/ \
+            /packages/LoomTelegramAPI/Package.swift /packages/LoomTelegramAPI/Sources/TextDetection/ |
+            git -C "$source_git" sparse-checkout set --no-cone --stdin
+          git -C "$source_git" checkout --detach FETCH_HEAD
+      - name: Run base
+        shell: bash
+        run: |
+          bash r04/subject-vision.sh stage "$RUNNER_TEMP/telegram-source" "$TELEGRAM_BASE" "$RUNNER_TEMP/base"
+          bash r04/subject-vision.sh run "$RUNNER_TEMP/base" --original
+      - name: Run candidate when supplied
+        if: ${{ !cancelled() && hashFiles('r04/candidate.patch') != '' }}
+        shell: bash
+        run: |
+          bash r04/subject-vision.sh stage "$RUNNER_TEMP/telegram-source" "$TELEGRAM_BASE" "$RUNNER_TEMP/patched" r04/candidate.patch
+          bash r04/subject-vision.sh run "$RUNNER_TEMP/patched" --original
