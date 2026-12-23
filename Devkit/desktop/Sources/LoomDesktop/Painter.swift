@@ -1135,14 +1135,14 @@ final class Painter {
     }
 
     private func waveform(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        let peaks = (e.style.peaks.asList ?? []).map { max(0, min(1, $0.asDouble ?? 0)) }
-        guard !peaks.isEmpty else { return }
-        let count = max(1, min(peaks.count, Int(rect.width / 4)))
-        let played = Double(Self.fraction(e)) * Double(count)
-        let on = palette.ink(e.style.tint, "accent"), off = palette.ink(e.style.offTint, "track")
-        for i in 0..<count {
-            let height = max(2, CGFloat(peaks[i * peaks.count / count]) * rect.height)
-            c.fill(CGRect(x: rect.minX + CGFloat(i) * 4, y: rect.maxY - height, width: 2, height: height), Radii(1), Double(i) < played ? on : off)
+        let s = e.style, unplayed = palette.ink(s.foreground, "accent"), outside = palette.ink(s.offTint) ?? unplayed, played = palette.ink(s.tint) ?? unplayed
+        let trim = WaveformProgress.trim(min: s.minValue, max: s.maxValue), width = WaveformProgress.playedWidth(progress: CGFloat(s.progress ?? 0), trim: trim)
+        let bars = WaveformBars.layout(peaks: WaveformProgress.peaks(s.peaks), metrics: WaveformMetrics(s.bars), height: rect.height, width: rect.width, trim: trim)
+        let c = c.moved(Double(rect.minX), Double(rect.minY), opacity: 1)
+        for bar in bars { c.fill(bar.rect, Radii(Double(bar.radius)), bar.inside ? unplayed : outside) }
+        guard width > 0, !bars.isEmpty else { return }
+        c.clipping(CGRect(x: trim.lowerBound.isFinite ? trim.lowerBound : 0, y: 0, width: width, height: rect.height), Radii()) { clipped in
+            for bar in bars where bar.inside { clipped.fill(bar.rect, Radii(Double(bar.radius)), played) }
         }
     }
 
