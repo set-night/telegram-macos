@@ -1,17 +1,9 @@
 import Foundation
+import LoomCore
 import LoomCoreAnimation
 
-struct InfiniteProgressRing: Equatable {
-    let center: CGPoint
-    let radius: CGFloat
-    let lineWidth: CGFloat
-
-    init(size: CGSize, style: InfiniteProgressMotion.Style) {
-        lineWidth = style.lineWidth ?? max(1.6, 2.25 * (size.width / 50))
-        let margin: CGFloat = style.lineWidth == nil ? 5 : 0
-        center = CGPoint(x: size.width / 2, y: size.height / 2)
-        radius = max(0, (size.width - lineWidth - margin - style.inset) / 2)
-    }
+extension LoomProgressRing {
+    init(size: CGSize, style: InfiniteProgressMotion.Style) { self.init(size: size, lineWidth: style.lineWidth, inset: style.inset) }
 }
 
 struct InfiniteProgressMotion {
