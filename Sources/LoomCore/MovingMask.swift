@@ -37,7 +37,7 @@ public struct LoomPendingSweep: Equatable {
 
 public enum LoomTextShimmer {
     public static let rest: CGFloat = 0.35
-    public static let reach: CGFloat = 0.15
+    public static let reach: CGFloat = 0.3
     public static let from: CGFloat = -0.3
     public static let to: CGFloat = 1.3
     public static let duration: Double = 1.6
