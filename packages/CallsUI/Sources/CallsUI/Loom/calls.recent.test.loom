@@ -1692,6 +1692,21 @@ test "callWhen words today, yesterday and older calls" {
     expect(callWhen(1765527568, 1797495568, "en_US", "America/New_York") == "Dec 12, 2025 at 3:19 AM")
 }
 
+test "callWhen treats the short spring Sunday as yesterday on Monday" {
+    expect(callWhen(1772986500, 1773030600, "en_US", "America/New_York") == "yesterday at 12:15 PM")
+    expect(callWhen(1772922600, 1773030600, "en_US", "America/New_York") == "Mar 7 at 5:30 PM")
+}
+
+test "callWhen still finds yesterday late on a long autumn day" {
+    expect(callWhen(1793475900, 1793593800, "en_US", "America/New_York") == "yesterday at 3:45 PM")
+    expect(callWhen(1775278800, 1775394900, "en_US", "Australia/Lord_Howe") == "yesterday at 4:00 PM")
+}
+
+test "callWhen treats December 31 as yesterday only on January 1" {
+    expect(callWhen(1798766100, 1798781400, "en_US", "America/New_York") == "yesterday at 8:15 PM")
+    expect(callWhen(1798766100, 1798867800, "en_US", "America/New_York") == "Dec 31, 2026 at 8:15 PM")
+}
+
 test "start call opens the participant picker with history" {
     tap("newCall")
     expectCall("calls.newConference", count: 1)
