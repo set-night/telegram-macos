@@ -22,7 +22,7 @@ final class Spoilers {
         }
     }
 
-    static let duration = 0.2
+    static let duration = LoomTextDust.revealDuration
     private var reveals: [ObjectIdentifier: Reveal] = [:]
     var time = 0.0
 
@@ -69,24 +69,23 @@ struct Dust {
     }
 
     static let frame = 1.0 / 30
-    private static let density = 0.35
     private static let most = 6000.0
-    private static let speck = 10.0 / 9
-    private static let reach = 10.0
+    private static let speck = LoomDustEmitter.speckSide
+    private static let reach = LoomTextDust.emitter.speedRange / 2
 
     let rects: [CGRect]
     private let rate: Double
 
     init(_ rects: [CGRect], on canvas: Canvas, in window: CGRect) {
-        self.rects = rects.filter { canvas.t.bounds($0).intersects(window) }.map { $0.insetBy(dx: 2, dy: 2) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+        self.rects = rects.filter { canvas.t.bounds($0).intersects(window) }.compactMap(LoomTextDust.word).filter { $0.width > 0 && $0.height > 0 }
         let area = self.rects.reduce(0) { $0 + Double($1.width * $1.height) }
-        rate = min(Self.density, Self.most / max(1, area))
+        rate = min(LoomTextDust.density, Self.most / max(1, area))
     }
 
     func paint(_ c: Canvas, _ ink: Ink, time: Double) {
         for (index, rect) in rects.enumerated() {
             let births = Double(rect.width * rect.height) * rate
-            let line = rect.insetBy(dx: -2, dy: -2)
+            let line = rect.insetBy(dx: -LoomTextDust.margin, dy: -LoomTextDust.margin)
             let last = Int((time * births).rounded(.down)), first = Int(((time - 1) * births).rounded(.down)) + 1
             guard first <= last else { continue }
             for number in first...last {
@@ -94,15 +93,11 @@ struct Dust {
                 let age = time - Double(number) / births
                 let x = Double(rect.minX) + random.next() * Double(rect.width), y = Double(rect.minY) + random.next() * Double(rect.height)
                 let angle = random.next() * 2 * .pi, travel = (random.next() * 2 - 1) * Self.reach * age
-                let alpha = min(1, random.next() + 0.5 + Self.glow(age))
+                let alpha = min(1, random.next() + 0.5 + LoomDustEmitter.glow(age))
                 guard alpha > 0 else { continue }
                 let speck = CGRect(x: x + cos(angle) * travel - Self.speck / 2, y: y + sin(angle) * travel - Self.speck / 2, width: Self.speck, height: Self.speck)
                 if line.contains(speck) { c.fill(speck, ink.faded(alpha)) }
             }
         }
-    }
-
-    static func glow(_ age: Double) -> Double {
-        age < 0.25 ? 0 : age < 0.5 ? (age - 0.25) * 4 : 1 - (age - 0.5) * 4
     }
 }

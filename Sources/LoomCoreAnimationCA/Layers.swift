@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomCoreAnimation
 import QuartzCore
 
@@ -337,6 +338,165 @@ public final class LoomCAGradient: CAGradientLayer {
         }
         if let trim, stroke.animation(forKey: "dash") == nil {
             transaction.animate(trim, on: stroke, key: "dash")
+        }
+    }
+}
+
+@objc private protocol EmitterBehaviorFactory {
+    @objc(behaviorWithType:) func makeEmitterBehavior(_ type: NSString) -> NSObject?
+}
+
+public extension CAEmitterCell {
+    func setColorsOverLife(_ colors: [CGColor]) {
+        guard let behavior = SpoilerDust.behavior("colorOverLife") else { return }
+        behavior.setValue(colors, forKey: "colors")
+        setValue([behavior], forKey: "emitterBehaviors")
+    }
+}
+
+public enum SpoilerDust {
+    public static let hideDuration = LoomTextDust.hideDuration
+    public static let revealDuration = LoomTextDust.revealDuration
+
+    public static let speckle: CGImage? = {
+        let alpha: [UInt8] = [73, 230, 230, 73, 230, 255, 255, 230, 230, 255, 255, 231, 74, 231, 228, 74]
+        let gray: [UInt8] = [255, 254, 254, 255, 254, 255, 255, 254, 254, 255, 255, 254, 255, 254, 255, 255]
+        let data = zip(gray, alpha).flatMap { [$0, $1] }
+        guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2), let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
+        return CGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }()
+
+    public static func behavior(_ type: String) -> NSObject? {
+        guard let cls = NSClassFromString("CAEmitterBehavior") else { return nil }
+        return (cls as AnyObject).makeEmitterBehavior?(type as NSString)
+    }
+
+    public static func make() -> CAEmitterLayer {
+        let layer = CAEmitterLayer()
+        layer.anchorPoint = .zero
+        layer.emitterPosition = .zero
+        layer.emitterSize = CGSize(width: 1, height: 1)
+        install(LoomTextDust.emitter, on: layer)
+        return layer
+    }
+
+    public static func install(_ emitter: LoomDustEmitter, on layer: CAEmitterLayer, color: CGColor? = nil) {
+        let cell = CAEmitterCell()
+        if let color { cell.color = color }
+        cell.contents = speckle
+        cell.contentsScale = CGFloat(LoomDustEmitter.speck.contentsScale)
+        cell.emissionRange = .pi * 2
+        cell.lifetime = Float(emitter.lifetime)
+        cell.scale = CGFloat(LoomDustEmitter.speck.scale)
+        cell.velocityRange = CGFloat(emitter.speedRange)
+        cell.name = "dustCell"
+        cell.alphaRange = 1
+        cell.setValue("point", forKey: "particleType")
+        cell.setValue(emitter.mass, forKey: "mass")
+        cell.setValue(emitter.massRange, forKey: "massRange")
+        layer.masksToBounds = true
+        layer.allowsGroupOpacity = true
+        layer.lifetime = 1
+        layer.seed = arc4random()
+        layer.emitterShape = CAEmitterLayerEmitterShape(rawValue: emitter.shape)
+        layer.emitterCells = [cell]
+        let behaviors = emitter.behaviors.compactMap { plan -> NSObject? in
+            guard let made = behavior(plan.type) else { return nil }
+            for setting in plan.settings { made.setValue(setting.amount.object, forKey: setting.key) }
+            return made
+        }
+        guard behaviors.count == emitter.behaviors.count else { return }
+        layer.setValue(behaviors, forKey: "emitterBehaviors")
+        for setting in emitter.tuning { layer.setValue(setting.amount.object, forKeyPath: "emitterBehaviors.\(setting.key)") }
+    }
+
+    public static func update(_ layer: CAEmitterLayer, rect: CGRect, color: CGColor) {
+        let word = LoomTextDust.word(CGRect(origin: .zero, size: rect.size))
+        let area = word.map { Float($0.width * $0.height) } ?? 0
+        update(layer, rect: rect, color: color, wordRects: [word ?? .zero], birthRate: LoomDustEmitter.births(area: area, density: LoomTextDust.density))
+    }
+
+    public static func update(_ layer: CAEmitterLayer, rect: CGRect, color: CGColor, wordRects: [CGRect], birthRate: Float) {
+        if layer.frame != rect { layer.frame = rect }
+        layer.setValue(wordRects.map(NSValue.init(rect:)), forKey: "emitterRects")
+        if layer.value(forKey: "emitterBehaviors") != nil { pull(layer, over: rect.size) }
+        layer.emitterCells?.first?.color = color
+        self.birthRate(birthRate, on: layer)
+    }
+
+    public static func birthRate(_ rate: Float, on layer: CAEmitterLayer) {
+        guard let cell = layer.emitterCells?.first else { return }
+        cell.birthRate = rate
+        layer.emitterCells = [cell]
+    }
+
+    public static func pull(_ layer: CAEmitterLayer, over size: CGSize) {
+        let pull = LoomDustEmitter.pull(size)
+        layer.setValue(pull.radius, forKeyPath: "emitterBehaviors.fingerAttractor.radius")
+        layer.setValue(pull.falloff, forKeyPath: "emitterBehaviors.fingerAttractor.falloff")
+    }
+
+    public static func wander(_ layer: CAEmitterLayer, in size: CGSize) {
+        var generator = SystemRandomNumberGenerator()
+        for path in LoomDustWander.paths {
+            let key = "emitterBehaviors.\(path.attractor)"
+            let falloff = CABasicAnimation(keyPath: "\(key).falloff")
+            falloff.duration = LoomDustWander.falloff.duration
+            falloff.fromValue = LoomDustWander.falloff.from
+            falloff.toValue = LoomDustWander.falloff.to
+            falloff.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            let position = CAKeyframeAnimation(keyPath: "\(key).position")
+            position.duration = LoomDustWander.duration
+            position.calculationMode = .discrete
+            position.values = path.points(in: size, using: &generator).map(NSValue.init(point:))
+            for animation in [falloff, position] as [CAPropertyAnimation] {
+                animation.beginTime = 0
+                animation.fillMode = .both
+                animation.isRemovedOnCompletion = false
+                animation.autoreverses = true
+                animation.repeatCount = .infinity
+                layer.add(animation, forKey: animation.keyPath)
+            }
+        }
+    }
+
+    public static func freeze(_ layer: CALayer, _ frozen: Bool) {
+        guard frozen != (layer.speed == 0) else { return }
+        if frozen {
+            let paused = layer.convertTime(CACurrentMediaTime(), from: nil)
+            layer.speed = 0
+            layer.timeOffset = paused
+        } else {
+            let paused = layer.timeOffset
+            layer.speed = 1
+            layer.timeOffset = 0
+            layer.beginTime = 0
+            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
+        }
+    }
+
+    public static func fade(_ layer: CALayer, from: Float, to: Float, duration: Double, curve: CAMediaTimingFunctionName) {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = from
+        a.toValue = to
+        a.duration = duration
+        a.timingFunction = CAMediaTimingFunction(name: curve)
+        a.isRemovedOnCompletion = false
+        a.fillMode = .forwards
+        layer.opacity = to
+        layer.add(a, forKey: "opacity")
+    }
+}
+
+private extension LoomDustEmitter.Amount {
+    var object: Any {
+        switch self {
+        case let .number(value): return value
+        case let .whole(value): return value
+        case let .flag(value): return value
+        case let .numbers(values): return values
+        case let .text(value): return value
+        case let .point(value): return NSValue(point: value)
         }
     }
 }
