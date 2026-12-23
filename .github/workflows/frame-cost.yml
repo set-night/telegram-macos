@@ -1,0 +1,73 @@
+name: Two topics
+on:
+  push:
+    branches:
+    - ci/loom-linux-frame-cost*
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - topic: hit
+          tests: HitTests
+    name: ${{ matrix.topic }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 20
+    - run: |
+        cp -R .github /tmp/github
+        rev=$(awk '$1=="${{ matrix.topic }}"{print $2}' .github/revs)
+        git checkout -q "$rev"
+        git log --oneline -2
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config
+    - uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          Devkit/gpui/target
+        key: frame-cost2-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+        restore-keys: frame-cost2-
+    - name: Library
+      run: cd Devkit/gpui && cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-soname,libloom_gpui.so"
+    - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+    - uses: swift-actions/setup-swift@v3
+      with:
+        swift-version: 6.2.3
+    - name: Help Swift 6.2 with one line of main
+      run: |
+        perl -pi -e 's/let height = height \?\? min\(rect\.width, rect\.height \* 1\.25\)/let height: Double = height ?? Double(min(rect.width, rect.height * 1.25))/' Devkit/desktop/Sources/LoomDesktop/Painter.swift
+        git diff --stat
+    - name: LoomDesktopTests
+      working-directory: Devkit/desktop
+      env:
+        LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+        LD_LIBRARY_PATH: ${{ github.workspace }}/Devkit/gpui/target/release
+      run: swift test --filter LoomDesktopTests
+    - name: Swift mutations
+      if: ${{ !cancelled() }}
+      working-directory: Devkit/desktop
+      env:
+        LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+        LD_LIBRARY_PATH: ${{ github.workspace }}/Devkit/gpui/target/release
+      run: |
+        set -eu
+        swift build --build-tests
+        swift test --skip-build --filter '${{ matrix.tests }}' && echo "BASE PASSES ${{ matrix.tests }}" || echo "BASE FAILS ${{ matrix.tests }}"
+        grep '${{ matrix.tests }}$' /tmp/github/swift-mutations > /tmp/list
+        while IFS=$'\t' read -r file from to filter; do
+          cp "$file" /tmp/kept
+          FROM="$from" TO="$to" python3 -c 'import os,sys; p=sys.argv[1]; s=open(p).read(); a,b=(os.environ[k].replace("\\n","\n") for k in ("FROM","TO")); assert s.count(a) == 1, (a, s.count(a)); open(p,"w").write(s.replace(a, b))' "$file"
+          if ! swift build --build-tests > /tmp/build 2>&1; then echo "BROKEN: $to"; grep error: /tmp/build | head -3
+          elif swift test --skip-build --filter "$filter" > /tmp/log 2>&1; then echo "SURVIVED: $to"
+          else echo "CAUGHT: $to"; grep -oE "error: [A-Za-z]+\.[A-Za-z]+" /tmp/log | sort | uniq -c; fi
+          cp /tmp/kept "$file"
+        done < /tmp/list
