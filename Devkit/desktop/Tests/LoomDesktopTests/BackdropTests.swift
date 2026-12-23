@@ -54,6 +54,12 @@ final class BackdropTests: XCTestCase {
         XCTAssertEqual(CGFloat(Backdrop.levels[15]), middle.alpha, accuracy: 0.02)
     }
 
+    func testABackdropStaysInsideItsMask() throws {
+        let masked = ".backdrop(material: \"dark\").mask(path: \"M0 0H60V80H0Z\")", cover = " Rect().fill(\"#00ff00\").frame(width: 80, height: 100).offset(x: -40)"
+        XCTAssertNotEqual(try shot(masked), try shot(".hidden(true)"))
+        XCTAssertEqual(try shot(masked + cover), try shot(".hidden(true)" + cover))
+    }
+
     func testWhatIsBehindShowsThroughAndIsBlurred() throws {
         let bare = try shot(".hidden(true)")
         for look in ["blur: 6", "material: \"window\"", "material: \"ultraDark\"", "material: \"light\"", "material: \"menu\"", "material: \"variableBlur\", blur: 6, edgeSize: 30"] {

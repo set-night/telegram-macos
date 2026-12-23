@@ -93,6 +93,7 @@ extension Canvas {
         guard radius > 0, ink.a > 0, alpha > 0, rect.width > 0, rect.height > 0 else { return }
         let farthest = hypot(max(center.x - rect.minX, rect.maxX - center.x), max(center.y - rect.minY, rect.maxY - center.y))
         if radius >= Double(farthest) - 0.01 { return fill(rect, radii, ink) }
+        guard mask == nil else { return }
         var flat = self, shape = ConvexShape.circle(center, radius)
         if t.isStraight {
             flat.t = Affine()
