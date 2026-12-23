@@ -1,0 +1,42 @@
+name: Window time
+on:
+  push:
+    branches: ['ci/loom-linux-c2-window*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2t64 libfontconfig1 libwayland-client0 libx11-xcb1 libxcb-randr0 libxcb-xfixes0 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+      - uses: actions/download-artifact@v4
+        with:
+          name: programs
+          path: programs
+          run-id: 51290588965
+          github-token: ${{ github.token }}
+      - name: Measure
+        timeout-minutes: 75
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: 2
+          RUNS: '5'
+          SIDES: 'main text'
+          SCENES: 'search-typing search-typing chatlist-reorder chatlist-reorder chat-stream-burst sidebar-drag-reflow push-while-streaming media-grid-fling'
+        run: xvfb-run -a -s "-screen 0 2560x1600x24" python3 -B .github/window.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: window-${{ matrix.shard }}
+          path: result
+          retention-days: 3
