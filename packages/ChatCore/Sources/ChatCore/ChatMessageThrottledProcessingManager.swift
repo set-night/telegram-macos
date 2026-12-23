@@ -18,7 +18,7 @@ public final class ChatMessageThrottledProcessingManager {
     private let timerDisposable = MetaDisposable()
     private var timerActive = false
     private var timerToken: UInt64 = 0
-    private var processedList: [MessageId] = []
+    private var processedList: [(MessageId, Double)] = []
     private var processed: [MessageId: Double] = [:]
     private var buffer = Set<MessageId>()
     private var latest: [MessageId] = []
@@ -43,7 +43,7 @@ public final class ChatMessageThrottledProcessingManager {
         delay: Double = 1.0,
         submitInterval: Double? = nil,
         queue: Queue = messagesViewQueue,
-        now: @escaping () -> Double = CFAbsoluteTimeGetCurrent,
+        now: @escaping () -> Double = { Date.timeIntervalSinceReferenceDate },
         schedule: @escaping (Double, Queue, @escaping () -> Void) -> Disposable = ChatMessageThrottledProcessingManager.startTimer,
         deliver: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
     ) {
@@ -108,15 +108,17 @@ public final class ChatMessageThrottledProcessingManager {
                 guard let submitInterval = self.submitInterval, (timestamp - processedTimestamp) >= submitInterval else { continue }
             }
             self.processed[id] = timestamp
-            self.processedList.append(id)
+            self.processedList.append((id, timestamp))
             self.buffer.insert(id)
         }
         
-        if self.processedList.count > 1000 {
-            for i in 0 ..< 200 {
-                self.processed.removeValue(forKey: self.processedList[i])
+        let excess = self.processedList.count - 1000
+        if excess > 0 {
+            let expired = max(200, excess)
+            for (id, time) in self.processedList.prefix(expired) where self.processed[id] == time {
+                self.processed.removeValue(forKey: id)
             }
-            self.processedList.removeSubrange(0 ..< 200)
+            self.processedList.removeFirst(expired)
         }
         
         if !self.timerActive {

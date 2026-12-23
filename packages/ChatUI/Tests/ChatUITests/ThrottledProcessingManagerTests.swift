@@ -43,8 +43,8 @@ final class ThrottledProcessingManagerTests: XCTestCase {
     private let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(1))
     private func ids(_ values: [Int32]) -> [MessageId] { values.map { MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: $0) } }
 
-    private func makeManager(_ batches: Atomic<[Set<MessageId>]>, clock: ManualClock, interval: Double? = 0.1) -> ChatMessageThrottledProcessingManager {
-        let m = ChatMessageThrottledProcessingManager(delay: 0.05, submitInterval: interval, queue: clock.workerQueue, now: { clock.now() }, schedule: { clock.schedule($0, on: $1, completion: $2) }, deliver: { $0() })
+    private func makeManager(_ batches: Atomic<[Set<MessageId>]>, clock: ManualClock, interval: Double? = 0.1, delay: Double = 0.05) -> ChatMessageThrottledProcessingManager {
+        let m = ChatMessageThrottledProcessingManager(delay: delay, submitInterval: interval, queue: clock.workerQueue, now: { clock.now() }, schedule: { clock.schedule($0, on: $1, completion: $2) }, deliver: { $0() })
         m.process = { ids in _ = batches.modify { $0 + [ids] } }
         return m
     }
@@ -71,5 +71,23 @@ final class ThrottledProcessingManagerTests: XCTestCase {
         let m3 = makeManager(b3, clock: c3, interval: nil)
         m3.add(ids([1, 2])); m3.add(ids([1, 2])); c3.advance(by: 0.5)
         XCTAssertEqual(b3.with { $0 }, [Set(ids([1, 2]))])
+    }
+
+    func testRepollKeepsItsIntervalWhenOldEntriesExpire() {
+        let clock = ManualClock()
+        let batches = Atomic<[Set<MessageId>]>(value: [])
+        let delay = 1.0, interval = 4.0
+        let manager = makeManager(batches, clock: clock, interval: interval, delay: delay)
+        let visible = ids(Array(1...40))
+        let repolls = 1000 / visible.count
+        manager.add(visible)
+        clock.advance(by: Double(repolls) * (delay + interval) + delay)
+        let polls = batches.swap([])
+        XCTAssertEqual(polls.count, repolls + 1)
+        XCTAssertEqual(polls.last, Set(visible))
+
+        manager.add(visible)
+        clock.advance(by: delay)
+        XCTAssertTrue(batches.with { $0.allSatisfy(\.isEmpty) })
     }
 }
