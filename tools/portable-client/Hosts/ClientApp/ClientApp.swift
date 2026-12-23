@@ -20,7 +20,7 @@ final class ClientApp {
     private var screens: [String: Screen] = [:]
     private var auth: ClientAuth?
     private var wanted: String?
-    private var main: ClientMain?
+    private(set) var main: ClientMain?
     private var walk: ClientWalk?
     private(set) var proxies: ClientProxies?
     private var dialogs: [(ClientDialog, (String) -> Void)] = []
