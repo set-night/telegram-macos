@@ -40,12 +40,12 @@ let package = Package(
         .executable(name: "loomc", targets: ["loomc"]),
     ],
     targets: [
-        .target(name: "LoomBenchSupport", swiftSettings: benchSettings),
+        .target(name: "LoomBenchSupport", dependencies: ["LoomCoreAnimationCA"], swiftSettings: benchSettings),
         .target(name: "LoomPortableSIMD"),
         .target(name: "LoomSIMD", dependencies: ["LoomPortableSIMD"]),
         .target(name: "LoomGeometry"),
         .target(name: "LoomCoreAnimation", dependencies: ["LoomGeometry"]),
-        .target(name: "LoomCoreAnimationCA", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry"]),
+        .target(name: "LoomCoreAnimationCA", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry"], swiftSettings: benchSettings),
         .target(name: "LoomAtomic"),
         .target(name: "LoomGame", dependencies: ["LoomSIMD"]),
         .target(name: "LoomTiledImport", dependencies: ["LoomSIMD", "LoomGame", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),
@@ -98,7 +98,7 @@ let package = Package(
         .testTarget(name: "Loom3DPhysicsTests", dependencies: ["Loom3DPhysics", "LoomSIMD"]),
         .testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetServer", "LoomAssetClient", "LoomAssetWire", "LoomCMSVerifierServer"]),
         .testTarget(name: "LoomGameTests", dependencies: ["LoomGame", "LoomBenchSupport", "LoomTiledImport"]),
-        .testTarget(name: "LoomTests", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomTools", "LoomModelPayload", "LoomAudio", "LoomAudioPayload", "LoomPortableSIMD", "LoomSIMD"]),
+        .testTarget(name: "LoomTests", dependencies: ["LoomBenchSupport", "LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomTools", "LoomModelPayload", "LoomAudio", "LoomAudioPayload", "LoomPortableSIMD", "LoomSIMD"]),
         .testTarget(name: "LoomNavigationTests", dependencies: ["LoomNavigation", "LoomGeometry"]),
         .testTarget(name: "LoomToolsPortableTests", dependencies: ["LoomTools", "LoomCore", "LoomCompiler"]),
         .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation"]),
@@ -124,9 +124,10 @@ if portableOnly {
 package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" || $0.name == "LoomNavigationTests" || $0.name == "Loom3DPortableTests" }
     package.targets.append(.target(name: "LoomUI", dependencies: ["LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomLayoutPlans", "LoomNavigation"], path: "Sources/LoomUI/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
     package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler"], path: "Sources/LoomTools/Portable"))
+    package.targets.append(.target(name: "LoomBenchSupport", path: "Sources/LoomBenchSupport/Portable", swiftSettings: benchSettings))
     package.targets.append(.target(name: "LoomAudio", dependencies: ["LoomSIMD", "LoomCore", "LoomUI", "LoomAudioPayload"], path: "Sources/LoomAudio/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
     package.targets.append(.testTarget(name: "LoomAudioMixerTests", dependencies: ["LoomAudio", "LoomAudioPayload", "LoomCore", "LoomCompiler"]))
-    package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomGame", "LoomModelPayload", "LoomAudio", "LoomAudioPayload", "LoomPortableSIMD", "LoomSIMD"]))
+    package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomBenchSupport", "LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomGame", "LoomModelPayload", "LoomAudio", "LoomAudioPayload", "LoomPortableSIMD", "LoomSIMD"]))
     package.products = package.products.filter { portableTargets.contains($0.name) || $0.name == "LoomAudio" }
     package.targets.append(.target(name: "Loom3D", dependencies: ["LoomWireBytes", "LoomSIMD", "LoomCore", "LoomModelPayload"], path: "Sources/Loom3D/Portable"))
     package.targets.append(.target(name: "LoomNavigation", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry", "LoomLayoutPlans"], path: "Sources/LoomNavigation/Portable",

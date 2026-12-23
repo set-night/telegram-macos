@@ -1,3 +1,4 @@
+import Foundation
 import QuartzCore
 
 public enum LoomLayerTransaction {
@@ -22,3 +23,57 @@ public enum LoomLayerTransaction {
         commit()
     }
 }
+
+#if (DEBUG || LOOM_BENCH) && os(macOS)
+@_spi(LoomBench) public final class LoomTransactionHooks {
+    fileprivate static var installed: LoomTransactionHooks?
+    fileprivate let began: () -> Void
+    fileprivate let committing: () -> Void
+    private var observer: CFRunLoopObserver?
+
+    private init(began: @escaping () -> Void, committing: @escaping () -> Void) {
+        self.began = began
+        self.committing = committing
+    }
+
+    public static var now: Double { CACurrentMediaTime() }
+    public static func begin() { CATransaction.meteredBegin() }
+    public static func commit() { CATransaction.meteredCommit() }
+
+    public static func install(began: @escaping () -> Void, committing: @escaping () -> Void, waiting: @escaping () -> Void) {
+        guard installed == nil else { return }
+        let hooks = LoomTransactionHooks(began: began, committing: committing)
+        installed = hooks
+        exchange(#selector(CATransaction.begin), #selector(CATransaction.meteredBegin))
+        exchange(#selector(CATransaction.commit), #selector(CATransaction.meteredCommit))
+        let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+        hooks.observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 1_999_999) { _, _ in waiting() }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), hooks.observer, .commonModes)
+    }
+
+    public static func probe() -> () -> Bool {
+        let layer = CALayer()
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.duration = 1
+        layer.add(animation, forKey: "probe")
+        return { (layer.animation(forKey: "probe")?.beginTime ?? 1) != 0 }
+    }
+
+    private static func exchange(_ original: Selector, _ metered: Selector) {
+        guard let a = class_getClassMethod(CATransaction.self, original), let b = class_getClassMethod(CATransaction.self, metered) else { return }
+        method_exchangeImplementations(a, b)
+    }
+}
+
+extension CATransaction {
+    @objc dynamic fileprivate class func meteredBegin() {
+        if Thread.isMainThread { LoomTransactionHooks.installed?.began() }
+        meteredBegin()
+    }
+
+    @objc dynamic fileprivate class func meteredCommit() {
+        guard Thread.isMainThread, let hooks = LoomTransactionHooks.installed else { return meteredCommit() }
+        hooks.committing()
+    }
+}
+#endif
