@@ -1,6 +1,5 @@
 import LoomGeometry
 import LoomCore
-import Metal
 
 extension GlassProgramOutline {
     init?(_ path: CGPath, rect: CGRect, scale: Double) {
@@ -41,55 +40,31 @@ extension GlassProgramOutline {
 
 extension CGContext {
     var loomCoverage: [UInt8]? {
-        guard bytesPerRow == width, let data = makeImage()?.dataProvider?.data as Data?, data.count >= width * height else { return nil }
-        return Array(data.prefix(width * height))
+        guard bytesPerRow == width, let data = makeImage()?.dataProvider?.data as Data? else { return nil }
+        return GlassProgramPixels.leading(width * height, of: data)
     }
 }
 
 @available(macOS 10.14, *)
 extension LoomMetalGlassPipelines {
-    func drawsGPUI(_ plan: LoomMetalGlassGroup.Plan, over out: MTLTexture, commandBuffer: MTLCommandBuffer, build: (GlassProgramBuilder) -> Bool) -> Bool {
-        guard let gpui = LoomGlassBackends.shared.gpui else { return false }
-        let builder = GlassProgramBuilder(frame: GlassProgramFrame(originPixels: plan.originPixels, size: [out.width, out.height]))
-        guard build(builder) else { return gpui.missed("the glass has no program") }
-        if builder.steps.isEmpty { return true }
-        guard let bytes = builder.finish()?.encoded() else { return gpui.missed("the program is not valid") }
-        return gpui.encode(Data(bytes), over: out, commandBuffer: commandBuffer) || gpui.missed("the renderer refused the program")
-    }
-
-    func program(_ builder: GlassProgramBuilder, plan: LoomMetalGlassGroup.Plan, press: [GlassProgramPress], lensed: (MTLTexture, CGRect)?) -> Bool {
+    func program(_ builder: GlassProgramBuilder, plan: LoomMetalGlassGroup.Plan, press: [GlassProgramPress], lensed: (() -> GlassProgramContent?)?) -> Bool {
         let scale = plan.scene.scale
         var shape = GlassProgramShape.analytic
         if let path = plan.sdfPath {
             guard let outline = GlassProgramOutline(path, rect: plan.sdfRect, scale: scale) else { return false }
             shape = .path(outline, dark: plan.sdfDark)
         } else if !plan.sdfGroup.isEmpty {
-            var members: [GlassProgramMember] = []
-            for member in plan.sdfGroup {
-                if let element = member.rounded {
-                    members.append(.rounded(element, rect: GlassProgramOutline.list(member.rect)))
-                } else if let outline = GlassProgramOutline(member.path, rect: member.rect, scale: scale) {
-                    members.append(.path(outline))
-                }
+            let members = GlassProgramMember.all(plan.sdfGroup.map { ($0.rounded, GlassProgramOutline.list($0.rect)) }) { index in
+                GlassProgramOutline(plan.sdfGroup[index].path, rect: plan.sdfGroup[index].rect, scale: scale)
             }
-            guard members.count == plan.sdfGroup.count else { return false }
+            guard let members else { return false }
             shape = .group(members, rect: GlassProgramOutline.list(plan.sdfRect), smoothness: plan.sdfSmoothness, clamp: plan.sdfClamp)
         }
         var content: GlassProgramContent?
-        if let (texture, rect) = lensed {
-            guard let pixels = pixels(texture) else { return false }
-            content = GlassProgramContent(rgba: pixels, width: texture.width, height: texture.height, rect: GlassProgramOutline.list(rect))
+        if let lensed {
+            guard let made = lensed() else { return false }
+            content = made
         }
         return builder.glass(GlassProgramGlass(plan: plan.core, shape: shape, content: content, press: press))
-    }
-
-    private func pixels(_ texture: MTLTexture) -> [UInt8]? {
-        guard let copy = device.makeTexture(descriptor: Self.surfaceDescriptor(texture.width, texture.height)), let cb = queue.makeCommandBuffer(),
-              self.copy(cb, from: texture, to: copy) else { return nil }
-        finish(cb)
-        guard cb.error == nil, let data = LoomShaders.readBack(copy)?.dataProvider?.data as Data?, data.count >= texture.width * texture.height * 4 else { return nil }
-        var bytes = Array(data.prefix(texture.width * texture.height * 4))
-        for i in stride(from: 0, to: bytes.count, by: 4) { bytes.swapAt(i, i + 2) }
-        return bytes
     }
 }
