@@ -8,7 +8,8 @@ final class TextQueriesTests: XCTestCase {
         var ranges: [Range<Int>]
         var trailing = 0
         var truncated = false
-        var cut: Int? { truncated ? ranges[ranges.count - 1].upperBound : nil }
+        var isBare = false
+        var cut: Int? { truncated && !isBare ? ranges[ranges.count - 1].upperBound : nil }
         var backwards = false
         var step = 1
         var joined: Range<Int>?
@@ -18,6 +19,7 @@ final class TextQueriesTests: XCTestCase {
         let size = CGSize.zero
         let height = 18.0, ascent = 12.5, descent = 3.5
         func start(_ line: Int) -> Int { ranges[line].lowerBound }
+        func end(_ line: Int) -> Int { ranges[line].upperBound }
         func x(_ line: Int, _ byte: Int) -> Double { Double(min(byte, ranges[line].upperBound) - ranges[line].lowerBound) * 10 }
         func glyph(_ line: Int, _ byte: Int) -> GlyphEdges {
             let range = ranges[line]
@@ -111,7 +113,7 @@ final class TextQueriesTests: XCTestCase {
         for (a, b) in zip(ink, [1.2, -14, 7.6, 14]) { XCTAssertEqual(a, b, accuracy: 1e-9) }
         XCTAssertEqual(queries(Grid(ranges: [0..<1])).ink([" ", 20]), .null)
         let snapped = try XCTUnwrap(queries(Grid(ranges: [0..<1])).ink(["5", 20, 2]).asList?.compactMap(\.asDouble))
-        XCTAssertEqual(snapped, [-5, -15, 10, 16])
+        XCTAssertEqual(snapped, [-5, -15, 10.5, 16.5])
     }
 
     func testFontRecordsAreReadLikeOnMacOS() {
@@ -126,6 +128,45 @@ final class TextQueriesTests: XCTestCase {
         XCTAssertEqual(empty.again("text.measure", ["", font]), [0.0, 0.0, 0])
         XCTAssertEqual(empty.again("text.drawingSize", ["", font]), [0.0, 0.0])
         XCTAssertEqual(empty.again("text.measure", ["", 13]), .null)
+    }
+
+    func testTheResultsMatchTheTextThatIsDrawn() throws {
+        prepareDesktopText()
+        let words = "Hello wonderful w\u{f6}rld of letters", spans = "[[\"text\": \"Hello wonder\"], [\"text\": \"ful w\u{f6}rld\", \"size\": 17, \"weight\": \"bold\"], [\"text\": \" of letters\"]]"
+        let list: Value = [["text": "Hello wonder"], ["text": "ful w\u{f6}rld", "size": 17, "weight": "bold"], ["text": " of letters"]]
+        for (source, shown) in [(Value.string(words), "Text(\"\(words)\")"), (list, "Text(spans: \(spans))")] {
+            for limit in [0, 2] {
+                let document = "VStack { \(shown).font(size: 13).lineLimit(\(limit)).frame(width: 90) }"
+                let screen = try Screen(document: LoomCompiler.compile(document), title: "", size: CGSize(width: 200, height: 200), state: [:])
+                screen.frame(CGSize(width: 200, height: 200), scale: 1, time: 0)
+                var text: Element?
+                screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { text = $0 } } }
+                let block = screen.type.block(try XCTUnwrap(text), width: 90), queries = TextQueries(screen.type)
+                XCTAssertEqual(block.truncated, limit == 2)
+                XCTAssertGreaterThan(block.lines, 1)
+                XCTAssertEqual(column(queries.lines([source, 13, 90]), "text").compactMap(\.asString).joined(), words)
+                let clusters = try XCTUnwrap(queries.clusters([source, 13, 90, limit == 0 ? .null : .int(limit)]).asList).compactMap(\.fields)
+                var right = [Double](repeating: 0, count: block.lines), found = ""
+                for cluster in clusters {
+                    let line = try XCTUnwrap(cluster["line"]?.asInt), x = try XCTUnwrap(cluster["x"]?.asDouble), letters = try XCTUnwrap(cluster["text"]?.asString)
+                    if letters != " " { right[line] = x + (cluster["width"]?.asDouble ?? 0) }
+                    guard cluster["truncation"] == false else { continue }
+                    XCTAssertEqual(x, block.x(line, found.utf8.count), accuracy: 0.01, "\(letters) in \(document)")
+                    XCTAssertEqual(cluster["index"], .int(found.utf16.count))
+                    found += letters
+                }
+                XCTAssertTrue(words.hasPrefix(found))
+                XCTAssertEqual(found == words, limit == 0)
+                XCTAssertEqual(clusters.last?["truncation"], .bool(limit == 2))
+                for (a, b) in zip(right, block.widths) { XCTAssertEqual(a, b, accuracy: 0.01, document) }
+            }
+        }
+    }
+
+    func testTextTooNarrowForTheEllipsisHasOnlyItsShownLetters() {
+        let list = queries(Grid(ranges: [0..<1], truncated: true, isBare: true)).clusters(["abcdef", 13, 4, 1])
+        XCTAssertEqual(column(list, "text"), ["a"])
+        XCTAssertEqual(column(list, "truncation"), [false])
     }
 
     func testDocumentsReachTheQueries() throws {

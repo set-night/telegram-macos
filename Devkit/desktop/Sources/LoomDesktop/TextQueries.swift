@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 
 struct GlyphEdges: Equatable {
     var left: Double
@@ -17,12 +18,14 @@ protocol TextLines {
     var size: CGSize { get }
     var lines: Int { get }
     var cut: Int? { get }
+    var truncated: Bool { get }
     var widths: [Double] { get }
     var baselines: [Double] { get }
     var height: Double { get }
     var ascent: Double { get }
     var descent: Double { get }
     func start(_ line: Int) -> Int
+    func end(_ line: Int) -> Int
     func glyph(_ line: Int, _ byte: Int) -> GlyphEdges
 }
 
@@ -132,7 +135,7 @@ struct TextQueries {
         let block = laid.block, bytes = Array(laid.text.utf8)
         var found: [Piece] = [], unit = 0
         for line in 0..<block.lines {
-            let from = min(block.start(line), bytes.count), next = line + 1 < block.lines ? block.start(line + 1) : block.cut ?? bytes.count
+            let from = min(block.start(line), bytes.count), next = line + 1 < block.lines ? block.start(line + 1) : block.cut ?? (block.truncated ? block.end(line) : bytes.count)
             let end = max(from, min(next, bytes.count)), text = String(decoding: bytes[from..<end], as: UTF8.self), units = text.utf16.count
             found.append(Piece(line: line, bytes: from..<end, units: unit..<unit + units, text: text))
             unit += units
@@ -223,10 +226,9 @@ struct TextQueries {
         let scale = Self.argument(args, 2)
         guard scale != .null else { return Self.value(rect) }
         guard let scale = scale.asDouble, scale > 0, scale <= 16 else { return .null }
-        let middle = laid.block.widths[0] / 2
-        let left = ((Double(rect.minX) - middle) * scale).rounded(.down) - 2, right = ((Double(rect.maxX) - middle) * scale).rounded(.up) + 2
-        let top = (Double(rect.minY) * scale).rounded(.down) - 2, bottom = (Double(rect.maxY) * scale).rounded(.up) + 2
-        return Self.value(CGRect(x: left / scale, y: top / scale, width: (right - left) / scale, height: (bottom - top) / scale))
+        let bounds = LoomRect(x: rect.minX - CGFloat(laid.block.widths[0] / 2), y: rect.minY, width: rect.width, height: rect.height)
+        let outline = LoomTextMeasure.outlineRect(bounds, scale: CGFloat(scale))
+        return Self.value(CGRect(x: outline.minX, y: outline.minY, width: outline.width, height: outline.height))
     }
 
     func containerSize(_ args: [Value]) -> Value {

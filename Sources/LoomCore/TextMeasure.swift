@@ -96,7 +96,7 @@ public enum LoomTextMeasure {
         LoomTransform(a: 1, b: 0, c: 0, d: -1, tx: position.x - advance / 2, ty: -position.y)
     }
 
-    static func outlineRect(_ bounds: LoomRect, scale: CGFloat) -> LoomRect {
+    public static func outlineRect(_ bounds: LoomRect, scale: CGFloat) -> LoomRect {
         let ink = bounds.insetBy(dx: -2 / scale, dy: -2 / scale)
         return LoomRect(x: floor(ink.minX * scale) / scale, y: floor(ink.minY * scale) / scale,
                         width: ceil(ink.width * scale + 1) / scale, height: ceil(ink.height * scale + 1) / scale)
