@@ -1,6 +1,6 @@
-use super::{glass::Glass, media, text};
+use super::{glass::Glass, media, text, turned};
 use gpui::{
-    Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
+    App, Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
     FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, StrokeOptions, Window,
     linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
@@ -39,6 +39,7 @@ enum Shape {
     Shadow(Bounds<Pixels>, Corners<Pixels>, BoxShadow),
     Path(Outline, Fill),
     Text(u32, u32, f32, f32, f32, f32, Option<Hsla>),
+    Cluster(u32, u32, u32, turned::Matrix, f32, Option<Hsla>),
     Image(media::Draw),
     Glass(Glass),
 }
@@ -224,7 +225,7 @@ impl Item {
 }
 
 impl Scene {
-    pub fn paint(&self, window: &mut Window) {
+    pub fn paint(&self, window: &mut Window, cx: &App) {
         window.set_window_cursor_style(match self.cursor {
             1 => CursorStyle::PointingHand,
             2 => CursorStyle::IBeam,
@@ -237,13 +238,13 @@ impl Scene {
             items => items,
         };
         for item in items {
-            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(window));
+            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(window, cx));
         }
     }
 }
 
 impl Shape {
-    fn paint(&self, window: &mut Window) {
+    fn paint(&self, window: &mut Window, cx: &App) {
         match self {
             Shape::Quad(bounds, radii, fill, edges, border) => {
                 let bounds = &keep_thin(*bounds, window.scale_factor());
@@ -267,6 +268,11 @@ impl Shape {
             Shape::Text(id, line, x, baseline, scale, opacity, ink) => {
                 if let Some(block) = text::block(*id) {
                     block.paint(*line as usize, *x, *baseline, *scale, *opacity, *ink, window);
+                }
+            }
+            Shape::Cluster(id, line, cluster, matrix, opacity, ink) => {
+                if let Some(block) = text::block(*id) {
+                    block.paint_cluster(*line as usize, *cluster as usize, matrix, *opacity, *ink, window, cx);
                 }
             }
             Shape::Image(draw) => draw.paint(window),
@@ -500,6 +506,13 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
 pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, opacity: f32, tinted: bool, color: u32) {
     let ink = tinted.then(|| rgba(color).into());
     stage(|s| s.push(None, Shape::Text(id, line, finite(x), finite(baseline), finite(scale), finite(opacity), ink)));
+}
+
+#[ffi_export]
+pub fn loom_text_cluster_paint(id: u32, line: u32, cluster: u32, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32, opacity: f32, tinted: bool, color: u32) {
+    let ink = tinted.then(|| rgba(color).into());
+    let matrix = [a, b, c, d, x, y].map(finite);
+    stage(|s| s.push(None, Shape::Cluster(id, line, cluster, matrix, finite(opacity), ink)));
 }
 
 #[ffi_export]
