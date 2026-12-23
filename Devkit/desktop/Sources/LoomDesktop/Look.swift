@@ -47,6 +47,7 @@ final class Look {
     private let rounded: Bool
     private var corners: (size: CGSize, radii: Radii)?
     private var text: Text?
+    private var reach = (area: Area.nowhere, flushes: -1)
     var changes: ShownContent?
     let hasParticleOverlay: Bool
     var checkmark: Checkmark?
@@ -99,6 +100,10 @@ final class Look {
     }
 
     func moves(_ e: Element) -> Bool { posed || e.rightToLeft }
+
+    func keep(_ area: Area, at flushes: Int) { reach = (area, flushes) }
+
+    func reach(at flushes: Int) -> Area? { reach.flushes == flushes ? reach.area : nil }
 
     func radii(_ e: Element, _ size: CGSize) -> Radii {
         if e.kind == .circle { return Radii(Double(min(size.width, size.height) / 2)) }

@@ -53,6 +53,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var scrubbed: (element: Element, action: Int32)?
     private var scrubHover: (element: Element, value: Double)?
     private var gesture: DragGesture?
+    private(set) var hitSteps = 0
     private var pressing: Element?
     private var passed = false
     private var selecting = false
@@ -365,6 +366,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             GlassClock.frame(time)
         }
         painter.time = time
+        painter.flushes = pointer == nil ? nil : runtime.stats.flushes
         painter.reducesMotion = reducesMotion
         painter.tilts.pointer = pointer
         painter.tilts.scale = scale
@@ -430,10 +432,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return (scroll, cover)
     }
 
-    private func hitChildren(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+    private func hitChildren(_ e: Element, _ p: CGPoint, _ flushes: Int?, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         var found: (element: Element, local: CGPoint)?
         painter.forEachShown(e, backwards: true) { child, look in
-            found = hit(child, look, p, match)
+            found = hit(child, look, p, flushes, match)
             return found == nil
         }
         return found
@@ -441,11 +443,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         let look = painter.look(e)
-        return look.hidden ? nil : hit(e, look, p, match)
+        return look.hidden ? nil : hit(e, look, p, painter.swipes.isIdle ? runtime.stats.flushes : nil, match)
     }
 
-    private func hit(_ e: Element, _ look: Look, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
-        if e.kind.isTransparent { return hitChildren(e, p, match) }
+    private func hit(_ e: Element, _ look: Look, _ p: CGPoint, _ flushes: Int?, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        hitSteps += 1
+        if let flushes, look.reach(at: flushes)?.holds(p, within: 0.01) == false { return nil }
+        if e.kind.isTransparent { return hitChildren(e, p, flushes, match) }
         if look.oneSided, Turn(e).facesAway { return nil }
         let frame = e.frame, side = painter.cubes.rest(e), local: CGPoint
         if let side, !side.shows(side.pose(frame)) { return nil }
@@ -459,7 +463,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let inside = x >= 0 && y >= 0 && x < frame.size.width.native && y < frame.size.height.native
         if !inside && look.bounded { return nil }
         let within = e.kind.isScroll ? CGPoint(x: x + e.scrollOffset.x.native, y: y + e.scrollOffset.y.native) : local
-        if let found = hitChildren(e, within, match) { return found }
+        if let found = hitChildren(e, within, flushes, match) { return found }
         guard inside else { return nil }
         if e.style.roundHit {
             let radius = min(e.frame.width, e.frame.height) / 2
