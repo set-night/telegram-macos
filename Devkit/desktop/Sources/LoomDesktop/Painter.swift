@@ -21,6 +21,7 @@ final class Painter {
     var hovered: Element?
     var pressed: Element?
     var presses = PressScales()
+    var ripples = Ripples()
     var field: Field?
     var selection: TextSelection?
     var reorder: Reorder?
@@ -55,6 +56,7 @@ final class Painter {
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
         presses.removeSettled(at: time)
+        ripples.removeSettled(at: time)
         animations.begin(at: time, size: size)
         tilts.begin(at: time, reducesMotion: reducesMotion)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
@@ -172,7 +174,7 @@ final class Painter {
             guard tilt.visible else { return }
         }
         var beside = c
-        if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e) { c.alpha *= Double(e.style.pressOpacity) }
+        if pressed === e, e.style.pressOpacity < 1, e.style.ripple == nil, !PressScales.replacesDimming(e) { c.alpha *= Double(e.style.pressOpacity) }
         guard c.alpha > 0.001 else { return }
         let frame = shown?.frame ?? e.frame
         if shown != nil || swipe != nil || look.moves(e) {
@@ -200,6 +202,7 @@ final class Painter {
         case let .plain(ink, border, line): c.fill(bounds, radii, ink, border: border, borderInk: line)
         case .custom: box(e, c, bounds, radii)
         }
+        ripple(e, c, bounds, radii)
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), radii, visible) }
         guard !leaf else { return }
         guard look.clips else { return drawChildren(e, c, visible) }
@@ -213,6 +216,14 @@ final class Painter {
             animations.carried = carried
         }
         if scrolls { scroller(e, c) }
+    }
+
+    private func ripple(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) {
+        for wave in ripples.current(e) {
+            guard let ink = palette.ink(e.style.ripple), ink.a > 0 else { continue }
+            c.circle(wave.center, wave.radius(at: time), in: bounds, radii, ink.faded(wave.opacity(at: time)))
+            if wave.isMoving(at: time) { again(1.0 / 60) }
+        }
     }
 
     private static func background(of e: Element?) -> (element: Element, color: ColorRef)? {
