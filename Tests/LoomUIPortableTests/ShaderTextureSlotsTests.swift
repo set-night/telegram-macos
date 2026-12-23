@@ -125,6 +125,13 @@ final class ShaderTextureSlotsTests: XCTestCase {
         XCTAssertNotNil(shared.texture(for: 3, keeps: false))
     }
 
+    func testShowingOneTextureAgainPushesNoOtherOut() {
+        let shared = LoomSharedTextures<Texture>()
+        for key in 0..<4 { shared.share(Texture(), key: key, keeps: true) }
+        for _ in 0..<3 { XCTAssertNotNil(shared.texture(for: 3, keeps: true)) }
+        for key in 0..<4 { XCTAssertNotNil(shared.texture(for: key, keeps: false)) }
+    }
+
     func testASharedTextureStaysWhileSomeoneShowsIt() {
         let shared = LoomSharedTextures<Texture>(), shown = Texture()
         shared.share(shown, key: 0, keeps: false)
@@ -138,7 +145,7 @@ final class ShaderTextureSlotsTests: XCTestCase {
             VStack { Rect().id("inner") }.id("card")
             VStack { Rect().preventsCapture().id("secret") }.id("holder")
             VStack { Rect().id("covered") }.hidden().id("closed")
-            Rect().id("shader")
+            VStack { Rect().id("shader") }.id("frame")
         }.id("page")
         """), trust: .app)
         _ = runtime.flush()
@@ -148,7 +155,7 @@ final class ShaderTextureSlotsTests: XCTestCase {
             return try XCTUnwrap(found, id)
         }
         let shader = try find("shader")
-        for (id, admitted) in ["card": true, "inner": true, "secret": false, "holder": false, "covered": false, "closed": false, "shader": false, "page": false] {
+        for (id, admitted) in ["card": true, "inner": true, "secret": false, "holder": false, "covered": false, "closed": false, "shader": false, "frame": false, "page": false] {
             XCTAssertEqual(LoomShaderElementPolicy.admits(try find(id), consumer: shader), admitted, id)
         }
         XCTAssertFalse(LoomShaderElementPolicy.admits(try find("inner"), consumer: try find("card")))
