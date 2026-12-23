@@ -1,8 +1,9 @@
-use super::stage::{self, corners, rect};
+use super::{blur::{self, blur}, stage::{self, corners, rect}};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, Pixels, RenderImage, Window};
 use loom_media::{loom_media_close, loom_media_duration, loom_media_frame_at, loom_media_height, loom_media_open_path, loom_media_width};
 use safer_ffi::prelude::*;
+use super::text::finite;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -55,14 +56,19 @@ impl Pixmap {
     }
 }
 
+struct Decoded {
+    pixels: Pixmap,
+    reduced: Option<Pixmap>,
+}
+
 enum Job {
     Open(u64, u32, String),
-    Frame(u64, u32, u64, i64),
+    Frame(u64, u32, u64, i64, bool),
 }
 
 enum Done {
     Opened(u64, u32, u64),
-    Frame(u64, u32, i64, Option<Pixmap>),
+    Frame(u64, u32, i64, Option<Decoded>),
 }
 
 struct Pool {
@@ -91,8 +97,8 @@ fn work(jobs: &Mutex<Receiver<Job>>) {
         let mut done = match job {
             Job::Open(generation, id, path) => (generation == GENERATION.load(Ordering::Acquire))
                 .then(|| Done::Opened(generation, id, loom_media_open_path(path.as_bytes().into()))),
-            Job::Frame(generation, id, media, tick) => (generation == GENERATION.load(Ordering::Acquire))
-                .then(|| Done::Frame(generation, id, tick, frame(media, tick as f64 * TICK))),
+            Job::Frame(generation, id, media, tick, softens) => (generation == GENERATION.load(Ordering::Acquire))
+                .then(|| Done::Frame(generation, id, tick, decoded(media, tick as f64 * TICK, softens))),
         };
         let mut stale_handle = 0;
         if let Ok(mut state) = POOL.done.lock() {
@@ -125,6 +131,18 @@ fn frame(media: u64, seconds: f64) -> Option<Pixmap> {
         return None;
     }
     Some(Pixmap::from_rgba(width, height, data))
+}
+
+fn decoded(media: u64, seconds: f64, softens: bool) -> Option<Decoded> {
+    let pixels = frame(media, seconds)?;
+    let reduced = match &pixels.data {
+        PixmapData::Rgba(bytes) if softens && pixels.width.max(pixels.height) > blur::SOURCE_SIDE => {
+            let (width, height, small) = blur::reduce(bytes.as_chunks::<4>().0, (pixels.width, pixels.height));
+            Some(Pixmap::from_rgba(width, height, small))
+        }
+        _ => None,
+    };
+    Some(Decoded { pixels, reduced })
 }
 
 fn submit(job: Job) {
@@ -167,6 +185,71 @@ struct Media {
     used: HashSet<(u32, u8)>,
     painted: bool,
     idle: u32,
+    softens: bool,
+    unreadable: bool,
+    reduced: Option<Pixmap>,
+    soft: Vec<Soft>,
+}
+
+struct Soft {
+    shape: blur::Shape,
+    tick: i64,
+    pixels: Pixmap,
+    images: Vec<SoftImage>,
+}
+
+struct SoftImage {
+    look: (u32, u8),
+    image: Arc<RenderImage>,
+    used: bool,
+}
+
+impl Media {
+    fn awaits_reduced(&self) -> bool {
+        self.size.0.max(self.size.1) > blur::SOURCE_SIDE && self.reduced.is_none() && !self.unreadable
+    }
+
+    fn soften(&mut self, shape: blur::Shape, look: (u32, u8)) -> Option<Arc<RenderImage>> {
+        let index = match self.soft.iter().position(|soft| soft.shape == shape && soft.tick == self.tick) {
+            Some(index) => index,
+            None => {
+                let pixels = self.reduced.as_ref().or(self.pixels.as_ref())?;
+                let (source, premultiplied, swapped) = match &pixels.data {
+                    PixmapData::Rgba(bytes) => (bytes.as_slice(), true, false),
+                    PixmapData::Shared { image, translucent } => (image.as_bytes(0)?, !translucent, true),
+                };
+                let mut made = blur(source.as_chunks::<4>().0, (pixels.width, pixels.height), premultiplied, shape)?;
+                if swapped {
+                    for pixel in made.pixels.as_chunks_mut::<4>().0 {
+                        pixel.swap(0, 2);
+                    }
+                }
+                let pixels = Pixmap::from_rgba(made.width, made.height, made.pixels);
+                self.soft.push(Soft { shape, tick: self.tick, pixels, images: Vec::new() });
+                self.soft.len() - 1
+            }
+        };
+        let soft = &mut self.soft[index];
+        if let Some(known) = soft.images.iter_mut().find(|known| known.look == look) {
+            known.used = true;
+            return Some(known.image.clone());
+        }
+        let image = prepare(&mut soft.pixels, look.0, look.1)?;
+        soft.images.push(SoftImage { look, image: image.clone(), used: true });
+        Some(image)
+    }
+
+    fn retire_soft(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
+        self.soft.retain_mut(|soft| {
+            let (used, unused) = std::mem::take(&mut soft.images).into_iter().partition(|known| known.used);
+            soft.images = used;
+            retired.extend(unused.into_iter().map(|known: SoftImage| known.image));
+            for known in &mut soft.images {
+                known.used = false;
+            }
+            !soft.images.is_empty()
+        });
+    }
 }
 
 #[derive(Default)]
@@ -266,15 +349,17 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                     media.duration = loom_media_duration(handle);
                     media.size = (loom_media_width(handle), loom_media_height(handle));
                 }
-                Done::Frame(generation, id, tick, pixels) => {
+                Done::Frame(generation, id, tick, decoded) => {
                     if generation != s.generation {
                         continue;
                     }
                     let Some(media) = s.items.get_mut(id as usize) else { continue };
                     media.wanted = None;
                     media.tick = tick;
-                    if pixels.is_some() {
-                        media.pixels = pixels;
+                    media.unreadable = decoded.is_none();
+                    if let Some(Decoded { pixels, reduced }) = decoded {
+                        media.pixels = Some(pixels);
+                        media.reduced = reduced;
                         s.retired.extend(media.prepared.drain().map(|(_, image)| image));
                         media.used.clear();
                     } else {
@@ -312,6 +397,7 @@ fn retire_idle(store: &mut Store) {
         }
         media.used.clear();
         media.painted = false;
+        media.retire_soft(&mut store.retired);
     }
 }
 
@@ -452,7 +538,7 @@ pub fn loom_image_paint(
         let tick = playback_tick(time, media.duration);
         if media.wanted.is_none() && !media.failed && (media.pixels.is_none() || media.tick != tick) {
             media.wanted = Some(tick);
-            submit(Job::Frame(s.generation, index, media.handle, tick));
+            submit(Job::Frame(s.generation, index, media.handle, tick, media.softens));
         }
         media.painted = true;
         media.idle = 0;
@@ -476,6 +562,56 @@ pub fn loom_image_paint(
     });
     let Some(data) = data else { return false };
     stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), data });
+    true
+}
+
+#[ffi_export]
+pub fn loom_image_blur(
+    id: u32,
+    time: f64,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    ix: f32,
+    iy: f32,
+    iw: f32,
+    ih: f32,
+    vx: f32,
+    vy: f32,
+    vw: f32,
+    vh: f32,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    sigma: f32,
+    tint: u32,
+    opacity: f32,
+) -> bool {
+    let Some(shape) = blur::Shape::new([w, h], [ix - x, iy - y, iw, ih], sigma) else { return false };
+    let look = (if tint & 0xff == 0 { 0 } else { tint }, (opacity.clamp(0., 1.) * 255.).round() as u8);
+    let soft = STORE.with_borrow_mut(|s| {
+        let index = id.wrapping_sub(1);
+        let media = s.items.get_mut(index as usize)?;
+        if media.handle == 0 {
+            return None;
+        }
+        media.softens = true;
+        let tick = playback_tick(time, media.duration);
+        let waits = media.pixels.is_some() && media.awaits_reduced();
+        if media.wanted.is_none() && !media.failed && (media.pixels.is_none() || media.tick != tick || waits) {
+            media.wanted = Some(tick);
+            submit(Job::Frame(s.generation, index, media.handle, tick, true));
+        }
+        if waits { Some(None) } else { media.soften(shape, look).map(Some) }
+    });
+    let Some(image) = soft else { return false };
+    if let Some(data) = image {
+        let reach = blur::REACH * sigma;
+        let image = rect(x - reach, y - reach, w + 2. * reach, h + 2. * reach);
+        stage::image(Draw { bounds: rect(vx, vy, vw, vh), image, radii: corners(a, b, c, d), data });
+    }
     true
 }
 
@@ -580,7 +716,7 @@ pub mod tests {
                 old_generation,
                 0,
                 99,
-                Some(Pixmap::from_rgba(1, 1, vec![255; 4])),
+                Some(Decoded { pixels: Pixmap::from_rgba(1, 1, vec![255; 4]), reduced: None }),
             ),
         ]);
         assert_eq!(loom_media_width(stale_handle), 0);
@@ -646,7 +782,7 @@ pub mod tests {
         wait_until(|| loom_image_state(id) == 1);
         STORE.with_borrow_mut(|s| {
             let media = &s.items[0];
-            submit(Job::Frame(s.generation, 0, media.handle, 0));
+            submit(Job::Frame(s.generation, 0, media.handle, 0, false));
         });
         wait_until(|| STORE.with_borrow(|s| s.items[0].pixels.is_some()));
         let decoded = cpu_bytes();
@@ -863,5 +999,72 @@ pub mod tests {
             assert!(STORE.with_borrow(|s| s.items[0].prepared.len()) <= crate::budget::PREPARED_COPY_CAP);
         }
         reset();
+    }
+
+    fn soften_one(pixels: Vec<u8>, shared: bool) -> Vec<u8> {
+        let mut pixels = Pixmap::from_rgba(1, 1, pixels);
+        if shared {
+            pixels.neutral().unwrap();
+        }
+        let mut media = Media { pixels: Some(pixels), ..Media::default() };
+        let shape = blur::Shape::new([100., 100.], [0., 0., 100., 100.], 10.).unwrap();
+        let image = media.soften(shape, (0, 255)).unwrap();
+        let middle = image.as_bytes(0).unwrap().len() / 8 + image.size(0).width.0 as usize / 2;
+        image.as_bytes(0).unwrap().as_chunks::<4>().0[middle].to_vec()
+    }
+
+    #[test]
+    fn a_blur_keeps_channels_and_alpha_from_both_kinds_of_pixels() {
+        for shared in [false, true] {
+            assert_eq!(soften_one(vec![200, 100, 50, 255], shared), [50, 100, 200, 255]);
+            let faded = soften_one(vec![100, 50, 25, 128], shared);
+            for (found, expected) in faded.iter().zip([50_u8, 100, 199, 128]) {
+                assert!(found.abs_diff(expected) <= 2, "{faded:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn blurred_copies_are_reused_and_dropped_when_unused() {
+        let mut media = Media { pixels: Some(Pixmap::from_rgba(1, 1, vec![200, 100, 50, 255])), ..Media::default() };
+        let shape = |sigma| blur::Shape::new([100., 100.], [0., 0., 100., 100.], sigma).unwrap();
+        let mut retired = Vec::new();
+        let (large, small) = (media.soften(shape(10.), (0, 255)).unwrap(), media.soften(shape(5.), (0, 255)).unwrap());
+        media.retire_soft(&mut retired);
+        assert!(retired.is_empty());
+        assert!(Arc::ptr_eq(&large, &media.soften(shape(10.), (0, 255)).unwrap()));
+        assert!(Arc::ptr_eq(&small, &media.soften(shape(5.), (0, 255)).unwrap()));
+        let faded = media.soften(shape(5.), (0, 100)).unwrap();
+        assert!(!Arc::ptr_eq(&small, &faded));
+        assert_eq!(media.soft.len(), 2);
+        media.retire_soft(&mut retired);
+        assert!(Arc::ptr_eq(&faded, &media.soften(shape(5.), (0, 100)).unwrap()));
+        media.retire_soft(&mut retired);
+        assert_eq!((media.soft.len(), retired.len()), (1, 2));
+        media.tick = 1;
+        assert!(!Arc::ptr_eq(&faded, &media.soften(shape(5.), (0, 100)).unwrap()));
+        media.retire_soft(&mut retired);
+        media.retire_soft(&mut retired);
+        assert!(media.soft.is_empty() && retired.len() == 4);
+    }
+
+    #[test]
+    fn a_large_blurred_picture_waits_for_its_reduced_copy() {
+        let _guard = exclusive();
+        reset();
+        let handle = open_sample();
+        STORE.with_borrow_mut(|s| {
+            let pixels = Pixmap::from_rgba(1024, 1, vec![255; 4096]);
+            s.items.push(Media { handle, size: (1024, 1), pixels: Some(pixels), ..Media::default() });
+        });
+        let paint = || loom_image_blur(1, 0., 0., 0., 64., 64., 0., 0., 64., 64., 0., 0., 64., 64., 0., 0., 0., 0., 4., 0, 1.);
+        assert!(paint());
+        STORE.with_borrow(|s| assert!(s.items[0].soft.is_empty() && s.items[0].wanted == Some(0)));
+        wait_until(|| STORE.with_borrow(|s| s.items[0].wanted.is_none()));
+        STORE.with_borrow_mut(|s| s.items[0].reduced = Some(Pixmap::from_rgba(1, 1, vec![255; 4])));
+        assert!(paint());
+        STORE.with_borrow(|s| assert_eq!(s.items[0].soft.len(), 1));
+        reset();
+        stage::reset();
     }
 }
