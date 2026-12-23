@@ -20,7 +20,7 @@ final class Painter {
     private var dustTime = 0.0
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
-    private var window = CGRect.zero
+    private(set) var window = CGRect.zero
     private(set) var screen = CGSize.zero
     var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
     var hovered: Element?
@@ -58,6 +58,7 @@ final class Painter {
     var segmented: [ObjectIdentifier: SegmentedGlass] = [:]
     var lenses: [ObjectIdentifier: LensGlass] = [:]
     var grouped: Set<ObjectIdentifier> = []
+    var shimmering: Element?
     var flatPanels = 0
     private(set) var showsGuarded = false
     private var isGuarded = false
@@ -192,6 +193,7 @@ final class Painter {
     func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        if case .custom = look.surface, shimmers(e, look, canvas, visible) { return }
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
