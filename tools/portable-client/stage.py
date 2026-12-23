@@ -56,6 +56,7 @@ PORTABLE = {
     "ImageDecodeHelperCore": PACKAGES / "ImageDecodePortable/Sources/ImageDecodeHelperCore",
 }
 LOOM_COMMIT = "0cd26807e6b87d1a47c4931e6cbd54a7d31ec777"
+AUTOFILL = re.compile(r'\.contentType\("\w+"\)')
 RESOURCES = PACKAGES / "LoomTelegram/Sources/LoomTelegram/Resources"
 LOOM_TARGETS = ("LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes", "LoomTiledImport", "LoomCore", "LoomCompiler")
 DESKTOP_ONLY = {"main.swift", "Bench.swift", "Android.swift", "DemoScreens.swift"}
@@ -293,6 +294,8 @@ def build_app(base, cache):
     for mock in (output / "fixtures").glob("*.mock.json"):
         mock.unlink()
     files.use_unix_newlines(output)
+    for document in (output / "fixtures").glob("auth.*.loom"):
+        write(document, AUTOFILL.sub("", read(document)))
     copy(desktop / "windows/LoomDesktop.exe.manifest", output / "ClientApp.exe.manifest")
     table = read(REPO / "Telegram-Mac/en.lproj/Localizable.strings", "utf-16")
     lines = (re.sub(r'"\s*=\s*"', '" = "', line.strip(), count=1) for line in table.splitlines())
