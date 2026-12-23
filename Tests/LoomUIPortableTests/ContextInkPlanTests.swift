@@ -137,7 +137,7 @@ final class ContextInkPlanTests: XCTestCase {
         XCTAssertEqual(shadow(["path": .bool(true)])?.followsContent, false)
         XCTAssertEqual(shadow([:]) { $0.pathData = "M0 0L1 1" }?.followsContent, true)
         XCTAssertNil(shadow(["radius": .int(-1)]))
-        XCTAssertNil(shadow(["radius": .double(.infinity)]))
+        XCTAssertNil(shadow(["radius": .double(.infinity), "y": .int(1)]))
         XCTAssertNil(shadow(["x": .double(.nan)]))
         XCTAssertNil(shadow(["y": .double(.infinity)]))
         XCTAssertNil(shadow([:]) { $0.clip = true })
@@ -163,7 +163,7 @@ final class ContextInkPlanTests: XCTestCase {
             LoomInkPicture.rasterScale(CGAffineTransform(a: a, b: b, c: c, d: d ?? a, tx: 0, ty: 0))
         }
         XCTAssertEqual(scale(2), 2)
-        XCTAssertEqual(scale(1.3), 1.5)
+        XCTAssertEqual(scale(1.2), 1.25)
         XCTAssertEqual(scale(0.4), 1)
         XCTAssertEqual(scale(1, 0, 0, -3), 3)
         XCTAssertEqual(scale(0, 2, -2, 0), 2)
