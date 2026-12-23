@@ -25,6 +25,7 @@ final class Painter {
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
     var presses = PressScales()
+    var ripples = Ripples()
     var field: Field?
     var selection: TextSelection?
     var reorder: Reorder?
@@ -72,6 +73,7 @@ final class Painter {
         wake = nil
         presses.removeSettled(at: time)
         fades.update(pressed: pressLook, at: time)
+        ripples.removeSettled(at: time)
         animations.begin(at: time, size: size)
         tilts.begin(at: time, reducesMotion: reducesMotion)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
@@ -315,6 +317,14 @@ final class Painter {
         return holes
     }
 
+    private func ripple(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) {
+        for wave in ripples.current(e) {
+            guard let ink = palette.ink(e.style.ripple), ink.a > 0 else { continue }
+            c.circle(wave.center, wave.radius(at: time), in: bounds, radii, ink.faded(wave.opacity(at: time)))
+            if wave.isMoving(at: time) { again(1.0 / 60) }
+        }
+    }
+
     private static func background(of e: Element?) -> (element: Element, color: ColorRef)? {
         var node = e
         while let x = node {
@@ -409,6 +419,7 @@ final class Painter {
         let s = e.style
         if e.kind == .searchField, s.stripWheel { return nil }
         var radii = radii
+        defer { ripple(e, c, bounds, radii) }
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
         if e.kind == .searchField, radii.isZero { radii = Radii(Double(bounds.height) / 2) }
         if case let .record(r) = s.shadowStyle {
