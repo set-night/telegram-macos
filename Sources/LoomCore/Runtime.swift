@@ -2241,7 +2241,10 @@ public final class LoomRuntime {
     private var selectors: [Int: [Value: [ObjectIdentifier: Element]]] = [:]
     private var selectorSeen: [Int: Value] = [:]
     private var pending = UpdateResult()
-    private var pendingAnimation: Double = 0
+    private var pendingAnimation: Double = 0 {
+        didSet { if oldValue == 0, pendingAnimation > 0 { willAnimateUpdate?() } }
+    }
+    var willAnimateUpdate: (() -> Void)?
     private var pendingAnimationCurve: LoomCurve?
     private let exprs: [Expr]
     private var fusedExprs: [Expr] = []

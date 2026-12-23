@@ -47,7 +47,7 @@ public final class LoomMatchedElements {
     private var entries: [ObjectIdentifier: Entry] = [:]
     private var departed: [String: LoomMatchedPlace]?
     private var scrolledRows = Set<ObjectIdentifier>()
-    private var update = (duration: 0.0, curve: LoomCurve?.none)
+    private var update = 0.0
     private var root: Element?
     private var frame = 0
     private var order = 0
@@ -59,14 +59,7 @@ public final class LoomMatchedElements {
 
     public func covers(_ element: Element) -> Bool { nodes.contains(element.node) }
 
-    public var updateCurve: LoomCurve? {
-        update.duration > 0 ? update.curve ?? LoomCurve(kind: .timing("easeOut"), duration: update.duration, delay: 0) : nil
-    }
-
-    func note(_ result: UpdateResult) {
-        guard result.animation > 0 else { return }
-        update = (max(update.duration, result.animation), result.animationCurve ?? update.curve)
-    }
+    func note(_ duration: Double) { update = max(update, duration) }
 
     func noteRealized(_ row: Element) {
         if !row.dirty.contains(.inserted) { scrolledRows.insert(ObjectIdentifier(row)) }
@@ -90,7 +83,7 @@ public final class LoomMatchedElements {
 
     public func arrival(of element: Element, reducesMotion: Bool = false) -> LoomMatchedArrival? {
         let style = element.style
-        guard !reducesMotion, let curve = LoomCurve.matched(own: style.animationCurve, duration: style.animation, update: update.duration), curve.duration > 0,
+        guard !reducesMotion, let curve = LoomCurve.matched(own: style.animationCurve, duration: style.animation, update: update), curve.duration > 0,
               !isInScrolledRow(element), let source = takeDeparted(style.matchedGeometry) else { return nil }
         return LoomMatchedArrival(source: source, curve: curve)
     }
@@ -105,7 +98,7 @@ public final class LoomMatchedElements {
         for (key, entry) in entries where entry.frame != frame && !isAttached(entry.element) { entries[key] = nil }
         departed = nil
         root = nil
-        update = (0, nil)
+        update = 0
         scrolledRows.removeAll(keepingCapacity: true)
     }
 

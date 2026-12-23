@@ -9,6 +9,7 @@ final class Painter {
     let animations: Animations
     let tilts: PointerTilts
     let matches: LoomMatchedElements?
+    let updates: LoomUpdateMotion
     private(set) var intoScreen = Affine()
     var displaced = 0
     var palette: Palette { type.palette }
@@ -33,6 +34,8 @@ final class Painter {
     var reorder: Reorder?
     private var liftedCanvas: Canvas?
     private var pins: [(row: PinnedRow, canvas: Canvas)] = []
+    private var pinned: [ObjectIdentifier: CGFloat] = [:]
+    private var lastPinned: [ObjectIdentifier: CGFloat] = [:]
     private var hidesDividers = false
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
@@ -66,6 +69,11 @@ final class Painter {
         animations = Animations(document)
         tilts = PointerTilts(document)
         matches = LoomMatchedElements(document)
+        updates = LoomUpdateMotion(document)
+        updates.keep = { [weak self] e in
+            guard let self, e.renderObject is Look, !self.animations.follows(e) else { return }
+            _ = self.shown(e)
+        }
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -77,10 +85,12 @@ final class Painter {
         animations.begin(at: time, size: size)
         tilts.begin(at: time, reducesMotion: reducesMotion)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
+        animations.update = updates.take()
+        swap(&pinned, &lastPinned)
+        pinned.removeAll(keepingCapacity: true)
         if let matches {
             intoScreen = canvas.t.inverse ?? Affine()
             matches.begin(root)
-            animations.update = matches.updateCurve
         }
         turn &+= 1
         let bounds = CGRect(origin: .zero, size: size)
@@ -174,16 +184,25 @@ final class Painter {
         }
         let pin = PinnedRow(e), mark = pins.count
         forEachShown(e) { child, look in
-            if child !== pin?.row { draw(child, look, canvas, visible) }
+            if child !== pin?.row { draw(child, look, canvas, visible, unpinnedBy: 0) }
             return true
         }
         if let pin { pins.append((pin, canvas)) }
         guard !e.kind.isTransparent, pins.count > mark else { return }
         for pin in pins[mark...] {
             let row = pin.row.row, look = look(row)
-            if !look.skipped { draw(row, look, pin.row.canvas(pin.canvas), visible) }
+            pinned[ObjectIdentifier(row)] = pin.row.dy
+            if !look.skipped { draw(row, look, pin.row.canvas(pin.canvas), visible, unpinnedBy: -pin.row.dy) }
         }
         pins.removeSubrange(mark...)
+    }
+
+    private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, unpinnedBy dy: CGFloat) {
+        guard animations.update != nil, let shift = lastPinned[ObjectIdentifier(e)].map({ $0 + dy }) ?? (dy == 0 ? nil : dy) else { return draw(e, look, canvas, visible) }
+        let kept = animations.shift
+        animations.shift.y += shift
+        draw(e, look, canvas, visible)
+        animations.shift = kept
     }
 
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
@@ -207,7 +226,9 @@ final class Painter {
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         var c = canvas
         if look.matched { arrive(e, in: canvas) }
-        let shown = animated(e), swipe = swipes.swipe(e)
+        let shown = animated(e), swipe = swipes.swipe(e), shift = animations.shift
+        defer { animations.shift = shift }
+        if shift != .zero, animations.update?.holdsRows(e) != true { animations.shift = .zero }
         if shown != nil { displaced += 1 }
         defer { if shown != nil { displaced -= 1 } }
         c.alpha *= shown?.opacity ?? look.opacity
@@ -270,10 +291,14 @@ final class Painter {
                 func descend(_ clipped: Canvas, _ area: Area) {
                     var inner = clipped
                     if scrolls { inner.t = clipped.t.moved(-e.scrollOffset.x.native, -e.scrollOffset.y.native) }
-                    let carried = animations.carried
-                    if scrolls { animations.carried = animations.scrolled(e) }
+                    let carried = animations.carried, shift = animations.shift
+                    if scrolls {
+                        animations.carried = animations.scrolled(e)
+                        animations.shift = animations.update?.shift(in: e) ?? .zero
+                    }
                     drawChildren(e, inner, visible.shared(area))
                     animations.carried = carried
+                    animations.shift = shift
                 }
                 if look.clips {
                     c.clipping(bounds, radii) { descend($0, area) }
