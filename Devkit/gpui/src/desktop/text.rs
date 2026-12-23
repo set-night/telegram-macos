@@ -1,13 +1,15 @@
+use super::turned;
 use gpui::{
-    Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, LineLayout, SharedString, TextRun,
+    App, Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, LineLayout, SharedString, TextRun,
     UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::{OnceCell, RefCell}, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
+const EMOJI_MIDDLE: f32 = 0.35;
 
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -39,6 +41,14 @@ struct Line {
     range: Range<usize>,
     width: f32,
     segments: Vec<Segment>,
+    clusters: OnceCell<Vec<Cluster>>,
+}
+
+struct Cluster {
+    start: usize,
+    x: f32,
+    width: f32,
+    glyphs: Vec<(usize, usize, usize, f32)>,
 }
 
 struct Source {
@@ -160,7 +170,7 @@ impl Shaper<'_> {
             x += segment.width;
             segments.push(segment);
         }
-        Line { range, width: x, segments }
+        Line { range, width: x, segments, clusters: OnceCell::new() }
     }
 
     fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
@@ -411,6 +421,40 @@ fn reach(advances: &[(usize, f32)], index: usize) -> f32 {
 }
 
 impl Line {
+    fn clusters(&self) -> &[Cluster] {
+        self.clusters.get_or_init(|| {
+            let mut clusters = Vec::<Cluster>::new();
+            for (si, s) in self.segments.iter().enumerate() {
+                let first = clusters.len();
+                match &s.layout {
+                    None => clusters.push(Cluster { start: s.start, x: s.x, width: 0., glyphs: vec![] }),
+                    Some(layout) => {
+                        let kern = s.styles[0].1.kern;
+                        let runs = layout.runs.iter().enumerate();
+                        let glyphs = runs.flat_map(|(ri, r)| r.glyphs.iter().enumerate().map(move |(gi, g)| (ri, gi, g)));
+                        for (painted, (ri, gi, glyph)) in glyphs.enumerate() {
+                            let x = s.x + f32::from(glyph.position.x) + kern * painted as f32;
+                            let start = s.start + glyph.index;
+                            match clusters[first..].last_mut().filter(|c| c.start == start) {
+                                Some(cluster) => {
+                                    cluster.x = cluster.x.min(x);
+                                    cluster.glyphs.push((si, ri, gi, x));
+                                }
+                                None => clusters.push(Cluster { start, x, width: 0., glyphs: vec![(si, ri, gi, x)] }),
+                            }
+                        }
+                    }
+                }
+                let mut end = s.x + s.width;
+                for cluster in clusters[first..].iter_mut().rev() {
+                    cluster.width = (end - cluster.x).max(0.);
+                    end = cluster.x;
+                }
+            }
+            clusters
+        })
+    }
+
     fn advances(&self) -> Vec<(usize, f32)> {
         let mut advances = vec![];
         for s in &self.segments {
@@ -481,6 +525,34 @@ impl Segment {
 }
 
 impl Block {
+    pub fn paint_cluster(&self, line: usize, cluster: usize, matrix: &turned::Matrix, opacity: f32, ink: Option<Hsla>, window: &mut Window, cx: &App) {
+        let Some(line) = self.lines.get(line) else { return };
+        let Some(cluster) = line.clusters().get(cluster) else { return };
+        let centre = cluster.x + cluster.width / 2.;
+        for &(segment, run, glyph, x) in &cluster.glyphs {
+            let s = &line.segments[segment];
+            let Some(run) = s.layout.as_ref().and_then(|l| l.runs.get(run)) else { continue };
+            let Some(glyph) = run.glyphs.iter().nth(glyph) else { continue };
+            let style = s.style(glyph.index);
+            let color = ink.unwrap_or(style.color).opacity(opacity);
+            let (side, at) = (px(style.size), [x - centre, f32::from(glyph.position.y)]);
+            let result = if !glyph.is_emoji {
+                turned::paint(run.font_id, glyph.id, side, at, matrix, color, window, cx)
+            } else if color.a > 0. {
+                let half = [cluster.width / 2., -style.size * EMOJI_MIDDLE];
+                let middle = turned::apply(matrix, at[0] + half[0], at[1] + half[1]);
+                let zoom = (matrix[0] * matrix[3] - matrix[1] * matrix[2]).abs().sqrt();
+                let origin = point(px(middle[0] - half[0] * zoom), px(middle[1] - half[1] * zoom));
+                window.paint_emoji(origin, run.font_id, glyph.id, side * zoom)
+            } else {
+                Ok(())
+            };
+            if let Err(e) = result {
+                eprintln!("Loom text: {e}");
+            }
+        }
+    }
+
     pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
         let Some(line) = self.lines.get(line) else { return };
         for s in &line.segments {
@@ -808,6 +880,27 @@ pub fn loom_text_line_end(id: u32, line: u32) -> u32 {
 #[ffi_export]
 pub fn loom_text_x(id: u32, line: u32, byte: u32) -> f32 {
     read_line(id, line, |l| l.x(byte as usize))
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LoomTextCluster {
+    pub start: u32,
+    pub x: f32,
+    pub width: f32,
+}
+
+#[ffi_export]
+pub fn loom_text_clusters(id: u32, line: u32) -> u32 {
+    read_line(id, line, |l| l.clusters().len() as u32)
+}
+
+#[ffi_export]
+pub fn loom_text_cluster(id: u32, line: u32, cluster: u32) -> LoomTextCluster {
+    read_line(id, line, |l| {
+        l.clusters().get(cluster as usize).map_or_else(LoomTextCluster::default, |c| LoomTextCluster { start: c.start as u32, x: c.x, width: c.width })
+    })
 }
 
 #[ffi_export]
