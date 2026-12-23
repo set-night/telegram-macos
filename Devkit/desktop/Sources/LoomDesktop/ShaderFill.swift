@@ -6,9 +6,9 @@ enum ShaderFill: String {
     case gradient, aurora, meshGradient, blob
 
     init?(_ shader: Value) {
-        guard case let .record(fields) = shader, fields["fill"]?.isTruthy == true, fields["instances"] ?? .null == .null,
-              let name = fields["value"]?.asString else { return nil }
-        self.init(rawValue: name)
+        let request = LoomShaderRequest(shader)
+        guard request.fill, request.instances == nil else { return nil }
+        self.init(rawValue: request.name)
         #if os(Android)
         if raster != nil { return nil }
         #endif
@@ -25,20 +25,14 @@ enum ShaderFill: String {
 }
 
 struct ShaderArguments {
-    private(set) var values = [SIMD4<Float>](repeating: .zero, count: 8)
+    let values: [SIMD4<Float>]
 
     init(_ list: [Value], _ palette: Palette) {
-        func number(_ value: Value) -> Float { value.clampedFloat(in: -1e6...1e6) ?? 0 }
-        for (i, value) in list.prefix(values.count).enumerated() {
-            switch value {
-            case .int, .double, .bool: values[i].x = number(value)
-            case let .list(items): for (j, item) in items.prefix(4).enumerated() { values[i][j] = number(item) }
-            case .string:
-                let ink = palette.ink(ColorRef(value), "clear")
-                values[i] = SIMD4(Float(ink.r), Float(ink.g), Float(ink.b), Float(ink.a))
-            default: break
-            }
+        let packed = LoomShaderUniforms.pack(list, number: { $0.clampedFloat(in: -1e6...1e6) ?? 0 }) { value in
+            let ink = palette.ink(ColorRef(value), "clear")
+            return SIMD4(Float(ink.r), Float(ink.g), Float(ink.b), Float(ink.a))
         }
+        values = (0..<LoomShaderUniforms.slots).map { LoomShaderUniforms.value(slot: $0, of: packed) }
     }
 
     func ink(_ index: Int) -> Ink? {
@@ -178,16 +172,17 @@ extension Canvas {
 
 extension Painter {
     func fill(_ shader: ShaderFill?, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
-        guard case let .record(fields) = e.style.shader else { return false }
+        guard case .record = e.style.shader else { return false }
+        let request = LoomShaderRequest(e.style.shader)
         guard let shader else {
-            Log.note("no drawing for shader \(fields["value"]?.text ?? "")")
+            Log.note("no drawing for shader \(request.name)")
             return false
         }
         guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
-        let animated = shader != .gradient && !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
+        let animated = shader != .gradient && !reducesMotion && request.animated, time = ShaderTime.of(e)
         if animated { time.advance(to: self.time) } else { time.pause() }
-        let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600))
-        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette)
+        let seconds = LoomShaderUniforms.seconds(time.seconds)
+        let arguments = ShaderArguments(request.arguments, palette)
         guard let raster = shader.raster else {
             ShaderBlob(arguments).paint(c, bounds, radii, at: seconds)
             return animated

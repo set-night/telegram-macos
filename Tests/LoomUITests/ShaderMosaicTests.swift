@@ -99,7 +99,7 @@ final class ShaderMosaicTests: XCTestCase {
         content.replace(region: MTLRegionMake2D(0, 0, 8, 4), mipmapLevel: 0, withBytes: red, bytesPerRow: 32)
         let target = try XCTUnwrap(LoomShaders.shared.makeTexture(width: 8, height: 4, renderTarget: true))
         func pixels(at time: Float) throws -> [UInt8] {
-            let uniforms = LoomShaderState.uniforms(size: CGSize(width: 8, height: 4), scale: 1, time: time, args: shader.args)
+            let uniforms = LoomShaderUniforms.block(size: CGSize(width: 8, height: 4), scale: 1, time: time, arguments: shader.args)
             let buffer = try XCTUnwrap(LoomShaderState.encode(queue: queue, pipeline: pipeline, target: target, uniforms: uniforms, texture: content, inputs: shader.inputs?.bindings ?? []))
             if target.storageMode == .managed {
                 let blit = try XCTUnwrap(buffer.makeBlitCommandEncoder())
