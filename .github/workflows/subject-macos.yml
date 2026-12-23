@@ -9,10 +9,9 @@ permissions:
 
 jobs:
   subject:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 25
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       TELEGRAM_BASE: e568d1c21b5c5932ef67fca61523e527dda14585
       R04_USE_SPARSE_INDEX: "1"
     steps:

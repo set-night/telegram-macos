@@ -64,25 +64,31 @@ stage)
 run)
     [[ $# -ge 2 && $# -le 3 ]] || die "Usage: $0 run STAGE_DIR [--original]"
     [[ ${3:-} == "" || ${3:-} == --original ]] || die "Unknown option: $3"
-    [[ $(uname -s) == Darwin && $(uname -m) == x86_64 ]] || die "Run on native Intel macOS 15"
+    [[ $(uname -s) == Darwin ]] || die "Run on macOS 15"
     [[ $(sw_vers -productVersion) == 15.* ]] || die "Expected macOS 15"
     stage=$(cd "$2" && pwd)
     cat "$stage/PROVENANCE"
     sw_vers
+    uname -m
     xcodebuild -version
     xcrun swift --version
     run_tests() {
         name=$1
         log="$stage/$name.log"
-        xcrun swift test --package-path "$stage/packages/DocumentXPC" --scratch-path "$stage/build" \
-            --jobs 2 --filter "$name" 2>&1 | tee "$log"
-        grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$log" ||
-            die "No passing XCTest cases reported for $name"
+        if ! xcrun swift test --package-path "$stage/packages/DocumentXPC" --scratch-path "$stage/build" \
+            --jobs 2 --filter "$name" 2>&1 | tee "$log"; then
+            return 1
+        fi
+        grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$log"
     }
-    run_tests R04SubjectVisionTests
+    wire_status=0
+    run_tests DocumentSubjectLiftingTests/testColorSpacesMetadataAndSurfaceRowBounds || wire_status=1
+    vision_status=0
+    run_tests R04SubjectVisionTests || vision_status=1
     if [[ ${3:-} == --original ]]; then
-        run_tests DocumentSubjectLiftingTests
+        run_tests DocumentSubjectLiftingTests || vision_status=1
     fi
+    (( wire_status == 0 && vision_status == 0 ))
     ;;
 *)
     die "Usage: $0 {stage TELEGRAM_GIT REVISION NEW_DIR [PATCH]|run STAGE_DIR [--original]}"

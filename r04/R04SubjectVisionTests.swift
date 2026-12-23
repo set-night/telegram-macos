@@ -2,6 +2,7 @@ import AppKit
 import CoreText
 import IOSurface
 import PlatformServices
+import Vision
 import XCTest
 @testable import DocumentServer
 @testable import DocumentXPC
@@ -31,7 +32,18 @@ final class R04SubjectVisionTests: XCTestCase {
             }
             XCTAssertTrue(CFEqual(try XCTUnwrap(image.colorSpace), space), name)
             let point = CGPoint(x: 0.75, y: 0.5)
-            let direct = try XCTUnwrap(DocumentSubjectLifting.lift(image: image, point: point).flatMap { $0 },
+            let result = DocumentSubjectLifting.lift(image: image, point: point).flatMap { $0 }
+            if result == nil {
+                let diagnostic = VNGenerateForegroundInstanceMaskRequest()
+                let handler = VNImageRequestHandler(cgImage: image, options: [:])
+                do {
+                    try handler.perform([diagnostic])
+                    print("R04 \(name): Vision instances \(diagnostic.results?.first?.allInstances.count ?? 0)")
+                } catch {
+                    print("R04 \(name): Vision diagnostic \(error)")
+                }
+            }
+            let direct = try XCTUnwrap(result,
                                        "\(name): native Vision produced no subject")
             let expectedImage = try XCTUnwrap(DocumentLimits.image(direct.surface, colorSpace: srgb))
             let expectedPixels = try normalizeRGBA(expectedImage, space: srgb)
