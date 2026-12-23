@@ -37,6 +37,9 @@ uint32_t loom_text_line_start(uint32_t id, uint32_t line);
 uint32_t loom_text_line_end(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
+bool loom_text_right_to_left(uint32_t id, uint32_t line);
+uint32_t loom_text_extents(uint32_t id, uint32_t line, uint32_t from, uint32_t to);
+float loom_text_extent_edge(uint32_t id, uint32_t line, uint32_t from, uint32_t to, uint32_t index, bool end);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
 void loom_clip_push(float x, float y, float w, float h);
