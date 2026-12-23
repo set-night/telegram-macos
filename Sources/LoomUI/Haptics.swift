@@ -1,15 +1,6 @@
 import Foundation
 import LoomCore
 
-final class LoomHapticState {
-    var gate: LoomHapticGate
-    var pattern = 0
-
-    init(budget: LoomHapticBudget) {
-        gate = LoomHapticGate(budget: budget)
-    }
-}
-
 public enum LoomHaptics {
     public static var performer: LoomHapticPerformer = LoomSystemHapticPerformer()
     public static var schedule: (Double, @escaping () -> Void) -> Void = { delay, work in
@@ -43,54 +34,35 @@ extension LoomView {
         get { storedHapticBudget ?? LoomHapticBudget.of(trust) }
         set {
             storedHapticBudget = newValue
-            hapticState = nil
+            hapticPlayer = nil
         }
     }
 
-    public var hapticGate: LoomHapticGate? { hapticState?.gate }
-
-    private var hapticStateForBudget: LoomHapticState {
-        let budget = hapticBudget
-        if let state = hapticState, state.gate.budget == budget { return state }
-        let state = LoomHapticState(budget: budget)
-        hapticState = state
-        return state
-    }
-
-    private func admitHapticCall(_ state: LoomHapticState) -> Bool {
-        let runtime = self.runtime
-        return state.gate.admitCall(directInput: runtime.isHandlingDirectInput, actions: runtime.userActions,
-                                    actionAge: LoomHaptics.uptime - runtime.userActionUptime)
-    }
+    public var hapticGate: LoomHapticGate? { hapticPlayer?.gate }
 
     func playHaptic(_ kind: LoomHapticKind, timing: LoomHapticTiming) {
-        guard LoomHaptics.isPresented(self) else { return }
-        let state = hapticStateForBudget
-        guard admitHapticCall(state) else { return }
-        performHaptic(kind, timing: timing, state: state)
+        guard let player = LoomHapticPlayer.ready(hapticPlayer, budget: hapticBudget, host: self) else { return }
+        hapticPlayer = player
+        player.play(kind, timing: timing)
     }
 
     func playHapticPattern(_ value: Value) {
-        guard LoomHaptics.isPresented(self) else { return }
-        let state = hapticStateForBudget
-        let steps = LoomHapticGate.steps(value, budget: state.gate.budget)
-        guard !steps.isEmpty, admitHapticCall(state) else { return }
-        state.pattern += 1
-        let pattern = state.pattern
-        for step in steps {
-            guard step.delay > 0 else {
-                performHaptic(step.kind, timing: .now, state: state)
-                continue
-            }
-            LoomHaptics.schedule(step.delay) { [weak self, weak state] in
-                guard let self, let state, self.hapticState === state, state.pattern == pattern, LoomHaptics.isPresented(self) else { return }
-                self.performHaptic(step.kind, timing: .now, state: state)
-            }
-        }
+        guard let player = LoomHapticPlayer.ready(hapticPlayer, budget: hapticBudget, host: self) else { return }
+        hapticPlayer = player
+        player.play(pattern: value)
+    }
+}
+
+extension LoomView: LoomHapticHost {
+    var presentsHaptics: Bool { LoomHaptics.isPresented(self) }
+
+    var hapticAction: LoomHapticAction {
+        let runtime = self.runtime
+        return LoomHapticAction(isHandled: runtime.isHandlingDirectInput, count: runtime.userActions, age: LoomHaptics.uptime - runtime.userActionUptime)
     }
 
-    private func performHaptic(_ kind: LoomHapticKind, timing: LoomHapticTiming, state: LoomHapticState) {
-        guard state.gate.admitTap(at: LoomHaptics.uptime) else { return }
-        LoomHaptics.performer.perform(kind, timing: timing)
-    }
+    var hapticTime: Double { LoomHaptics.uptime }
+
+    func performHaptic(_ kind: LoomHapticKind, timing: LoomHapticTiming) { LoomHaptics.performer.perform(kind, timing: timing) }
+    func scheduleHaptic(after delay: Double, _ work: @escaping () -> Void) { LoomHaptics.schedule(delay, work) }
 }
