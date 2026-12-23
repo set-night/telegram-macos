@@ -16,6 +16,8 @@ use tiny_skia::{
     Stroke, StrokeDash, Transform,
 };
 
+mod tile;
+
 const CELLS_PER_SIGMA: f32 = 4.;
 const MAX_SIDE: f32 = 1024.;
 const MAX_PARTS: usize = 4096;
@@ -64,6 +66,7 @@ type Sources = HashMap<usize, Source>;
 
 #[derive(Default)]
 pub(super) struct Layers {
+    tiles: tile::Tiles,
     open: Vec<Capture>,
     drawn: Vec<Drawn>,
     held: HashMap<Vec<u32>, Held>,
@@ -83,6 +86,7 @@ impl Layers {
     }
 
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
+        self.tiles.sweep();
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
         }

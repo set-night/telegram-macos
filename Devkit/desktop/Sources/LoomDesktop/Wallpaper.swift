@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import LoomCore
 
@@ -81,6 +82,14 @@ final class WallpaperMotion {
     private var started = 0.0
     private var duration = 0.0
     private var shown: (step: CGFloat, picture: Picture)?
+    private var asked = (name: "", width: 0.0, height: 0.0)
+
+    func raster(_ name: String, _ tile: Area, scale: Double) -> CGSize {
+        func pixels(_ side: Double) -> Double { max(1, (side * scale - 0.001).rounded(.up)) }
+        let width = pixels(tile.width), height = pixels(tile.height)
+        if name != asked.name || width > asked.width || height > asked.height { asked = (name, width, height) }
+        return CGSize(width: asked.width / scale, height: asked.height / scale)
+    }
 
     func picture(_ wallpaper: Wallpaper, in frame: CGSize, at time: Double) -> (picture: Picture, moving: Bool)? {
         let size = LoomWallpaperGradient.imageSize(frame), colors = wallpaper.colors
@@ -122,12 +131,24 @@ final class WallpaperMotion {
     }
 }
 
+extension Canvas {
+    fileprivate func pattern(_ blend: Blend, _ rect: CGRect, tile: CGRect, columns: Int, _ radii: Radii, opacity: Double, raster: CGSize, _ draw: (Canvas, CGRect) -> Void) {
+        guard t.isStraight else { return }
+        let first = t.area(tile), (r, c) = shaped(rect, radii)
+        guard r.width > 0, r.height > 0, loom_tile_begin(Float(raster.width), Float(raster.height)) else { return }
+        draw(Canvas(scale: scale), CGRect(origin: .zero, size: raster))
+        _ = loom_tile_end(blend.mode, blend.linear, Float(r.left), Float(r.top), Float(r.width), Float(r.height),
+                          Float(first.left), Float(first.top), Float(first.width), Float(first.height), UInt32(columns),
+                          Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), Float(opacity * alpha))
+    }
+}
+
 extension Painter {
     func paint(_ wallpaper: Wallpaper, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) {
         let frame = CGRect(origin: bounds.origin, size: LoomWallpaperLayout.canvas(wallpaper.canvas, screen: screen) ?? bounds.size)
         let inks = wallpaper.inks
         guard frame.width > 0, frame.height > 0 else { return }
-        defer { if let pattern = wallpaper.pattern { paint(pattern, c, bounds, frame, radii) } }
+        defer { if let pattern = wallpaper.pattern { paint(pattern, e, c, bounds, frame, radii) } }
         switch inks.count {
         case 0: return
         case 1: c.fill(bounds.intersection(frame), radii, inks[0])
@@ -136,29 +157,35 @@ extension Painter {
             func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * frame.width, y: p.y * frame.height) }
             c.fill(bounds, radii, nil, gradient: Self.linear(point(from), point(to), [(0, inks[1]), (1, inks[0])], bounds.size))
         default:
-            let motion = wallpapers[ObjectIdentifier(e)] ?? WallpaperMotion()
-            wallpapers[ObjectIdentifier(e)] = motion
-            motion.turn = turn
-            guard let (picture, moving) = motion.picture(wallpaper, in: frame.size, at: time) else { return }
+            guard let (picture, moving) = motion(e).picture(wallpaper, in: frame.size, at: time) else { return }
             c.pixels(picture.bgra, width: picture.width, bounds, picture: picture.frame(over: frame), radii)
             if moving { again(1.0 / 60) }
         }
     }
 
-    private func paint(_ pattern: WallpaperPattern, _ c: Canvas, _ bounds: CGRect, _ frame: CGRect, _ radii: Radii) {
+    private func motion(_ e: Element) -> WallpaperMotion {
+        let motion = wallpapers[ObjectIdentifier(e)] ?? WallpaperMotion()
+        wallpapers[ObjectIdentifier(e)] = motion
+        motion.turn = turn
+        return motion
+    }
+
+    private func paint(_ pattern: WallpaperPattern, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ frame: CGRect, _ radii: Radii) {
         guard let art = images.art(pattern.name), !images.loading(pattern.name), let size = images.size(pattern.name) else { return }
         let tiles = pattern.tiles(size, in: frame)
         guard let first = tiles.first else { return }
-        guard pattern.blends else {
+        func stretched(_ c: Canvas, _ tile: CGRect) { draw(pattern.name, c, tile, Radii(), mode: "stretch", current: Ink(0, 0, 0), tint: nil) }
+        guard pattern.blends, let blend = WallpaperPattern.blend else {
             c.clipping(bounds, radii) { clipped in
-                for tile in tiles { draw(pattern.name, clipped, tile, Radii(), mode: "stretch", current: Ink(0, 0, 0), tint: nil) }
+                for tile in tiles { stretched(clipped, tile) }
             }
             return
         }
-        guard case let .bitmap(id, _) = art, let blend = WallpaperPattern.blend else {
-            Log.note("no blending for the vector pattern \(pattern.name)")
-            return
+        switch art {
+        case let .bitmap(id, _): c.pattern(id, blend, bounds, tile: first, columns: tiles.count, radii, opacity: pattern.opacity)
+        case .vector:
+            let raster = motion(e).raster(pattern.name, c.t.area(first), scale: c.scale)
+            c.pattern(blend, bounds, tile: first, columns: tiles.count, radii, opacity: pattern.opacity, raster: raster, stretched)
         }
-        c.pattern(id, blend, bounds, tile: first, columns: tiles.count, radii, opacity: pattern.opacity)
     }
 }
