@@ -39,6 +39,11 @@ LoomTextCluster loom_text_cluster(uint32_t index);
 uint32_t loom_text_breaks(const char *_Nonnull text);
 uint32_t loom_text_break(uint32_t index);
 LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
+typedef struct {
+    float left, right;
+    uint32_t start;
+    bool backwards;
+} LoomTextGlyph;
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, float gap, float kern);
 void loom_text_attachment(const char *_Nonnull text, float size, float width, float gap);
@@ -51,6 +56,7 @@ float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 LoomTextExtent loom_text_extent(uint32_t id, uint32_t line, uint32_t start, uint32_t end);
+LoomTextGlyph loom_text_glyph(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
