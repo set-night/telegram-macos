@@ -20,6 +20,9 @@ final class Painter {
     var hovered: Element?
     var pressed: Element?
     var presses = PressScales()
+    let scrubber = LinearScrubber()
+    var media = 0.0
+    var scale = 1.0
     var field: Field?
     var selection: TextSelection?
     var reorder: Reorder?
@@ -71,6 +74,7 @@ final class Painter {
         if let known = kept as? Look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
+        made.bar = (kept as? Look)?.bar
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         return made
     }
@@ -432,6 +436,7 @@ final class Painter {
         case .divider: divider(e, c, inner)
         case .toggle: toggle(e, c, bounds)
         case .segments: segments(e, c, bounds)
+        case .slider where LinearBar.holds(e): linear(e, look, c)
         case .slider, .stepSlider: slider(e, c, inner)
         case .progress: progress(e, c, inner)
         case .spinner, .infiniteProgress: spinner(e, c, inner)
