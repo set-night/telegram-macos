@@ -528,7 +528,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         mount(window, view)
         XCTAssertEqual(try presentedWidth(owner, in: window), 143, accuracy: 0.01)
 
-        let pending = LoomCaptureMask.Request(element: element)
+        let pending = LoomCaptureRequest(element: element)
         LoomCaptureMask.setRequest(pending, on: owner)
         view.runtime.set("capture", .bool(true))
         view.runtime.set("width", .int(203))
@@ -544,7 +544,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
 
         let capture = LoomCaptureMask()
         LoomCaptureMask.setRequest(nil, on: owner)
-        view.renderer.captureMasks.append(capture)
+        view.renderer.captureMasks.keep(capture)
         view.renderer.applyEffects(owner, element, element.style)
         XCTAssertTrue(owner.mask === capture)
         XCTAssertEqual(owner.isGeometryFlipped, nativeOwnerFlip)

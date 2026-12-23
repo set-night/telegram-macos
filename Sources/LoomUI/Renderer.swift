@@ -102,7 +102,7 @@ final class Renderer {
     static var skipsCoveredGridWalks = true
     static var skipsStableHostedPlayback = true
     private var pool: [ObjectIdentifier: [LoomLayer]] = [:]
-    var captureMasks: [LoomCaptureMask] = []
+    var captureMasks = LoomSpareMasks<LoomCaptureMask>(limit: 32)
     var slicedMasks: [LoomSlicedImageMask] = []
     var cubes: [ObjectIdentifier: CGFloat] = [:]
     var cubeSettles: [ObjectIdentifier: CGFloat] = [:]

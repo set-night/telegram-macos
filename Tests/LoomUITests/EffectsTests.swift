@@ -253,7 +253,7 @@ final class EffectsTests: XCTestCase {
             ZStack { ZStack { Rect().fill("red").frame(width: 80, height: 60) }.\(shape).preventsCapture().frame(width: wide ? 60 : 40, height: 40).id("photo") }
             """), frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app, rendersInitially: false)
             let capture = LoomCaptureMask()
-            view.renderer.captureMasks.append(capture)
+            view.renderer.captureMasks.keep(capture)
             view.updateNow()
             for width in [40, 60] as [CGFloat] {
                 let photo = try layer(view, id: "photo")
