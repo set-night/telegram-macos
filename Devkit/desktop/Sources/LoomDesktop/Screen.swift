@@ -692,10 +692,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         endScrollGesture(.ended)
         guard painter.swipes.tracks else { return liftScroll() }
         painter.swipes.lift()
-        #if !os(macOS)
-        scrollRouter.reset()
-        #endif
+        scrollRouter.claim(at: clock.now)
         return true
+    }
+
+    func touch() {
+        painter.swipes.lift(cancelled: true)
+        scrollRouter.reset()
+        for child in nested.values { child.touch() }
     }
 
     func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
