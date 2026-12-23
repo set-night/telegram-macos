@@ -1,0 +1,76 @@
+name: Every screen
+on:
+  push:
+    branches: ['ci/loom-linux-c2-every-screen']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    container: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: apt-get update -q && apt-get install -yq --no-install-recommends valgrind python3 ca-certificates
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, path: probe }
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: 6e9373cd94109fd8ebe3c2cc94c8f09ffe431320
+          path: app
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /packages/LoomTelegram/
+            /packages/PlatformServices/
+            /packages/Strings/
+            /packages/*/Sources/*/Loom/
+            /tools/arena/
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 38a246add08f1fa8792afd3b32c47bccfdc90476
+          path: app/packages/Loom
+          persist-credentials: false
+      - name: Build
+        run: |
+          set -o pipefail
+          cp app/packages/Loom/Sources/LoomTools/Developer/Scenarios.swift probe/probe/Sources/probe/
+          cd probe/probe
+          swift build -c release --product probe 2>&1 | grep -v "warning:" | tail -60
+      - name: Compile the screens
+        run: |
+          mkdir -p docs result
+          program=$(cd probe/probe && swift build -c release --show-bin-path)/probe
+          echo "program=$program" >> "$GITHUB_ENV"
+          "$program" compile app docs | tee result/compile.txt
+      - name: Cache statistics
+        run: |
+          "$program" stats app docs > result/stats.txt
+          grep -v "	" result/stats.txt
+      - name: Count instructions
+        run: |
+          cd result
+          valgrind --tool=callgrind --instr-atstart=no --collect-atstart=no --callgrind-out-file=every.%p "$program" count ../app ../docs > count.txt 2> valgrind.txt || true
+          cat count.txt; tail -20 valgrind.txt; ls -la
+          for name in usual raised; do
+            file=$(grep -l "Client Request: $name" every.* | head -1 || true)
+            [ -n "$file" ] || continue
+            callgrind_annotate --inclusive=yes --threshold=100 "$file" | swift demangle --simplified > "$name.inclusive.txt" || true
+            callgrind_annotate --threshold=99 "$file" | swift demangle --simplified > "$name.self.txt" || true
+            grep "PROGRAM TOTALS" "$name.self.txt"
+            grep -nE "Kernel.build|LoomDocumentScan|adoptKernel|LoomLibraries.resolve|LoomRuntime.init|LoomTelegram\." "$name.inclusive.txt" | cut -c1-220 | head -30 || true
+            head -70 "$name.inclusive.txt" | cut -c1-200
+          done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: every-screen
+          path: result
+          retention-days: 7
