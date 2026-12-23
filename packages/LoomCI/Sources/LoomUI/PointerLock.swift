@@ -1,0 +1,217 @@
+import Foundation
+import LoomCore
+
+final class LoomPointerLock {
+    weak var element: Element?
+    weak var window: LoomHostWindow?
+    let point: CGPoint
+    var dx: CGFloat = 0
+    var dy: CGFloat = 0
+    var monitors: [LoomEventMonitor] = []
+    var stopFrames: (() -> Void)?
+    private let capture: LoomPointerCapture
+    private var captured = true
+
+    init(element: Element, point: CGPoint, window: LoomHostWindow, capture: LoomPointerCapture) {
+        self.element = element
+        self.point = point
+        self.window = window
+        self.capture = capture
+        capture.lock()
+    }
+
+    func end() {
+        guard captured else { return }
+        captured = false
+        Self.release(monitors, stopFrames, capture)
+        monitors = []
+        stopFrames = nil
+    }
+
+    private static func release(_ monitors: [LoomEventMonitor], _ stopFrames: (() -> Void)?, _ capture: LoomPointerCapture) {
+        monitors.forEach { $0.cancel() }
+        stopFrames?()
+        capture.unlock()
+    }
+
+    deinit {
+        guard captured else { return }
+        if Thread.isMainThread { return end() }
+        DispatchQueue.main.async { [monitors, stopFrames, capture] in Self.release(monitors, stopFrames, capture) }
+    }
+}
+
+extension LoomView {
+    @_spi(LoomTools) public static var pointerCapture = LoomPointerCapture.system
+    @_spi(LoomTools) public static var appIsActive: () -> Bool = { LoomView.input.isActive }
+    private static weak var pointerLockOwner: LoomView?
+
+    public var pointerLocked: Bool { pointerLockState != nil }
+
+    public static func releaseActivePointerLock() {
+        pointerLockOwner?.releasePointerLock()
+    }
+
+    public func showInputCaptureHint() {
+        guard let text = inputCaptureHint, !text.isEmpty, window != nil, bounds.width > 40, let root = layer else { return }
+        let pill = captureHintPill ?? LoomCaptureHintPill()
+        captureHintPill = pill
+        let ink = theme.color(nil, default: "background"), fill = theme.color(nil, default: "text")
+        let caption = LoomCoreTextBackend.Label(text, font: LoomFont.systemFont(ofSize: 12, weight: .medium), color: ink)
+        pill.show(text, ink: ink, size: caption.size, in: root, placedIn: content, width: bounds.width, top: max(0, visibleRect.minY),
+                  scale: window?.backingScaleFactor ?? 2, fill: fill.copy(alpha: 0.86) ?? fill) { caption.draw(at: .zero) }
+    }
+
+    public var inputCaptureHintShown: Bool { captureHintPill?.isShown == true }
+
+    public func hideInputCaptureHint() {
+        captureHintPill?.hide()
+    }
+
+    func lookTarget(at p: CGPoint) -> Element? {
+        guard runtime.lookHandlers, let e = hit(runtime.root, p, { $0.style.onLook != nil && !$0.style.disabled })?.0 else { return nil }
+        if controlAbove(e, at: p, scrollOnly: false) { return nil }
+        return e
+    }
+
+    func pointerLockMouseDown(_ event: LoomInputEvent, at p: CGPoint) {
+        guard runtime.lookHandlers, pointerLockState == nil, event.eventKind == .primaryDown, inputCaptureHint?.isEmpty == false,
+              event.eventModifiers.isDisjoint(with: [.control, .command, .option]),
+              let window, event.eventWindow === window, window.isKeyWindow, LoomView.appIsActive(),
+              !LoomView.input.hasModal(over: window), playbackActive,
+              !isHiddenOrHasHiddenAncestor, visibleRect.contains(p), let e = lookTarget(at: p) else { return }
+        if window.firstResponder !== self, acceptsFocus { window.makeFirstResponder(self) }
+        guard window.firstResponder === self else { return }
+        beginPointerLock(e, at: p, in: window)
+    }
+
+    private func beginPointerLock(_ e: Element, at p: CGPoint, in window: LoomHostWindow) {
+        LoomView.pointerLockOwner?.releasePointerLock()
+        let lock = LoomPointerLock(element: e, point: p, window: window, capture: LoomView.pointerCapture)
+        pointerLockState = lock
+        LoomView.pointerLockOwner = self
+        lock.monitors = [LoomView.input.capturePointer(in: window) { [weak self] in self?.releasePointerLock() },
+                         LoomView.input.monitor([.keyDown, .primaryDown, .secondaryDown]) { [weak self] event in
+                             self?.pointerLockMonitor(event)
+                             return false
+                         }]
+        lock.stopFrames = loomFrames(maxFps: 0) { [weak self] _ in self?.flushPointerLook() }
+        deliverLook(e, dx: 0, dy: 0, locked: true)
+        showInputCaptureHint()
+    }
+
+    public func releasePointerLock() {
+        guard let lock = pointerLockState else { return }
+        pointerLockState = nil
+        if LoomView.pointerLockOwner === self { LoomView.pointerLockOwner = nil }
+        lock.end()
+        if let e = lock.element, e.style.onLook != nil, attached(e) {
+            deliverLook(e, dx: lock.dx, dy: lock.dy, locked: false)
+        }
+    }
+
+    func pointerLockMonitor(_ event: LoomInputEvent) {
+        guard pointerLockState != nil else { return }
+        switch event.eventKind {
+        case .keyDown:
+            if event.keyCode == 53 || event.eventModifiers.contains(.command) { releasePointerLock() }
+        case .secondaryDown:
+            releasePointerLock()
+        case .primaryDown:
+            if event.eventModifiers.contains(.control) || event.eventWindow !== window { releasePointerLock() }
+        default:
+            break
+        }
+    }
+
+    private func attached(_ e: Element) -> Bool {
+        var current: Element? = e
+        while let x = current {
+            if x === runtime.root { return true }
+            current = x.parent
+        }
+        return false
+    }
+
+    func validLookElement() -> Element? {
+        guard let lock = pointerLockState, let e = lock.element, e.style.onLook != nil, !e.style.disabled, !e.style.hidden, attached(e),
+              let window, window === lock.window, window.isKeyWindow, window.firstResponder === self,
+              playbackActive, !isHiddenOrHasHiddenAncestor, visibleRect.contains(lock.point) else { return nil }
+        return e
+    }
+
+    public func routeCapturedPointer(_ event: LoomInputEvent) -> Bool {
+        guard let lock = pointerLockState else { return false }
+        switch event.eventKind {
+        case .moved, .primaryDragged, .secondaryDragged, .otherDragged:
+            guard validLookElement() != nil else {
+                releasePointerLock()
+                return false
+            }
+            lock.dx += event.deltaX
+            lock.dy += event.deltaY
+            return true
+        case .scroll, .magnify, .rotate, .swipe:
+            deliverCapturedGesture(event)
+            return true
+        default:
+            return false
+        }
+    }
+
+    @_spi(LoomTools) public func flushPointerLook() {
+        guard let lock = pointerLockState, lock.dx != 0 || lock.dy != 0 else { return }
+        guard let e = validLookElement() else {
+            releasePointerLock()
+            return
+        }
+        let dx = lock.dx
+        let dy = lock.dy
+        lock.dx = 0
+        lock.dy = 0
+        deliverLook(e, dx: dx, dy: dy, locked: true)
+    }
+
+    private func deliverLook(_ e: Element, dx: CGFloat, dy: CGFloat, locked: Bool) {
+        guard let action = e.style.onLook else { return }
+        renderer.tracking = true
+        runtime.perform(action: action, on: e, arguments: [.double(Double(dx)), .double(Double(dy)), .bool(locked)])
+        updateNow()
+        renderer.tracking = false
+    }
+
+    public func capturesGesture(_ event: LoomInputEvent) -> Bool {
+        if pointerLockState != nil { return true }
+        return capturesGesture(event.eventKind, at: convert(event.locationInWindow, from: nil))
+    }
+
+    func capturesGesture(_ type: LoomEventKind, at p: CGPoint) -> Bool {
+        guard visibleRect.contains(p) else { return false }
+        switch type {
+        case .scroll:
+            if runtime.scrollHandlers, scrollHandler(at: p) != nil { return true }
+            return hit(runtime.root, p, { $0.style.onSwipe != nil && !$0.style.disabled }) != nil
+        case .magnify:
+            return runtime.pinchHandlers && hit(runtime.root, p, { $0.style.onMagnify != nil && !$0.style.disabled }) != nil
+        case .rotate:
+            return runtime.pinchHandlers && hit(runtime.root, p, { $0.style.onRotate != nil && !$0.style.disabled }) != nil
+        default:
+            return false
+        }
+    }
+
+    public func deliverCapturedGesture(_ event: LoomInputEvent) {
+        let p = pointerLockState?.point ?? convert(event.locationInWindow, from: nil)
+        switch event.eventKind {
+        case .scroll:
+            if runtime.scrollHandlers, gestureScroll(event, at: p) { return }
+            _ = swipeScrollWheel(event, at: p)
+        case .magnify:
+            _ = gestureMagnify(event, at: p)
+        case .rotate:
+            _ = gestureRotate(event, at: p)
+        default:
+            break
+        }
+    }
+}

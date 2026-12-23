@@ -1,0 +1,53 @@
+name: InstantPageUI check
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: What is checked
+        run: |
+          test "$(git rev-parse HEAD~1)" = 865e9f46847bb81ca0ef2ef7e10656232cdbd4ea
+          git diff --name-status HEAD~1 -- . ':!.github' ':!packages/LoomCI' ':!packages/InstantPageHarness'
+          for file in packages/InstantPageHarness/Sources/{InstantPageUI,InstantPageState}/*.swift packages/InstantPageHarness/Sources/InstantPageUI/Loom/*; do
+            real=packages/InstantPageUI/Sources/${file#packages/InstantPageHarness/Sources/}
+            case $file in */Stand.swift|*/PictureReader.swift) echo "stand-in $file";; *) cmp "$file" "$real"; echo "same $real";; esac
+          done
+      - name: Tools
+        run: |
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sw_vers; xcodebuild -version; swift --version
+          perl -0pi -e 's/let elapsed = frame\.elapsed/let elapsed: Double = frame.elapsed/; s/let start = trim\?/let start: Double = trim?/; s/let turn = angle \+ Double\(i\)/let turn: Double = angle + Double(i)/; s/return \.init\(start: Float\(turn \+ start \* 2 \* \.pi\), length: Float\(max\(0, end - start\) \* 2 \* \.pi\)\)/let from: Double = turn + start * 2 * Double.pi\n            let span: Double = max(0, end - start) * 2 * Double.pi\n            return GPUIRing.Arc(start: Float(from), length: Float(span))/' packages/LoomCI/Sources/LoomUI/GPUI.swift
+          sed -i '' 's/\.macOS(\.v10_13)/.macOS(.v12)/' packages/*/Package.swift
+          flags="-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types"
+          known=$(xcrun swiftc -frontend -help-hidden 2>/dev/null || true)
+          for limit in scope=20000000 trail=400000000 memory=4000000000; do
+            case "$known" in *"-solver-${limit%%=*}-threshold="*) flags="$flags -Xswiftc -Xfrontend -Xswiftc -solver-${limit%%=*}-threshold=${limit#*=}";; esac
+          done
+          echo "FLAGS=$flags" >> "$GITHUB_ENV"; echo "$flags"
+      - name: InstantPageStateTests from the real package
+        run: LOOM_PORTABLE=1 swift test --package-path packages/InstantPageUI --scratch-path "$RUNNER_TEMP/state"
+      - name: PlatformMac
+        if: ${{ !cancelled() }}
+        run: swift test --package-path packages/PlatformMac --scratch-path "$RUNNER_TEMP/spm" $FLAGS
+      - name: Article, navigation and old and new embeds
+        if: ${{ !cancelled() }}
+        run: swift test --package-path packages/InstantPageHarness --scratch-path "$RUNNER_TEMP/spm" $FLAGS
+      - name: Pictures of the old and the new code
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/pictures"
+          PICTURES=1 PICTURE_DIR="$RUNNER_TEMP/pictures" swift test --package-path packages/InstantPageHarness --scratch-path "$RUNNER_TEMP/spm" --filter PictureTests $FLAGS || { echo "::warning::The pictures failed or differ"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: pictures, path: "${{ runner.temp }}/pictures", if-no-files-found: warn }

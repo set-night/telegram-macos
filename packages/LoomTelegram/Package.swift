@@ -10,7 +10,7 @@ let package = Package(
         .plugin(name: "LoomScreensPlugin", targets: ["LoomScreensPlugin"]),
     ],
     dependencies: [
-        .package(name: "Loom", path: "../Loom"),
+        .package(name: "Loom", path: "../LoomCI"),
         .package(path: "../PlatformServices"),
         .package(path: "../Strings"),
     ],
