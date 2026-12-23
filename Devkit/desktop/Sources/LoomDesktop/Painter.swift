@@ -18,7 +18,20 @@ final class Painter {
     private var dustTime = 0.0
     private var window = CGRect.zero
     var hovered: Element?
-    var pressed: Element?
+    var pressed: Element? {
+        didSet {
+            guard pressed !== oldValue else { return }
+            pressLeft = false
+            pressChanged = clock.now
+        }
+    }
+    var pressLeft = false {
+        didSet { if pressLeft != oldValue { pressChanged = clock.now } }
+    }
+    private var pressChanged = 0.0
+    private var fades = PressFades()
+    private let clock: Clock
+    private var pressLook: Element? { pressLeft ? nil : pressed }
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
@@ -49,6 +62,7 @@ final class Painter {
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         swipes = RowSwipes(type: type, images: images, clock: clock)
+        self.clock = clock
         self.type = type
         self.images = images
         animations = Animations(document)
@@ -59,6 +73,7 @@ final class Painter {
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
         presses.removeSettled(at: time)
+        fades.removeSettled(at: time)
         animations.begin(at: time, size: size)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
         turn &+= 1
@@ -172,7 +187,8 @@ final class Painter {
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
         var beside = c
-        if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e), !answersWithGlass(e) { c.alpha *= Double(e.style.pressOpacity) }
+        let dims = pressLook === e && e.style.pressOpacity < 1 && !PressScales.replacesDimming(e) && !answersWithGlass(e)
+        if dims || !fades.isEmpty { dim(e, to: dims ? Double(e.style.pressOpacity) : 1, &c) }
         guard c.alpha > 0.001 else { return }
         let frame = shown?.frame ?? e.frame
         if shown != nil || swipe != nil || look.moves(e) {
@@ -291,7 +307,7 @@ final class Painter {
 
     private func fill(_ e: Element) -> Tone {
         let s = e.style
-        if s.pathData.isEmpty, pressed === e, let press = s.pressColor { return Tone(color: press, ink: palette.ink(press, "highlight"), state: true) }
+        if s.pathData.isEmpty, pressLook === e, let press = s.pressColor { return Tone(color: press, ink: palette.ink(press, "highlight"), state: true) }
         if s.pathData.isEmpty, let hovered, let hover = s.hoverColor, !s.disabled, below(e, hovered), let ink = palette.ink(hover) { return Tone(color: hover, ink: ink, state: true) }
         switch e.kind {
         case .circle, .rect: return Tone(color: s.background ?? s.foreground, ink: palette.ink(s.background ?? s.foreground))
@@ -589,11 +605,17 @@ final class Painter {
         again(1.0 / 60)
     }
 
+    private func dim(_ e: Element, to opacity: Double, _ c: inout Canvas) {
+        let shown = fades.opacity(e, to: opacity, since: pressChanged, at: time)
+        c.alpha *= shown.value
+        if shown.isRunning { again(1.0 / 60) }
+    }
+
     private func face(_ e: Element, _ name: String) -> ShownContent.Face {
         let s = e.style
         var name = name, tint = palette.ink(s.tint)
         if s.hasStateContent {
-            if pressed != nil, below(pressed, e) {
+            if pressLook != nil, below(pressLook, e) {
                 if !s.pressImage.isEmpty { name = s.pressImage }
                 tint = palette.ink(s.pressTint) ?? tint
             } else if let target = target(e), let hovered, below(target, hovered) {
