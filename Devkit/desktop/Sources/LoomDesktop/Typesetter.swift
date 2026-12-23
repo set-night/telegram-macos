@@ -29,6 +29,9 @@ final class TextBlock {
     let descent: Double
     private let indent: Double
     private let bounds: [Range<Int>]
+    let cut: Int?
+    private let mirrored: [Bool]
+    private let natural: Bool
     var stamp = 0
 
     fileprivate init(_ key: Typesetter.Key, shaper: HostTextShaper) {
@@ -92,6 +95,7 @@ final class TextBlock {
         for (line, bytes) in zip(flow.lines, bounds) {
             loom_text_line(UInt32(bytes.lowerBound), UInt32(bytes.upperBound), line.cut != nil, UInt32(byte(line.cut?.lowerBound ?? 0)), UInt32(byte(line.cut?.upperBound ?? 0)))
         }
+        cut = flow.lines.last?.cut.map { byte($0.lowerBound) }
         var size = flow.size
         if key.editing, isHardEnd, !flow.truncated, bounds.count < limit {
             let last = UInt32(string.utf8.count)
@@ -105,6 +109,8 @@ final class TextBlock {
         lines = bounds.count
         baselines = bounds.indices.map { Double(grid.baseline($0)) }
         let id = id
+        natural = key.natural
+        mirrored = bounds.indices.map { loom_text_right_to_left(id, UInt32($0)) }
         widths = bounds.indices.map { Double(loom_text_line_width(id, UInt32($0))) }
     }
 
@@ -112,13 +118,17 @@ final class TextBlock {
 
     func x(_ line: Int, _ byte: Int) -> Double { Double(loom_text_x(id, UInt32(line), UInt32(byte))) }
     func byte(_ line: Int, _ x: Double) -> Int { Int(loom_text_byte(id, UInt32(line), Float(x))) }
+    func glyph(_ line: Int, _ byte: Int) -> GlyphEdges {
+        let glyph = loom_text_glyph(id, UInt32(line), UInt32(byte))
+        return GlyphEdges(left: Double(glyph.left), right: Double(glyph.right), start: Int(glyph.start), backwards: glyph.backwards)
+    }
     func start(_ line: Int) -> Int { bounds.indices.contains(line) ? bounds[line].lowerBound : 0 }
     func end(_ line: Int) -> Int { bounds.indices.contains(line) ? bounds[line].upperBound : 0 }
 
     func lead(_ line: Int, width: Double, align: Align) -> Double {
         guard widths.indices.contains(line) else { return 0 }
         let start = line == 0 ? indent : 0
-        switch align {
+        switch natural && mirrored[line] ? .end : align {
         case .center: return start + max(0, ((width - start - widths[line]) / 2).rounded())
         case .end: return max(start, width - widths[line])
         default: return start
@@ -126,24 +136,36 @@ final class TextBlock {
     }
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
-        (0..<lines).compactMap { line in
+        (0..<lines).flatMap { line -> [CGRect] in
             let last = end(line)
             let a = max(from, start(line)), b = min(to, last)
-            guard a < b else { return nil }
-            return rect(line, a..<b, lineEnd: last, at: origin(line))
+            guard a < b else { return [] }
+            guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: origin(line))] }
+            return extents(line, a..<b).map { rect(line, $0, at: origin(line)) }
         }
     }
 
     func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Double) -> Void) {
         Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, last, shown in
-            draw(name, rect(line, bytes, lineEnd: last, at: origin(line)), shown)
+            draw(name, mirrored[line] ? rect(line, extents(line, bytes).first ?? 0...0, at: origin(line)) : rect(line, bytes, lineEnd: last, at: origin(line)), shown)
         }
     }
 
     private func rect(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> CGRect {
         let left = x(line, bytes.lowerBound), right = bytes.upperBound == lineEnd ? widths[line] : x(line, bytes.upperBound)
-        return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent,
-                      width: abs(right - left), height: ascent + descent)
+        return rect(line, min(left, right)...max(left, right), at: at)
+    }
+
+    private func rect(_ line: Int, _ x: ClosedRange<Double>, at: CGPoint) -> CGRect {
+        CGRect(x: Double(at.x) + x.lowerBound, y: Double(at.y) + baselines[line] - ascent, width: x.upperBound - x.lowerBound, height: ascent + descent)
+    }
+
+    private func extents(_ line: Int, _ bytes: Range<Int>) -> [ClosedRange<Double>] {
+        let row = UInt32(line), from = UInt32(bytes.lowerBound), to = UInt32(bytes.upperBound)
+        return (0..<loom_text_extents(id, row, from, to)).map { i in
+            let left = Double(loom_text_extent_edge(id, row, from, to, i, false))
+            return left...max(left, Double(loom_text_extent_edge(id, row, from, to, i, true)))
+        }
     }
 }
 
@@ -171,6 +193,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var lineHeight: Double?
         var base: Face?
         var editing = false
+        var natural = false
     }
 
     struct Content {
@@ -251,13 +274,21 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight)
     }
 
-    func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
+    func laid(_ source: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> LaidText? {
+        let spans: Value
+        if case let .string(text) = source { spans = .spans(LoomParsedSpans(plain: text)) } else { spans = source }
         let rich = s.markdown.isEmpty ? LoomSpans.parse(spans) : LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk, linkWeight: s.markdownLink)
-        guard !rich.string.isEmpty else { return (.zero, 0) }
-        let spans = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1).spans
-        let made = block(Key(spans: spans, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
+        guard !rich.string.isEmpty else { return nil }
+        let parts = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1).spans
+        guard !parts.isEmpty else { return nil }
+        let made = block(Key(spans: parts, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: Truncation(s.truncation), base: palette.face(s.font)))
-        return (made.size, made.lines)
+        return LaidText(block: made, spans: parts, base: palette.face(s.font))
+    }
+
+    func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
+        guard let laid = laid(spans, style: s, maxWidth: maxWidth, lineLimit: lineLimit) else { return (.zero, 0) }
+        return (laid.block.size, laid.block.lines)
     }
 
     func badge(_ value: Value) -> Placed? {
@@ -306,7 +337,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {
         let s = e.style
         return block(Key(spans: content.spans, width: width.isFinite ? Double(width) : .infinity, limit: s.lineLimit, truncation: Truncation(s.truncation),
-                         indent: Double(s.firstLineIndent), lineHeight: content.lineHeight, base: content.base))
+                         indent: Double(s.firstLineIndent), lineHeight: content.lineHeight, base: content.base, natural: s.naturalTextAlignment))
     }
 
     func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
