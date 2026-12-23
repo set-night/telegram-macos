@@ -572,10 +572,10 @@ final class Painter {
     private func image(_ e: Element, _ face: ShownContent.Face, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let s = e.style, name = face.name, tint = face.tint
         guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
-        draw(name, c, rect, radii, mode: s.contentMode, current: palette.ink(e.effectiveForeground, "text"), tint: tint)
+        draw(name, c, rect, radii, mode: s.contentMode, current: palette.ink(e.effectiveForeground, "text"), tint: tint, blur: Double(s.blur))
     }
 
-    func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?) {
+    func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?, blur: Double = 0) {
         if art?(name, c, rect) == true { return }
         switch images.art(name) {
         case let .vector(vector, icon)?:
@@ -594,9 +594,10 @@ final class Painter {
             c.vector(vector, placed, current: current, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
         case let .bitmap(id, scale)?:
             let size = CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale)
+            let soft = blur > 0 && !mode.hasPrefix("slice") && !mode.hasPrefix("nine") && c.blurred(id, rect, picture: Self.placed(size, in: rect, mode: mode), radius: min(blur, 256), time: time, tint: tint)
             if mode.hasPrefix("slice") || mode.hasPrefix("nine"), size.width > 0 {
                 slices(id, size, mode, c, rect, tint)
-            } else if !c.image(id, rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: time, tint: tint) {
+            } else if !soft, !c.image(id, rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: time, tint: tint) {
                 placeholder(name, c, rect, radii)
             }
             if loom_image_duration(id) > 0 { again(1.0 / 60) }
