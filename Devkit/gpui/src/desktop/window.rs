@@ -223,14 +223,20 @@ impl Drop for Screen {
     }
 }
 
-const NAMED: [&str; 18] = [
+const NAMED: [&str; 49] = [
     "enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a",
-    "c", "x", "z", "space",
+    "c", "x", "z", "space", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "w",
+    "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
 ];
 
 fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
     let at = NAMED.iter().position(|n| *n == key)?;
-    let sent = if key == "space" { !modifiers.alt && !field::active() } else { at < 13 || secondary(modifiers) };
+    let sent = match at {
+        0..13 => true,
+        13..17 => secondary(modifiers),
+        17 => !modifiers.alt && !field::active(),
+        _ => cfg!(not(target_os = "macos")) && secondary(modifiers) && !modifiers.alt,
+    };
     sent.then_some(at as u32)
 }
 
@@ -889,6 +895,23 @@ mod tests {
             received(&["ctrl-y", "ctrl-insert", "shift-insert", "shift-delete"]),
             [vec![], vec![], vec![], vec![Received::Key("delete", 1)]]
         );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_letters_and_digits_reach_the_screen() {
+        assert_eq!(
+            received(&["ctrl-f", "ctrl-shift-j", "ctrl-0", "ctrl-9"]),
+            [[Received::Key("f", 18)], [Received::Key("j", 19)], [Received::Key("0", 18)], [Received::Key("9", 18)]]
+        );
+        assert!(received(&["f", "shift-f", "1", "alt-f", "ctrl-alt-f", "ctrl-alt-2", "ctrl-."]).iter().all(Vec::is_empty));
+        assert!(NAMED.iter().enumerate().all(|(at, name)| NAMED.iter().position(|n| n == name) == Some(at)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_letters_stay_with_the_window_on_macos() {
+        assert!(received(&["cmd-f", "ctrl-f", "cmd-1"]).iter().all(Vec::is_empty));
     }
 
     #[test]

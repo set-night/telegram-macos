@@ -53,7 +53,84 @@ final class KeyTests: XCTestCase {
         for (name, documented) in names { XCTAssertEqual(try press(name), ["got \(documented)  false"]) }
         XCTAssertEqual(try press("down", modifiers: 3), ["got down shift+ctrl false"])
         XCTAssertEqual(try press("down", modifiers: 32), ["got down  true"])
-        XCTAssertEqual(try press("tab") + press("c", modifiers: 18), [])
+        XCTAssertEqual(try press("tab"), [])
+    }
+
+    func testShortcutsReachTheDocumentByTheirDocumentedNames() throws {
+        _ = try open("""
+        on key(name, modifiers, repeated) { emit("got", name, join(modifiers, "+"), repeated) }
+        Rect().frame(width: 200, height: 100)
+        """)
+        let names = [("f", "search"), ("r", "cmdR"), ("t", "cmdT"), ("j", "j"), ("c", "c")] + (0...9).map { ("\($0)", "cmd\($0)") }
+        for (name, documented) in names { XCTAssertEqual(try press(name, modifiers: 18), ["got \(documented) ctrl false"]) }
+        XCTAssertEqual(try press("f", modifiers: 19), ["got f shift+ctrl false"])
+        XCTAssertEqual(try press("1", modifiers: 50), ["got cmd1 ctrl true"])
+        for modifiers: UInt32 in [0, 1, 4, 22] { XCTAssertEqual(try press("f", modifiers: modifiers), []) }
+    }
+
+    func testAPassedShortcutArrivesAsItsLetter() throws {
+        _ = try openWithPass("""
+        on key(name, modifiers) { emit("got", name, join(modifiers, "+")); ui.pass() }
+        Rect().frame(width: 200, height: 100)
+        """)
+        XCTAssertEqual(try press("f", modifiers: 18), ["got search ctrl", "got f ctrl"])
+        XCTAssertEqual(try press("7", modifiers: 18), ["got cmd7 ctrl", "got 7 ctrl"])
+        XCTAssertEqual(try press("l", modifiers: 18), ["got l ctrl"])
+    }
+
+    func testAFocusedFieldKeepsItsEditingShortcutsAndGivesAwayTheOthers() throws {
+        let copy = Screen.copy
+        defer { Screen.copy = copy }
+        var copied: [String] = []
+        Screen.copy = { copied.append($0); return true }
+        let screen = try openWithPass("""
+        on fieldKey(name, id) { emit("field", name, id); ui.pass() }
+        on key(name) { emit("key", name) }
+        \(form)
+        """)
+        XCTAssertTrue(screen.focus(on: "first"))
+        screen.type("ab")
+        XCTAssertEqual(try press("a", modifiers: 18) + press("x", modifiers: 18), [])
+        XCTAssertEqual(copied, ["ab"])
+        XCTAssertEqual(screen.runtime.value(of: "first")?.asString, "")
+        XCTAssertEqual(try press("z", modifiers: 18), [])
+        XCTAssertEqual(screen.runtime.value(of: "first")?.asString, "ab")
+        XCTAssertEqual(try press("f", modifiers: 18), ["field search first", "key search"])
+        XCTAssertEqual(try press("b", modifiers: 18), ["field b first", "key b"])
+        XCTAssertEqual(screen.runtime.value(of: "first")?.asString, "ab")
+        XCTAssertTrue(screen.editing)
+    }
+
+    func testAShortcutLeavesMarkedTextAlone() throws {
+        let screen = try openWithPass("on fieldKey(name) { emit(\"field\", name) }\n\(form)")
+        var field: Field?
+        screen.onFieldSync = { current, _ in field = current }
+        XCTAssertTrue(screen.focus(on: "first"))
+        screen.edit(1, session: UInt32(try XCTUnwrap(field).editor.sessionID), range: nil, text: "に", selected: nil)
+        XCTAssertEqual(try press("f", modifiers: 18), [])
+        XCTAssertNotNil(field?.edit.marked)
+    }
+
+    func testTabReachesADocumentThatCanPassIt() throws {
+        let screen = try openWithPass("""
+        state taken = true
+        on key(name, modifiers) { if name == "tab" && taken { taken = false; emit("tab", join(modifiers, "+")) } else { ui.pass() } }
+        Button("One") { }.id("button")
+        """)
+        XCTAssertEqual(try press("tab", modifiers: 1), ["tab shift"])
+        XCTAssertNil(screen.focused)
+        XCTAssertEqual(try press("tab"), [])
+        XCTAssertEqual(screen.focused?.style.id, "button")
+    }
+
+    func testAShortcutGoesToTheEmbeddedScreenUnderThePointerFirst() throws {
+        let child = try openWithPass("on key(name) { if name == \"search\" { emit(\"child\", name) } else { ui.pass() } }\nRect().fillWidth().fillHeight()")
+        let window = try open("on key(name) { emit(\"window\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()")
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        window.move(CGPoint(x: 100, y: 50), held: false)
+        XCTAssertEqual(try press("f", modifiers: 18), ["child search"])
+        XCTAssertEqual(try press("t", modifiers: 18), ["window cmdT"])
     }
 
     func testAPassedKeyStillScrolls() throws {
