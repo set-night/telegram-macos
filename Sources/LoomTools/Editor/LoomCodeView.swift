@@ -28,15 +28,6 @@ struct EditorPalette {
     }
 }
 
-struct CodeDiagnosticMark: Equatable {
-    let line: Int
-    let column: Int
-    let range: NSRange
-    let message: String
-    let isError: Bool
-    let hasQuickFix: Bool
-}
-
 final class CodeMinimapView: NSView {
     static let defaultWidth = EditorMinimap.defaultWidth
 
@@ -427,30 +418,20 @@ final class LoomCodeTextView: NSTextView {
         guard !popup.isVisible, !diagnosticMarks.isEmpty else { return }
         let length = (string as NSString).length
         for mark in diagnosticMarks {
-            guard mark.range.location >= 0, mark.range.location < length else { continue }
-            let clamped = NSRange(location: mark.range.location, length: max(1, min(mark.range.length, length - mark.range.location)))
+            guard let clamped = mark.shown(in: length) else { continue }
             let glyphRange = lm.glyphRange(forCharacterRange: clamped, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { continue }
             var box = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
             box.origin.x += textContainerOrigin.x
             box.origin.y += textContainerOrigin.y
-            let waveRect = NSRect(x: box.minX, y: box.maxY - 3, width: max(10, box.width), height: 4)
-            guard waveRect.intersects(rect) else { continue }
+            let wave = LoomCodeWave(under: box)
+            guard wave.frame.intersects(rect) else { continue }
             let color = mark.isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
             color.setStroke()
             let path = NSBezierPath()
             path.lineWidth = 1.25
-            let step: CGFloat = 3.0
-            let amp: CGFloat = 1.5
-            let baseY = box.maxY - 1.5
-            var x = box.minX
-            var up = true
-            path.move(to: NSPoint(x: x, y: baseY))
-            while x < box.maxX {
-                let nextX = min(box.maxX, x + step)
-                path.line(to: NSPoint(x: nextX, y: baseY + (up ? -amp : amp)))
-                up.toggle()
-                x = nextX
+            for (index, point) in wave.points.enumerated() {
+                if index == 0 { path.move(to: point) } else { path.line(to: point) }
             }
             path.stroke()
         }
@@ -471,16 +452,7 @@ final class LoomCodeTextView: NSTextView {
         let visibleChars = lm.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
         let theme = themeProvider?() ?? (dark ? .dark : .light)
 
-        var diagnosticsByLine: [Int: CodeDiagnosticMark] = [:]
-        if !popup.isVisible {
-            for mark in diagnosticMarks where mark.line > 0 {
-                if let existing = diagnosticsByLine[mark.line] {
-                    if !existing.isError && mark.isError { diagnosticsByLine[mark.line] = mark }
-                } else {
-                    diagnosticsByLine[mark.line] = mark
-                }
-            }
-        }
+        let diagnosticsByLine = popup.isVisible ? [:] : CodeDiagnosticMark.byLine(diagnosticMarks)
 
         var offset = ns.lineRange(for: NSRange(location: visibleChars.location, length: 0)).location
         let maxOffset = min(ns.length, NSMaxRange(visibleChars))
@@ -488,13 +460,11 @@ final class LoomCodeTextView: NSTextView {
             let lineRange = ns.lineRange(for: NSRange(location: offset, length: 0))
             let lineText = ns.substring(with: lineRange)
             let lineNumber = lineIndex.line(forOffset: lineRange.location)
-            let contentEnd = lineRange.location + lineText.trimmingCharacters(in: .newlines).utf16.count
-            let endChar = max(lineRange.location, min(contentEnd > 0 ? contentEnd - 1 : lineRange.location, ns.length - 1))
-            let endGlyph = lm.glyphIndexForCharacter(at: endChar)
+            let endGlyph = lm.glyphIndexForCharacter(at: LoomCodeLineMarks.anchor(of: lineRange, in: ns))
             var used = lm.lineFragmentUsedRect(forGlyphAt: endGlyph, effectiveRange: nil)
             used.origin.x += textContainerOrigin.x
             used.origin.y += textContainerOrigin.y
-            var cursorX = used.maxX + 12
+            var marks = LoomCodeLineMarks(after: used, width: bounds.width)
 
             var swatches: [(NSColor, String)] = []
             for token in Self.scanInlineColorTokens(in: lineText) {
@@ -510,21 +480,19 @@ final class LoomCodeTextView: NSTextView {
                 }
             }
             for (swatchColor, _) in swatches {
-                guard cursorX + 14 < bounds.width - 12 else { break }
-                let box = NSRect(x: cursorX, y: used.midY - 5.5, width: 11, height: 11)
+                guard let box = marks.swatch() else { break }
                 let path = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
                 swatchColor.setFill()
                 path.fill()
                 NSColor.labelColor.withAlphaComponent(dark ? 0.35 : 0.22).setStroke()
                 path.lineWidth = 0.75
                 path.stroke()
-                cursorX += 15
             }
 
             for name in Self.scanInlineImageCalls(in: lineText) {
-                guard cursorX + 18 < bounds.width - 12 else { break }
+                guard marks.hasRoomForPicture else { break }
                 if let preview = resolvePreviewImage(name, dark: dark) {
-                    let pill = NSRect(x: cursorX, y: used.midY - 7.5, width: 17, height: 15)
+                    let pill = marks.picture()
                     let bg = NSBezierPath(roundedRect: pill, xRadius: 3.5, yRadius: 3.5)
                     EditorDesign.surface(dark: dark).setFill()
                     bg.fill()
@@ -532,14 +500,12 @@ final class LoomCodeTextView: NSTextView {
                     bg.lineWidth = 0.75
                     bg.stroke()
                     preview.draw(in: pill.insetBy(dx: 2.5, dy: 1.5))
-                    cursorX += 21
                 }
             }
 
-            if let mark = diagnosticsByLine[lineNumber], cursorX + 48 < bounds.width - 8 {
+            if let mark = diagnosticsByLine[lineNumber], marks.hasRoomForMessage {
                 let tint = mark.isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
                 let glyph = mark.isError ? "⊗" : "▲"
-                let maxWidth = bounds.width - cursorX - 10
                 let labelText = "\(glyph) \(mark.message)" as NSString
                 let para = NSMutableParagraphStyle()
                 para.lineBreakMode = .byTruncatingTail
@@ -548,9 +514,7 @@ final class LoomCodeTextView: NSTextView {
                     .foregroundColor: tint,
                     .paragraphStyle: para,
                 ]
-                let measured = labelText.size(withAttributes: attrs)
-                let pillWidth = min(maxWidth, measured.width + 14)
-                let pill = NSRect(x: cursorX, y: used.midY - 8, width: pillWidth, height: 16)
+                let pill = marks.message(labelText.size(withAttributes: attrs).width)
                 let path = NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4)
                 tint.withAlphaComponent(dark ? 0.16 : 0.11).setFill()
                 path.fill()
@@ -567,15 +531,14 @@ final class LoomCodeTextView: NSTextView {
     }
 
     private func resolvePreviewImage(_ rawName: String, dark: Bool) -> NSImage? {
-        let name = rawName.hasPrefix("sf:") ? String(rawName.dropFirst(3)) : rawName
+        let picture = LoomCodePicture(rawName), name = picture.name
         if let cached = imagePreviewCache[name] { return cached }
         var resolved: NSImage?
         if let custom = imageResolver?(rawName) ?? imageResolver?(name) {
             resolved = custom
         } else if let themeImg = themeProvider?().images?(name) {
             resolved = NSImage(cgImage: themeImg, size: NSSize(width: themeImg.width, height: themeImg.height))
-        } else if #available(macOS 11.0, *), !name.isEmpty,
-                  name.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 }),
+        } else if #available(macOS 11.0, *), picture.isSymbol,
                   let sym = NSImage(systemSymbolName: name, accessibilityDescription: nil) {
             let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
             let configured = sym.withSymbolConfiguration(config) ?? sym
