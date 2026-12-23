@@ -8,7 +8,6 @@ import TelegramTheme
 import InputDataUI
 import TelegramHelpers
 import LoomCore
-import SettingsState
 import LoomUI
 
 extension ProxyServerSettings {
@@ -44,7 +43,9 @@ extension ProxyServerSettings {
     var loomId: String { "\(loomKind):\(host):\(port):\(withHexedStringData().link)" }
 }
 
-extension ProxyType {
+enum ProxyType: String {
+    case socks5, mtp, web
+
     init(_ connection: ProxyServerConnection) {
         self = switch connection {
         case .socks5: .socks5
@@ -123,41 +124,25 @@ private func proxySettingsRecord(_ settings: ProxySettings) -> Value {
 
 private func proxyServer(kind: String, host: String, port: String, secret: String, username: String?, password: String?) -> ProxyServerSettings {
     let type = ProxyType(rawValue: kind) ?? .socks5
-    return ProxyServerSettings(host: host, port: type.port(port), connection: type.connection(secret: secret, username: username, password: password))
-}
-
-private final class ProxyCredential {
-    private let field = LoomSecretField()
-    private var preload: ProxyPreload
-
-    init(_ text: String) { preload = ProxyPreload(text) }
-    var text: String { preload.pending ?? field.text }
-
-    func bind(_ name: String, to view: LoomView, refresh: @escaping () -> Void) {
-        preload.rebind()
-        field.onAttach = { [weak self] in
-            guard let self else { return }
-            if let saved = preload.consume(), !saved.isEmpty { field.set(saved) }
-            DispatchQueue.main.async(execute: refresh)
-        }
-        view.bindSecretField(name, field)
-    }
-
-    func clear() {
-        preload.clear()
-        field.clear()
-    }
+    return ProxyServerSettings(host: host, port: type == .web ? 443 : Int32(port) ?? 0, connection: type.connection(secret: secret, username: username, password: password))
 }
 
 final class ProxyEditorDraft: LoomBoundLibrary {
     let settings: ProxyServerSettings?
+    let secret = LoomSecretField()
+    let password = LoomSecretField()
     let state: [String: Value]
-    private let secret, password: ProxyCredential
+    private let savedSecret: String
+    private let savedPassword: String
     private let original: String
-    private var qr = ProxyPreview()
+    private let qrPrefix = proxyQRImagePrefix + UUID().uuidString + ":"
     private weak var view: LoomView?
+    private var secretPreloaded = false
+    private var passwordPreloaded = false
     private var refresh: (() -> Void)?
     private var generation = 0
+    private var qrId = 0
+    private var currentLink = ""
 
     func bind(_ screen: inout LoomScreenConfiguration) {
         screen.state.merge(state) { $1 }
@@ -180,8 +165,8 @@ final class ProxyEditorDraft: LoomBoundLibrary {
         let kind = new.loomKind
         let port = new.port > 0 ? "\(new.port)" : ""
         let originalServer = proxyServer(kind: kind, host: new.host, port: port, secret: secretText, username: username, password: passwordText).withDataHextString()
-        secret = ProxyCredential(secretText)
-        password = ProxyCredential(passwordText ?? "")
+        savedSecret = secretText
+        savedPassword = passwordText ?? ""
         original = settings == nil || originalServer.isEmpty ? "" : originalServer.link
         state = [
             "savedKind": settings.map { .string($0.loomKind) } ?? .null,
@@ -191,16 +176,49 @@ final class ProxyEditorDraft: LoomBoundLibrary {
             "username": username.map(Value.string) ?? .null,
             "hasPassword": .bool(passwordText != nil),
         ]
+        secret.onAttach = { [weak self] in
+            self?.secretAttached()
+        }
+        password.onAttach = { [weak self] in
+            self?.passwordAttached()
+        }
+    }
+
+    private func secretAttached() {
+        if !secretPreloaded {
+            secretPreloaded = true
+            if !savedSecret.isEmpty {
+                secret.set(savedSecret)
+            }
+        }
+        scheduleRefresh()
+    }
+
+    private func passwordAttached() {
+        if !passwordPreloaded {
+            passwordPreloaded = true
+            if !savedPassword.isEmpty {
+                password.set(savedPassword)
+            }
+        }
+        scheduleRefresh()
+    }
+
+    private func scheduleRefresh() {
+        DispatchQueue.main.async { [weak self] in
+            self?.refresh?()
+        }
     }
 
     func clearSecrets() {
-        _ = qr.image(for: "")
         secret.clear()
         password.clear()
     }
 
     func server(_ fields: LoomProxyFields) -> ProxyServerSettings {
-        proxyServer(kind: fields.kind, host: fields.host, port: fields.port, secret: secret.text, username: fields.username, password: fields.hasPassword ? password.text : nil)
+        let secretText = secretPreloaded ? secret.text : savedSecret
+        let passwordText = passwordPreloaded ? password.text : savedPassword
+        return proxyServer(kind: fields.kind, host: fields.host, port: fields.port, secret: secretText, username: fields.username, password: fields.hasPassword ? passwordText : nil)
     }
 
     func link(_ args: LoomProxyFields) -> String {
@@ -211,24 +229,38 @@ final class ProxyEditorDraft: LoomBoundLibrary {
     func start(view: LoomView?, args: LoomProxyFields, update: @escaping (Value) -> Void) -> () -> Void {
         if let view = view, view !== self.view {
             self.view = view
-            let refresh: () -> Void = { [weak self] in self?.refresh?() }
-            secret.bind("proxy.secret", to: view, refresh: refresh)
-            password.bind("proxy.password", to: view, refresh: refresh)
+            secretPreloaded = false
+            passwordPreloaded = false
+            view.bindSecretField("proxy.secret", secret)
+            view.bindSecretField("proxy.password", password)
         }
         generation += 1
         let current = generation
-        refresh = { [weak self] in
-            guard let self else { return }
-            update(.record(["qr": .string(qr.image(for: link(args)))]))
+        let publish: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            update(self.preview(args))
         }
-        refresh?()
+        refresh = publish
+        publish()
         return { [weak self] in
             guard let self = self, self.generation == current else { return }
             self.refresh = nil
         }
     }
 
-    func imageLink(_ name: String) -> String? { qr.link(for: name) }
+    private func preview(_ args: LoomProxyFields) -> Value {
+        let link = self.link(args)
+        if link != currentLink {
+            currentLink = link
+            qrId += 1
+        }
+        return .record(["qr": .string(link.isEmpty ? "" : qrPrefix + "\(qrId)")])
+    }
+
+    func imageLink(_ name: String) -> String? {
+        guard !currentLink.isEmpty, name == qrPrefix + "\(qrId)" else { return nil }
+        return currentLink
+    }
 
     func check(_ args: LoomProxyFields) -> Value {
         let current = server(args)
@@ -258,8 +290,10 @@ final class ProxyEditorDraft: LoomBoundLibrary {
     }
 }
 
+private let proxyQRImagePrefix = "proxyqr:"
+
 func makeProxyQRImages(draft: ProxyEditorDraft) -> LoomImageSource {
-    LoomChainedImageSource(.prefix(ProxyPreview.prefix), fallback: nil) { name, _, _, _, update in
+    LoomChainedImageSource(.prefix(proxyQRImagePrefix), fallback: nil) { name, _, _, _, update in
         guard let link = draft.imageLink(name) else { return nil }
         update(QRCode.image(link, ink: theme.colors.text, paper: theme.colors.grayBackground, emblem: nil, side: 256), false)
         return LoomImageRequest(cancel: {})

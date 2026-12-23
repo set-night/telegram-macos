@@ -36,7 +36,6 @@ let deps: [(String, String)] = [
     ("ChatMessageContent", "../ChatMessageContent"),
     ("ChatInputPanel", "../ChatInputPanel"),
     ("OnDeviceSpeech", "../OnDeviceSpeech"),
-    ("LiveCaptions", "../LiveCaptions"),
     ("HiddenChats", "../HiddenChats"),
     ("DocumentXPC", "../DocumentXPC"),
     ("LockdownMode", "../LockdownMode"),

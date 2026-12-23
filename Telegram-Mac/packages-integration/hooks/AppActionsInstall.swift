@@ -965,7 +965,7 @@ private func installSettingsAppActions() {
     }
     AppActions.register(.settingsHasWallet, AppActionHandlers.hasWallet)
     registerForAccount(.settingsShowWallet) { context, input in
-        if #available(macOS 10.15, *) { WalletUI.showWallet(context: context, environment: makeAppWalletUIEnvironment(context), walletContext: context.walletContext, for: input.0, morphRegion: input.1.map { source in { ((source() as? LoomHost)?.appKitView).map { .init(view: $0, rect: $0.bounds) } } }) }
+        if #available(macOS 10.15, *) { WalletUI.showWallet(context: context, environment: makeAppWalletUIEnvironment(context), walletContext: context.walletContext, for: input.0, morphRegion: input.1.map { source in { source().map { .init(view: $0, rect: $0.bounds) } } }) }
     }
     AppActions.register(.settingsWalletBalance) { context, _ in
         guard #available(macOS 10.15, *), let walletContext = (context as! AccountContext).walletContext else { return .single(nil) }
@@ -974,7 +974,7 @@ private func installSettingsAppActions() {
             return state.balance.currentValue
         } |> distinctUntilChanged
     }
-    AppActions.register(.settingsOpenQrStudio) { showQrStudio(context: $0, peerId: $0.peerId, morphSource: $1.0.map { source in { (source() as? LoomHost)?.appKitView } }, analyticsContext: $1.1) }
+    AppActions.register(.settingsOpenQrStudio) { showQrStudio(context: $0, peerId: $0.peerId, morphSource: $1.0, analyticsContext: $1.1) }
     AppActions.register(.settingsPrefetchQrStudio) { context, _ in LoomShareArtwork.preload(context.engine) }
     registerForConcreteAccount(.settingsShowStarsList) { context, input in
         let controller = input.0 == .ton ? LoomScreens.modal("stars.list", context: context, native: ["currency": CurrencyAmount.Currency.ton, "source": Star_ListScreenSource.account]) : LoomScreens.modal("stars.list", context: context, native: ["source": Star_ListScreenSource.account])

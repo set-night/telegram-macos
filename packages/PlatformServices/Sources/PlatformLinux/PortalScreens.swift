@@ -171,49 +171,74 @@ public protocol LinuxDisplaySource: AnyObject {
 public final class LinuxScreens: PlatformScreens {
     private let source: LinuxDisplaySource
     private let lock = NSLock()
-    private var layout = LinuxDisplayLayout([])
-    private var refreshGeneration: UInt64 = 0
+    private var layout: LinuxDisplayLayout
     private var observers: [UInt64: () -> Void] = [:]
     private var nextObserverID: UInt64 = 1
     private var sourceObservation: PlatformObservation?
 
     public init(source: LinuxDisplaySource) {
         self.source = source
-        sourceObservation = source.observeDisplayChanges { [weak self] in self?.refresh() }
+        self.layout = LinuxDisplayLayout([])
+        self.sourceObservation = source.observeDisplayChanges { [weak self] in
+            self?.refresh()
+        }
         refresh()
     }
 
-    deinit { sourceObservation?.cancel() }
+    deinit {
+        sourceObservation?.cancel()
+    }
 
-    public var main: PlatformScreen? { currentLayout().screens.first }
-    public var all: [PlatformScreen] { currentLayout().screens }
-    public func currentLayout() -> LinuxDisplayLayout { lock.withLock { layout } }
+    public var main: PlatformScreen? {
+        lock.lock()
+        defer { lock.unlock() }
+        return layout.screens.first
+    }
+
+    public var all: [PlatformScreen] {
+        lock.lock()
+        defer { lock.unlock() }
+        return layout.screens
+    }
+
+    public func currentLayout() -> LinuxDisplayLayout {
+        lock.lock()
+        defer { lock.unlock() }
+        return layout
+    }
 
     public func observeParameters(_ handler: @escaping () -> Void) -> PlatformObservation {
-        let id = lock.withLock {
-            let id = nextObserverID
-            nextObserverID &+= 1
-            if nextObserverID == 0 { nextObserverID = 1 }
-            observers[id] = handler
-            return id
-        }
+        let id: UInt64
+        lock.lock()
+        id = nextObserverID
+        nextObserverID &+= 1
+        if nextObserverID == 0 { nextObserverID = 1 }
+        observers[id] = handler
+        lock.unlock()
         return PlatformBlockObservation { [weak self] in
-            guard let self else { return }
-            _ = self.lock.withLock { self.observers.removeValue(forKey: id) }
+            self?.removeObserver(id: id)
         }
     }
 
     public func refresh() {
-        let generation = lock.withLock {
-            refreshGeneration &+= 1
-            return refreshGeneration
-        }
         let updated = LinuxDisplayLayout(source.currentMonitors())
-        let handlers: [() -> Void] = lock.withLock {
-            guard generation == refreshGeneration, updated != layout else { return [] }
-            layout = updated
-            return Array(observers.values)
+        let handlers: [() -> Void]
+        lock.lock()
+        guard updated != layout else {
+            lock.unlock()
+            return
         }
-        handlers.forEach { $0() }
+        layout = updated
+        handlers = Array(observers.values)
+        lock.unlock()
+        for handler in handlers {
+            handler()
+        }
+    }
+
+    private func removeObserver(id: UInt64) {
+        lock.lock()
+        observers.removeValue(forKey: id)
+        lock.unlock()
     }
 }

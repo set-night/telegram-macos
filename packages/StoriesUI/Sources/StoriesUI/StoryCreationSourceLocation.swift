@@ -1,12 +1,17 @@
 import ImageDecodeXPC
 import AVFoundation
-import Foundation
+import ImageIO
 
 extension StoryCreationSourceLocation {
     static func photo(at url: URL, client: ImageDecodeClient = .shared) -> Self? {
-        guard let data = isolatedImageData(contentsOf: url) else { return nil }
-        let options = ImageDecodeOptions(thumbnail: false, transform: false, probeOnly: true)
-        return client.decodeSynchronously(data, options: options).flatMap { Self(photoProperties: $0.properties) }
+        guard let data = isolatedImageData(contentsOf: url),
+              let properties = client.decodeSynchronously(data, options: ImageDecodeOptions(thumbnail: false, transform: false, probeOnly: true))?.properties,
+              let gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any],
+              let latitude = gps[kCGImagePropertyGPSLatitude as String] as? Double,
+              let longitude = gps[kCGImagePropertyGPSLongitude as String] as? Double else { return nil }
+        let latitudeRef = gps[kCGImagePropertyGPSLatitudeRef as String] as? String
+        let longitudeRef = gps[kCGImagePropertyGPSLongitudeRef as String] as? String
+        return Self(latitude: latitude, longitude: longitude, latitudeRef: latitudeRef, longitudeRef: longitudeRef)
     }
 
     static func video(_ asset: AVAsset) -> Self? {

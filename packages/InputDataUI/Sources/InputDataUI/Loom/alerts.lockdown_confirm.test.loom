@@ -55,24 +55,3 @@ test "the ash canvas covers the whole sheet" {
     expect(element("ash").frame.y == 0)
     expect(element("ash").frame.height > element("slider").frame.y + element("slider").frame.height)
 }
-
-test "closing denies the request once and ignores a late dissolve" {
-    handle("close")
-    handle("close")
-    handle("dissolved")
-    expect(state("finished"))
-    expectCall("ui.done", args: [false], count: 1)
-    expectCall("ui.done", args: [true], count: 0)
-}
-
-test "a committed slider waits for the dissolve and resolves once" {
-    handle("confirmed")
-    handle("close")
-    expect(!state("open") && !state("finished"))
-    expectCall("ui.done", count: 0)
-    handle("dissolved")
-    handle("dissolved")
-    expect(state("finished"))
-    expectCall("ui.done", args: [true], count: 1)
-    expectCall("ui.done", args: [false], count: 0)
-}

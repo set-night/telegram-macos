@@ -1,26 +1,29 @@
-import Foundation
-import PlatformServices
+import AppKit; import PlatformServices
 import InputDataUI
-import LoomCore
-import LoomUI
+import SceneEffects
 import TelegramContext
 
 public final class HiddenSpaceRevealTransition {
-    public typealias Effect = (snapshot: LoomPixelImage?, mount: (LoomView) -> Void, start: (LoomView, @escaping () -> Void, @escaping () -> Void) -> Void, cancel: () -> Void)
-    private enum State { case covering, revealing, finished }
+    private enum State {
+        case covering
+        case revealing
+        case finished
+    }
 
     public static let fullWindowCellSize: CGFloat = 2.5
 
-    private let effect: Effect
+    private let effect: RadialDustView
     private let cover: LoomEmbeddedScreen
     private var state: State = .covering
 
-    public init?(context: any AccountContextProtocol, window: PlatformWindow, origin: PlatformHost) {
-        guard let host = window.contentHost, origin.hostWindow === window,
-              let environment = (context as? LoomUIContextProviding)?.loomUI else { return nil }
-        let point = origin.point(CGPoint(x: origin.bounds.midX, y: origin.bounds.midY), toHost: host)
-        guard let effect = SettingsHooks.shared.makeRevealEffect?(host, point, Self.fullWindowCellSize) else { return nil }
-        let snapshot = effect.snapshot
+    public init?(context: any AccountContextProtocol, window: NSWindow, origin: PlatformHost) {
+        guard let host = window.contentView, origin.hostWindow === window,
+              let environment = (context as? LoomUIContextProviding)?.loomUI else {
+            return nil
+        }
+        let point = origin.point(NSPoint(x: origin.bounds.midX, y: origin.bounds.midY), toHost: host)
+        let effect = RadialDustView(panel: host, host: host, originView: host, origin: point, cellSize: Self.fullWindowCellSize)
+        let snapshot: CGImage? = effect.snapshot
         let images = LoomChainedImageSource(.exact("hidden-space.snapshot"), fallback: nil) { _, _, _, _, update in
             update(snapshot, false)
             return nil
@@ -30,19 +33,23 @@ public final class HiddenSpaceRevealTransition {
             return nil
         }
         cover.externalScroll = { _ in true }
-        effect.mount(cover.view)
+        cover.view.autoresizingMask = [.width, .height]
+        host.addSubview(cover.view)
         cover.view.updateNow()
         self.effect = effect
         self.cover = cover
     }
 
     public func reveal(completion: @escaping () -> Void = {}) {
-        guard state == .covering else { return }
-        state = .revealing
-        effect.start(cover.view, { [cover] in
+        guard self.state == .covering else {
+            return
+        }
+        self.state = .revealing
+        let cover = self.cover
+        self.effect.start(backdrop: cover.view, firstFrame: {
             cover.handle("particlesStarted")
             cover.view.updateNow()
-        }) { [weak self, cover] in
+        }) { [weak self] in
             cover.view.removeFromSuperview()
             self?.state = .finished
             completion()
@@ -50,9 +57,11 @@ public final class HiddenSpaceRevealTransition {
     }
 
     public func cancel() {
-        guard state != .finished else { return }
-        state = .finished
-        effect.cancel()
-        cover.view.removeFromSuperview()
+        guard self.state != .finished else {
+            return
+        }
+        self.state = .finished
+        self.effect.cancel()
+        self.cover.view.removeFromSuperview()
     }
 }

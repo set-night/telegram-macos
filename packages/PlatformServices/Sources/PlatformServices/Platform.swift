@@ -151,8 +151,3 @@ public protocol PlatformHost: AnyObject {
     func removeFromSuperview()
     func deliver(_ event: PlatformInputEvent)
 }
-
-public protocol PlatformCaptureSource: AnyObject {
-    func captureFrame(in window: PlatformWindow) -> (frame: CGRect, windowHeight: CGFloat)?
-    func observeCaptureFrame(in window: PlatformWindow, _ changed: @escaping () -> Void) -> PlatformObservation
-}

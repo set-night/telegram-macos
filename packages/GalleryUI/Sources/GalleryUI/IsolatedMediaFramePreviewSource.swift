@@ -1,5 +1,6 @@
 import LottiePlayer
 import Foundation
+import CoreMedia
 import LoomCore
 import SwiftSignalKit
 import Postbox
@@ -8,7 +9,7 @@ import MediaDecodeXPC
 
 protocol IsolatedMediaPreviewStream: AnyObject {
     var info: MediaDecodeInfo { get }
-    func seek(toSeconds seconds: Double, preferredTimescale: Int32, completion: @escaping (Bool) -> Void)
+    func seek(to time: CMTime, completion: @escaping (Bool) -> Void)
     func read(completion: @escaping (Result<MediaDecodeOutput?, MediaDecodeError>) -> Void)
     func close()
 }
@@ -86,7 +87,7 @@ final class IsolatedMediaFramePreviewSource {
         case .poisoned, .rejected, .missingTrack:
             terminal = true
         default:
-            reopenAt = Date.timeIntervalSinceReferenceDate + reopenBackoff.next()
+            reopenAt = CFAbsoluteTimeGetCurrent() + reopenBackoff.next()
         }
     }
 
@@ -148,7 +149,7 @@ final class IsolatedMediaFramePreviewSource {
         guard active == nil, let request = pending else { return }
         pending = nil
         guard !request.cancelled else { pump(); return }
-        if stream == nil, !opening, !terminal, Date.timeIntervalSinceReferenceDate >= reopenAt {
+        if stream == nil, !opening, !terminal, CFAbsoluteTimeGetCurrent() >= reopenAt {
             startOpen()
         }
         guard let stream else {
@@ -161,7 +162,7 @@ final class IsolatedMediaFramePreviewSource {
             return
         }
         active = request
-        stream.seek(toSeconds: request.timestamp, preferredTimescale: 1_000_000) { [weak self] accepted in
+        stream.seek(to: CMTime(seconds: request.timestamp, preferredTimescale: 1_000_000)) { [weak self] accepted in
             self?.queue.async { [weak self] in
                 guard let self else { return }
                 if !accepted || request.cancelled { self.finish(request, image: nil) }

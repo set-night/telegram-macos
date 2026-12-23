@@ -862,50 +862,6 @@ open class Window: NSWindow, PlatformNamedWindow {
 
 }
 
-public final class LoomDocumentWindow: NSObject, NSWindowDelegate {
-    public let window: Window
-    public var onClose: (() -> Void)?
-    private let content: LoomScreenHost
-    private let undoManager: UndoManager
-
-    public init(_ content: LoomScreenHost, name: String, title: String, size: CGSize, minimum: CGSize, undoManager: UndoManager) {
-        self.content = content
-        self.undoManager = undoManager
-        window = Window(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
-        super.init()
-        window.name = name
-        window.title = title
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isReleasedWhenClosed = false
-        window.minSize = minimum
-        window.delegate = self
-    }
-
-    public func setEdited(_ edited: Bool) { window.isDocumentEdited = edited }
-
-    public func present(installHandlers: () -> Void) {
-        content._frameRect = window.contentView?.bounds ?? .zero
-        window.contentView = content.view
-        window.initSaver()
-        installHandlers()
-        content.viewWillAppear(false)
-        content.viewDidAppear(false)
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    public func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { undoManager }
-
-    public func windowWillClose(_ notification: Notification) {
-        window.removeAllHandlers(for: self)
-        content.viewWillDisappear(false)
-        content.viewDidDisappear(false)
-        window.contentView = nil
-        onClose?()
-    }
-}
-
 private func menuView<T: PlatformHost>(_ host: PlatformHost) -> T? { host as? T }
 
 public extension LoomMenuPresenter {

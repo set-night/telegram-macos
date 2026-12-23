@@ -2,7 +2,8 @@ import Foundation
 import PlatformServices
 
 struct StoryCreationSourceLocation: Codable, Equatable {
-    let latitude, longitude: Double
+    let latitude: Double
+    let longitude: Double
 
     init?(latitude: Double, longitude: Double, latitudeRef: String? = nil, longitudeRef: String? = nil) {
         self.latitude = latitudeRef?.uppercased() == "S" ? -abs(latitude) : latitude
@@ -12,12 +13,6 @@ struct StoryCreationSourceLocation: Codable, Equatable {
 
     var coordinate: PlatformCoordinate? {
         PlatformCoordinate(latitude: latitude, longitude: longitude)
-    }
-
-    init?(photoProperties: [String: Any]) {
-        guard let gps = photoProperties["{GPS}"] as? [String: Any],
-              let latitude = gps["Latitude"] as? Double, let longitude = gps["Longitude"] as? Double else { return nil }
-        self.init(latitude: latitude, longitude: longitude, latitudeRef: gps["LatitudeRef"] as? String, longitudeRef: gps["LongitudeRef"] as? String)
     }
 
     init?(iso6709: String) {

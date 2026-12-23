@@ -1,4 +1,4 @@
-import Foundation
+import Cocoa
 import LoomAppKit; import FoundationUtils
 import TelegramContext; import ChatModeTypes
 import InputDataUI
@@ -54,18 +54,38 @@ public enum LoomDeveloperHooks {
     }
 }
 
-private final class LoomDeveloperAssistantControl: LoomHostProvider {
-    var nativeHost: LoomHost { controller.view }
+final class LoomDeveloperHostedView: LoomNativeControl {
+    let view: NSView
+
+    init(_ view: NSView) {
+        self.view = view
+    }
+
+    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+}
+
+private final class LoomDeveloperAssistantControl: LoomNativeControl {
+    let view: NSView
     private let controller: LoomScreenHost
     private var didRequestFocus = false
 
-    init(_ controller: LoomScreenHost) { self.controller = controller }
+    init(_ controller: LoomScreenHost) {
+        self.controller = controller
+        self.view = controller.view
+    }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
         guard !didRequestFocus else { return }
         didRequestFocus = true
-        controller.focusHostedInput()
-        DispatchQueue.main.async { [weak self] in self?.controller.focusHostedInput() }
+        focusInput()
+        DispatchQueue.main.async { [weak self] in self?.focusInput() }
+    }
+
+    private func focusInput() {
+        guard let window = view.window else { return }
+        let inner = (controller as? LoomNavigationHost)?.controller ?? controller
+        guard let responder = inner.firstResponder() ?? controller.firstResponder(), window.firstResponder !== responder else { return }
+        window.makeFirstResponder(responder)
     }
 }
 
@@ -84,17 +104,16 @@ final class LoomDeveloperWorkspace {
     let screens: LoomDeveloperScreenRunner?
     let demos = LoomDeveloperDemoRunner()
     let runHost: LoomDeveloperRunHost?
-    let editor = LoomCodeEditorView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+    let editor = LoomCodeEditorView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
     private(set) var assistantController: LoomScreenHost?
     private var assistantRevision = 0
     private var stopObservingTools: (() -> Void)?
 
-    private(set) weak var window: Window?
-    private var markEdited: ((Bool) -> Void)?
+    weak var window: Window?
     var key: String?
     var path = "plugin.json"
     var skin: SkinProject? { didSet { TelegramSkins.shared.project = skin } }
-    var dirty = false { didSet { skin?.dirty = dirty; markEdited?(dirty) } }
+    var dirty = false { didSet { skin?.dirty = dirty; window?.isDocumentEdited = dirty } }
     var notice = "" { didSet { noticeRecord = .null } }
     private var noticeRecord: Value = .null
     var assistantKey: String?
@@ -149,7 +168,8 @@ final class LoomDeveloperWorkspace {
         demos.onChange = { [weak self] in self?.publish() }
         demos.preview = { [weak self] _ in self?.refreshPreview(restart: true) }
         demos.load()
-        editor.clipToBounds()
+        editor.wantsLayer = true
+        editor.layer?.masksToBounds = true
         editor.onChange = { [weak self] text in
             guard let self else { return }
             let wasDirty = self.dirty
@@ -169,10 +189,9 @@ final class LoomDeveloperWorkspace {
         stopObservingTools?()
     }
 
-    func attach(_ window: Window, markEdited: @escaping (Bool) -> Void) {
+    func attach(_ window: Window) {
         self.window = window
-        self.markEdited = markEdited
-        markEdited(dirty)
+        window.isDocumentEdited = dirty
         if let dictatorState = LoomDeveloperHooks.dictatorState {
             dictatorDisposable.set((dictatorState() |> deliverOnMainQueue).start(next: { [weak self] state in
                 self?.dictator = state
@@ -187,7 +206,6 @@ final class LoomDeveloperWorkspace {
         if skin != nil { skin = nil; key = nil; dirty = false }
         if dirty { load() }
         window = nil
-        markEdited = nil
         listeners.removeAll()
         dictatorDisposable.set(nil)
         previewPane?.release()
@@ -491,7 +509,8 @@ final class LoomDeveloperWorkspace {
         let frame = CGRect(origin: .zero, size: previousSize)
         controller.loadViewIfNeeded(frame)
         controller.view.frame = frame
-        controller.view.clipToBounds()
+        controller.view.wantsLayer = true
+        controller.view.layer?.masksToBounds = true
         controller.viewWillAppear(false)
         assistantController = controller
         controller.viewDidAppear(false)
@@ -712,9 +731,9 @@ extension LoomDeveloperWorkspace: LoomWorkspaceEditing {
         { [weak self] element, _ in
             guard let workspace = self else { return nil }
             switch element.style.image {
-            case "loomdev:editor": return LoomHostedControl(workspace.editor)
+            case "loomdev:editor": return LoomDeveloperHostedView(workspace.editor)
             case "loomdev:assistant": return workspace.assistantController.map(LoomDeveloperAssistantControl.init)
-            case "loomdev:preview": return workspace.previewPane.map { LoomHostedControl($0) }
+            case "loomdev:preview": return workspace.previewPane.map { LoomDeveloperHostedView($0) }
             default: return nil
             }
         }

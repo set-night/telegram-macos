@@ -1,5 +1,5 @@
 import InlineStickerLayer
-import Foundation
+import Cocoa
 import AppAnalytics
 import InAppSettings
 import LoomAppKit; import FoundationUtils
@@ -37,7 +37,7 @@ func attachSettingsRoot(_ context: some AccountContextProtocol, _ screen: LoomSc
     let root = screen.hostObject("settings.sidebar") { SettingsRootLoom(context: context, data: data) }
     root.attach(screen)
     screen.barHeight = 0
-    screen.insets = .init()
+    screen.insets = NSEdgeInsets()
     screen.hostedEscape = { context.layout == .minimisize ? .invoked : root.handleEscape() }
     screen.onEvent = { [weak screen] event, args in
         guard let screen else { return }
@@ -62,12 +62,12 @@ func attachSettingsRoot(_ context: some AccountContextProtocol, _ screen: LoomSc
             screen.window?.removeAllHandlers(for: screen)
             root.viewWillDisappear()
         case "focus": _ = root.focusSearch(animated: true, text: args.first?.asString)
-        case "scroll": screen.handle("scrollUp", [.int(Platform.current.input.currentEvent?.clickCount ?? 0), .bool(context.isSupport)], directInput: true)
+        case "scroll": screen.handle("scrollUp", [.int(Platform.current.input.nativeEvent?.clickCount ?? 0), .bool(context.isSupport)], directInput: true)
         default: break
         }
     }
 }
-final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
+final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionContentViewProtocol, LoomAppDataHost {
     let context: Context
     let data: SettingsRootData<Context>
     var modalNavigation: LoomNavigationHost? {
@@ -79,8 +79,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
     private let searchKeyboard = SettingsSearchKeyboard()
     private let sidebarDisposable = MetaDisposable()
     private var folders: Value = .null
-    private lazy var backing = PlatformWindowWatch([.scale]) { [weak self] _ in self?.updateBackingScale() }
-    private var avatarInteraction: InteractionContentViewProtocol?
+    private var backingObserver: NSObjectProtocol?
     private var headerVideo: TelegramMediaImage.VideoRepresentation?
     private var statusEffectSeq = 0
     private var statusEffectUpdate: ((Value) -> Void)?
@@ -145,15 +144,12 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
         }
     }
     func attach(_ screen: LoomScreenController) {
-        screen.images = images.source
+        screen.images = images
         screen.layers = { [weak self] element in
             self?.videoLayer(element) ?? self?.statusLayer(element)
         }
         screen.set("folders", folders)
         self.screen = screen
-        avatarInteraction = screen.interactionContent(onCopy: { [weak self] in self?.avatarVideoLayer?.seekToStart() }) {
-            $0 == Self.headerStableId ? "info-avatar" : nil
-        }
         updateBackingScale()
     }
     var loomView: LoomView? { screen?.loomView }
@@ -172,7 +168,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
         }))
     }
 
-    func modalMorphSource(_ id: String) -> () -> PlatformHost? {
+    func modalMorphSource(_ id: String) -> () -> NSView? {
         { [weak self] in self?.loomView?.interactionView(id: id) }
     }
 
@@ -245,7 +241,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
 
     func viewDidAppear() {
         updateBackingScale()
-        backing.watch(loomView?.hostWindow)
+        observeBackingProperties()
     }
 
     func viewWillDisappear() {
@@ -264,7 +260,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
     }
 
     func updateSearchKeyboard() {
-        guard let window = loomView?.hostWindow as? Window, let field = searchField, field.isResponder else {
+        guard let window = loomView?.window as? Window, let field = searchField, field.isResponder else {
             searchKeyboard.deactivate()
             return
         }
@@ -278,9 +274,23 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
         screen?.set("backingScale", .double(Double(loomView?.backingScaleFactor ?? System.backingScale)))
     }
 
+    private func observeBackingProperties() {
+        if let backingObserver {
+            NotificationCenter.default.removeObserver(backingObserver)
+            self.backingObserver = nil
+        }
+        guard let window = loomView?.window else { return }
+        backingObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeBackingPropertiesNotification, object: window, queue: .main) { [weak self] _ in
+            self?.updateBackingScale()
+        }
+    }
+
     deinit {
         sidebarDisposable.dispose()
         peerPhotosDisposable.dispose()
+        if let backingObserver {
+            NotificationCenter.default.removeObserver(backingObserver)
+        }
         if isSearching {
             Analytics.shared.screens.hideStandalone(owner: self)
         }
@@ -345,7 +355,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
         }
         record["nanotons"] = source.ton.map { .int(Int($0.value)) }
         record["hasTonTransactions"] = .bool(source.hasTonTransactions)
-        var botIcons: [String: LoomPixelImage] = [:]
+        var botIcons: [String: CGImage] = [:]
         var liveAccounts: Set<Int64> = []
         record["accounts"] = .list((picker.support ? [] : picker.accounts).map { info in
             let id = info.account.id
@@ -513,15 +523,23 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: LoomAppDataHost {
 
     private func openHeaderPhoto() {
         guard let peer = source?.user, peer.largeProfileImage != nil else { return }
-        AppActions.perform(.settingsShowPhotosGallery, context, (peer.id, Self.headerStableId, avatarInteraction))
+        AppActions.perform(.settingsShowPhotosGallery, context, (peer.id, SettingsRootLoom.headerStableId, self))
     }
 
+    func contentInteractionView(for stableId: AnyHashable, animateIn: Bool) -> NSView? {
+        guard stableId == SettingsRootLoom.headerStableId else { return nil }
+        return loomView?.interactionView(id: "info-avatar")
+    }
+
+    func interactionControllerDidFinishAnimation(interactive _: Bool, for stableId: AnyHashable) {}
+    func addAccesoryOnCopiedView(for stableId: AnyHashable, view: NSView) { avatarVideoLayer?.seekToStart() }
+
     private func playStatusEffect() {
-        guard let view = loomView, view.hostWindow != nil, let header = view.element(id: "info"),
+        guard let view = loomView, view.window != nil, let header = view.element(id: "info"),
               view.rect(of: header).intersects(view.bounds),
               let status = context.reactions.interactiveStatus, let fileId = status.fileId else { return }
         statusEffectSeq += 1
-        let rect = status.rect.map { view.rect($0, fromHost: nil) }
+        let rect = status.rect.map { view.convert($0, from: nil) }
         statusEffectUpdate?(.record([
             "seq": .int(statusEffectSeq),
             "fileId": .string(String(fileId)),
@@ -570,19 +588,21 @@ private enum SettingsStatusFlight {
         guard let list = value.asList, list.count == 4 else { return .null }
         let numbers = list.compactMap { $0.asDouble }
         guard numbers.count == 4 else { return .null }
-        let rect = overlay.rect(CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), fromHost: source)
+        let rect = overlay.convert(CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), from: source)
         return .list([.double(Double(rect.minX)), .double(Double(rect.minY)), .double(Double(rect.width)), .double(Double(rect.height))])
     }
 }
 
-final class SettingsRootImages {
+final class SettingsRootImages: LoomImageSource {
     private static let prefix = "settingsRoot:"
     private static let avatarPrefix = "settingsRoot:avatar:"
     private let fallback: LoomImageSource?
-    private var botIcons: [String: LoomPixelImage] = [:]
+    private var botIcons: [String: CGImage] = [:]
     private var avatars: [Int64: any LoomPeerAvatarSource] = [:]
 
-    init(fallback: LoomImageSource?) { self.fallback = fallback }
+    init(fallback: LoomImageSource?) {
+        self.fallback = fallback
+    }
 
     static func avatarName(account: Int64, peerId: PeerId) -> String {
         avatarPrefix + "\(account):" + LoomPeerAvatars.name(peerId)
@@ -596,15 +616,36 @@ final class SettingsRootImages {
         return created
     }
 
-    func setBotIcons(_ icons: [String: LoomPixelImage]) { botIcons = icons }
-
-    lazy var source = LoomChainedImageSource(.prefix(Self.prefix), fallback: fallback, localSize: { [weak self] name, scale in
-        name.hasPrefix(Self.avatarPrefix) ? nil : self?.hosted(name)?.pointSize(scale: max(1, scale))
-    }) { [weak self] name, size, scale, _, update in
-        self?.loadImage(name, size: size, scale: scale, update: update)
+    func setBotIcons(_ icons: [String: CGImage]) {
+        botIcons = icons
     }
 
-    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+    func handles(_ name: String) -> Bool {
+        name.hasPrefix(SettingsRootImages.prefix) || fallback?.handles(name) == true
+    }
+
+    func appliesTransforms(_ name: String) -> Bool {
+        !name.hasPrefix(SettingsRootImages.prefix) && fallback?.appliesTransforms(name) == true
+    }
+
+    func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia? {
+        fallback?.inlineMedia(id, size: size, tint: tint)
+    }
+
+    func imageSize(_ name: String, scale: CGFloat) -> CGSize? {
+        if name.hasPrefix(SettingsRootImages.avatarPrefix) { return nil }
+        guard name.hasPrefix(SettingsRootImages.prefix) else { return fallback?.imageSize(name, scale: scale) }
+        guard let image = hosted(name) else { return nil }
+        let factor = max(1, scale)
+        return CGSize(width: CGFloat(image.width) / factor, height: CGFloat(image.height) / factor)
+    }
+
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+        guard !name.hasPrefix(SettingsRootImages.prefix), let fallback else { return loadImage(name, size: size, scale: scale, update: update) }
+        return fallback.appliesTransforms(name) ? fallback.loadImage(name, size: size, scale: scale, options: options, update: update) : fallback.loadImage(name, size: size, scale: scale, update: update)
+    }
+
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         if name.hasPrefix(SettingsRootImages.avatarPrefix) {
             let rest = name.dropFirst(SettingsRootImages.avatarPrefix.count)
             guard let colon = rest.firstIndex(of: ":"), let account = Int64(rest[rest.startIndex..<colon]), let avatars = avatars[account] else {
@@ -613,13 +654,13 @@ final class SettingsRootImages {
             }
             return avatars.loadImage(String(rest[rest.index(after: colon)...]), size: size, scale: scale, update: update)
         }
+        guard name.hasPrefix(SettingsRootImages.prefix) else { return fallback?.loadImage(name, size: size, scale: scale, update: update) }
         update(hosted(name), false)
         return nil
     }
 
-    private func hosted(_ name: String) -> LoomPixelImage? {
-        guard name.hasPrefix(Self.prefix) else { return nil }
-        let parts = name.split(separator: ":", maxSplits: 2)
-        return parts.count == 3 ? botIcons[String(parts[2])] : nil
+    private func hosted(_ name: String) -> CGImage? {
+        let parts = name.split(separator: ":", maxSplits: 2).map(String.init)
+        return parts.count == 3 ? botIcons[parts[2]] : nil
     }
 }

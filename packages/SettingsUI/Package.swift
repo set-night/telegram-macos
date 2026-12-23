@@ -3,14 +3,12 @@
 import PackageDescription
 import Foundation
 
-#if !os(macOS)
+#if os(Linux)
 let package = Package(
     name: "SettingsUI",
     dependencies: [.package(path: "../Strings")],
     targets: [
-        .target(name: "SettingsState"),
-        .testTarget(name: "SettingsStateTests", dependencies: ["SettingsState"]),
-        .target(name: "SettingsUI", dependencies: ["SettingsState", .product(name: "Strings", package: "Strings")],
+        .target(name: "SettingsUI", dependencies: [.product(name: "Strings", package: "Strings")],
                 path: "Sources/SettingsUI/SearchRouting"),
         .testTarget(name: "SettingsUIAccountResetTests", dependencies: ["SettingsUI"],
                     path: "Tests/SettingsUIAccountResetTests/SearchRouting"),
@@ -47,19 +45,19 @@ let package = Package(
         .library(name: "AccountResetSupport", targets: ["AccountResetSupport"]),
     ],
     dependencies: [
+        .package(name: "SceneEffects", path: "../SceneEffects"),
         .package(name: "InputTextView", path: "../InputTextView"),
         .package(name: "LoomStore", path: "../LoomStore"),
         .package(name: "Loom", path: "../Loom"),
         .package(name: "LoomTelegram", path: "../LoomTelegram"), .package(name: "LoomAppKit", path: "../LoomAppKit"),
     ] + deps.map { .package(name: $0.0, path: $0.1) },
     targets: [
-        .target(name: "SettingsState"),
-        .testTarget(name: "SettingsStateTests", dependencies: ["SettingsState"]),
         .target(
             name: "SettingsUI",
             dependencies: [
                 .product(name: "LockdownDialogs", package: "LockdownMode"),
-                "AccountResetSupport", "SettingsState",
+                .product(name: "SceneEffects", package: "SceneEffects"),
+                "AccountResetSupport",
                 .product(name: "LoomUI", package: "Loom"),
                 .product(name: "LoomTelegram", package: "LoomTelegram"),
                 .product(name: "LoomCore", package: "Loom"),

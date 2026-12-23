@@ -1,9 +1,10 @@
+import AppKit
 import CaptureRegions
-import Foundation
-import PlatformServices
 
 public final class CaptureExclusionManager {
-    public init() {}
+
+    public init() {
+    }
 
     public struct Token: Hashable {
         public let id: UUID
@@ -12,74 +13,114 @@ public final class CaptureExclusionManager {
         }
     }
 
-    private struct WindowKey: Hashable {
-        let window: PlatformWindow
+    private var regions = CaptureRegions<NSWindow, Token>()
+    private var entries: [Token: WeakViewRef] = [:]
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.window === rhs.window }
-        func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(window)) }
-    }
-
-    private struct Entry {
-        weak var view: PlatformCaptureSource?
-        let observation: PlatformObservation
-    }
-
-    private var regions = CaptureRegions<WindowKey, Token>()
-    private var entries: [Token: Entry] = [:]
-
-    public func addExclusion(for window: PlatformWindow, view: PlatformCaptureSource) -> Token {
+    public func addExclusion(for window: NSWindow, view: NSView) -> Token {
         let token = Token(id: UUID())
-        let observation = view.observeCaptureFrame(in: window) { [weak self, weak window] in
-            guard let self, let window, self.entries[token] != nil else { return }
-            self.reapply(for: window)
+        var observers: [NSObjectProtocol] = []
+        let reapplyBlock: (Notification) -> Void = { [weak self, weak window] _ in
+            guard let window = window else { return }
+            self?.reapply(for: window)
         }
-        regions.add(token, to: WindowKey(window: window))
-        entries[token] = Entry(view: view, observation: observation)
+
+        view.postsFrameChangedNotifications = true
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: view,
+            queue: .main,
+            using: reapplyBlock
+        ))
+
+        if let scrollView = view.enclosingScrollView {
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main,
+                using: reapplyBlock
+            ))
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main,
+                using: reapplyBlock
+            ))
+        }
+
+        if let superview = view.superview {
+            superview.postsFrameChangedNotifications = true
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: superview,
+                queue: .main,
+                using: reapplyBlock
+            ))
+        }
+
+        regions.add(token, to: window)
+        entries[token] = WeakViewRef(view: view, observers: observers)
         reapply(for: window)
         return token
     }
 
-    public func forceReapply(for window: PlatformWindow) {
+    public func forceReapply(for window: NSWindow) {
         DispatchQueue.main.async {
             self.reapply(for: window)
         }
     }
 
-    public func removeExclusion(_ token: Token, for window: PlatformWindow) {
-        guard let update = regions.remove(token, from: WindowKey(window: window), bounds: bounds(in: window)) else { return }
-        entries.removeValue(forKey: token)?.observation.cancel()
+    public func removeExclusion(_ token: Token, for window: NSWindow) {
+        guard let update = regions.remove(token, from: window, bounds: bounds(in: window)) else { return }
+        entries.removeValue(forKey: token)?.removeObservers()
         perform(update, for: window)
     }
 
     public func cleanup() {
-        for key in regions.removeAll() {
-            perform(.clear, for: key.window)
+        for window in regions.removeAll() {
+            perform(.clear, for: window)
         }
         for entry in entries.values {
-            entry.observation.cancel()
+            entry.removeObservers()
         }
         entries.removeAll()
     }
 
-    private func reapply(for window: PlatformWindow) {
-        perform(regions.update(for: WindowKey(window: window), bounds: bounds(in: window)), for: window)
+    private func reapply(for window: NSWindow) {
+        perform(regions.update(for: window, bounds: bounds(in: window)), for: window)
     }
 
-    private func bounds(in window: PlatformWindow) -> [Token: CaptureRect] {
+    private func bounds(in window: NSWindow) -> [Token: CaptureRect] {
         entries.compactMapValues { entry in
-            guard let (rect, height) = entry.view?.captureFrame(in: window) else { return nil }
-            return CaptureRect(x: Double(rect.minX), y: Double(height - rect.maxY), width: Double(rect.width), height: Double(rect.height))
+            guard let view = entry.view, view.window === window, let superview = view.superview else { return nil }
+            let rect = superview.convert(view.frame, to: nil)
+            return CaptureRect(x: Double(rect.minX), y: Double(window.frame.height - rect.maxY), width: Double(rect.width), height: Double(rect.height))
         }
     }
 
-    private func perform(_ update: CaptureRegionUpdate, for window: PlatformWindow) {
-        let frame: CGRect?
+    private func perform(_ update: CaptureRegionUpdate, for window: NSWindow) {
         switch update {
-        case .unchanged: return
-        case .clear: frame = nil
-        case let .apply(rect): frame = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+        case .unchanged:
+            break
+        case let .apply(rect):
+            DispatchQueue.main.async {
+                window.setCaptureExclusion(CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
+            }
+        case .clear:
+            DispatchQueue.main.async {
+                window.setCaptureExclusion(nil)
+            }
         }
-        DispatchQueue.main.async { window.setCaptureExclusion(frame) }
+    }
+}
+
+private struct WeakViewRef {
+    weak var view: NSView?
+    let observers: [NSObjectProtocol]
+
+    func removeObservers() {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 }
 
