@@ -204,3 +204,34 @@ public final class LoomDeformableShape {
         return path
     }
 }
+
+public final class LoomSystemHapticPerformer: LoomHapticPerformer {
+    public init() {}
+
+    public func perform(_ kind: LoomHapticKind, timing: LoomHapticTiming) {
+        NSHapticFeedbackManager.defaultPerformer.perform(kind.feedbackPattern, performanceTime: timing.performanceTime)
+    }
+}
+
+private extension LoomHapticKind {
+    var feedbackPattern: NSHapticFeedbackManager.FeedbackPattern {
+        switch self {
+        case .generic: return .generic
+        case .alignment: return .alignment
+        case .levelChange: return .levelChange
+        }
+    }
+}
+
+private extension LoomHapticTiming {
+    var performanceTime: NSHapticFeedbackManager.PerformanceTime {
+        switch self {
+        case .now: return .now
+        case .drawCompleted: return .drawCompleted
+        }
+    }
+}
+
+package enum LoomApplicationActivity {
+    package static var isActive: Bool { NSApplication.shared.isActive }
+}

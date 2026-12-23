@@ -329,7 +329,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var loadMore = LoomLoadMoreTracker()
     var geometryTargets: [LoomGeometryTarget] = []
     var scrollRequests: [LoomScrollRequest] = []
-    var hapticState: LoomHapticState?
+    var hapticPlayer: LoomHapticPlayer?
     var storedHapticBudget: LoomHapticBudget?
     public var routesKeys = false
     public var routesShortcutKeys = false
