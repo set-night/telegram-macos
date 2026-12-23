@@ -210,6 +210,26 @@ final class ClientAppTests: XCTestCase {
         XCTAssertEqual(window.value("search").asString, "a")
     }
 
+    func testLeavingTheSearchWithItsArrowLeavesItsField() throws {
+        let app = try sample(), window = try XCTUnwrap(app.window)
+        for (hasChat, start) in [(true, 0.0), (false, 10)] {
+            window.show(hasChat ? Self.chat : ["stage": "main", "chat": .null])
+            window.frame(Self.size, scale: 1, time: start)
+            XCTAssertTrue(window.focus(on: "search"))
+            window.type("ada")
+            window.frame(Self.size, scale: 1, time: start + 1)
+            XCTAssertEqual(window.hit(CGPoint(x: 26, y: 25)) { $0.style.id == "search-close" }?.element.style.id, "search-close")
+            click(CGPoint(x: 26, y: 25), window, at: start + 2)
+            XCTAssertEqual(window.value("searching"), false)
+            XCTAssertEqual(window.editing, hasChat)
+            window.type("x")
+            window.frame(Self.size, scale: 1, time: start + 3)
+            XCTAssertEqual(window.value("search").asString, "")
+            XCTAssertEqual(window.value("searching"), false)
+            if hasChat { XCTAssertEqual(window.value("draft").asString, "x") }
+        }
+    }
+
     func testAClickInTheResultsKeepsTheSearchField() throws {
         let app = try sample(), window = try XCTUnwrap(app.window)
         _ = try embed("Text(\"Result\")", "search", app)
