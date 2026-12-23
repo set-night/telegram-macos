@@ -27,8 +27,9 @@ public struct GLTFImportOptions {
     public var maxSourceImagePixels: Int
     public var maxReadComponents: Int
     public var resolveURI: ((String) -> Data?)?
+    public var textureDecoder: GLTFTextureDecoder?
 
-    public init(limits: ModelPreviewLimits, resolveURI: ((String) -> Data?)? = nil) {
+    public init(limits: ModelPreviewLimits, resolveURI: ((String) -> Data?)? = nil, textureDecoder: GLTFTextureDecoder? = .platform) {
         self.limits = limits
         let file = Int(clamping: limits.maxFileSize)
         maxJSONBytes = min(16 << 20, max(4096, file))
@@ -47,6 +48,7 @@ public struct GLTFImportOptions {
         maxSourceImagePixels = 64 << 20
         maxReadComponents = max(1 << 16, limits.maxPayloadBytes)
         self.resolveURI = resolveURI
+        self.textureDecoder = textureDecoder
     }
 
     public static let standard = GLTFImportOptions(limits: .standard)

@@ -1,10 +1,10 @@
 import Foundation
 import LoomModelPayload
 
-enum GLTFTextureDecoder {
-    static func rgba(_ data: Data, maxDimension: Int, maxSourcePixels: Int) -> ModelPreviewPayload.Texture? {
+extension GLTFTextureDecoder {
+    public static var platform: GLTFTextureDecoder? {
         #if canImport(ImageIO) && canImport(CoreGraphics)
-        return GLTFImageIODecoder.rgba(data, maxDimension: maxDimension, maxSourcePixels: maxSourcePixels)
+        return GLTFTextureDecoder(GLTFImageIODecoder.rgba)
         #else
         return nil
         #endif
@@ -17,25 +17,23 @@ import ImageIO
 enum GLTFImageIODecoder {
     static let allowedTypes: Set<String> = ["public.png", "public.jpeg", "org.webmproject.webp"]
 
-    static func rgba(_ data: Data, maxDimension: Int, maxSourcePixels: Int) -> ModelPreviewPayload.Texture? {
+    static func rgba(_ request: GLTFTextureRequest) -> ModelPreviewPayload.Texture? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
+        guard let source = CGImageSourceCreateWithData(request.data as CFData, sourceOptions),
               let type = CGImageSourceGetType(source) as String?, allowedTypes.contains(type),
               CGImageSourceGetCount(source) >= 1,
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, sourceOptions) as? [CFString: Any],
               let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
               let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              w >= 1, h >= 1, w <= 16384, h <= 16384, w * h <= maxSourcePixels else { return nil }
+              request.admits(width: w, height: h) else { return nil }
         let thumbOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: false,
-            kCGImageSourceThumbnailMaxPixelSize: maxDimension,
+            kCGImageSourceThumbnailMaxPixelSize: request.maxDimension,
             kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else { return nil }
-        let scale = min(1, Double(maxDimension) / Double(max(image.width, image.height)))
-        let width = max(1, min(maxDimension, Int((Double(image.width) * scale).rounded())))
-        let height = max(1, min(maxDimension, Int((Double(image.height) * scale).rounded())))
+        let (width, height) = request.fitted(width: image.width, height: image.height)
         let count = width * height * 4
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
