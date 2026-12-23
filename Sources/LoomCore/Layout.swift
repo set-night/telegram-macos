@@ -370,7 +370,7 @@ public final class LayoutEngine {
         if let memo = e.measureMemo {
             memo.textFloor = .nan
             if e.storedStyle.maxWidth == .infinity, r.width < maxWidth, !e.textMeasureWidth.isNaN,
-               e.storedStyle.counter.isEmpty, measurer.textBrokeLines(e) == false {
+               LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
                 memo.textFloor = LayoutEngine.textWidthKey(r.width)
             }
         }
@@ -486,7 +486,7 @@ public final class LayoutEngine {
         guard w == nil, h == nil, e.storedStyle.maxWidth == nil, e.storedStyle.maxHeight == nil, plain || e.storedStyle.layoutBox == nil else { return false }
         switch e.kind {
         case .text:
-            return plain || e.storedStyle.counter.isEmpty
+            return plain || canReuseTextWidth(e)
         case .image, .toggle, .spinner, .radialProgress, .infiniteProgress, .voiceBlob, .fireTimer, .timePicker, .codeField:
             return true
         case .zstack:
@@ -501,8 +501,12 @@ public final class LayoutEngine {
         }
     }
 
+    private static func canReuseTextWidth(_ e: Element) -> Bool {
+        e.storedStyle.counter.isEmpty && e.storedStyle.firstLineIndent == 0
+    }
+
     static func naturalText(_ e: Element) -> Bool {
-        e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && e.storedStyle.counter.isEmpty
+        e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && canReuseTextWidth(e)
     }
 
     @inline(__always)
@@ -951,7 +955,7 @@ public final class LayoutEngine {
         case .text:
             let r = measureText(e, inner.width)
             if r.width < inner.width, !e.textMeasureWidth.isNaN,
-               LayoutEngine.acceptsRange(e), e.storedStyle.counter.isEmpty, measurer.textBrokeLines(e) == false {
+               LayoutEngine.acceptsRange(e), LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
                 if inner.width.isFinite { range = .narrower }
                 if e.parent != nil, !e.textMeasureWidth.isNaN { e.textMeasureWidth = LayoutEngine.textWidthKey(r.width) }
             }
@@ -2018,6 +2022,7 @@ public final class LayoutEngine {
                 } else {
                     s.rowsPlaced = false
                 }
+                syncLazyTotal(c)
                 return true
             }
         }
@@ -2074,7 +2079,20 @@ public final class LayoutEngine {
             }
             finishPlacement(s, processed, origin: origin, width: extent, proposal: proposal)
         }
+        syncLazyTotal(c)
         return true
+    }
+
+    private func syncLazyTotal(_ c: Element) {
+        let s = c.lazyState
+        let count = s.rowOffsets.count
+        guard count > 0, s.rowHeights.count == count else {
+            c.totalHeight = s.listBase
+            return
+        }
+        let h = s.rowHeights[count - 1]
+        let estimate = c.estimatedRowHeight > 0 ? c.estimatedRowHeight : 44
+        c.totalHeight = s.rowOffsets[count - 1] + (LayoutEngine.measured(h) ? h : estimate)
     }
 
     private func finishPlacement(_ s: ScrollState, _ processed: [Element], origin: CGPoint, width: CGFloat, proposal: CGSize) {
