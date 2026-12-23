@@ -170,6 +170,22 @@ final class LinuxApplicationTests: XCTestCase {
         LinuxApplication(host: host).run()
     }
 
+    func testWindowCloseAndModalAnswerRespectDispatchOrder() {
+        let host = Host(), first = Window(), second = Window()
+        host.windows = [first, second]
+        host.loop = { host, app in
+            host.events = [
+                { host.windowChanged?(.close); app.stopModal(code: 9) },
+                { app.stopModal(code: 8); host.windowChanged?(.close) }
+            ]
+            XCTAssertEqual(app.runModal(for: first), -1001)
+            XCTAssertNil(host.windowChanged)
+            XCTAssertEqual(app.runModal(for: second), 8)
+            XCTAssertNil(host.windowChanged)
+        }
+        LinuxApplication(host: host).run()
+    }
+
     func testClosedWindowAndEmptyQueue() {
         let host = Host(), window = Window()
         host.windows = [window]
@@ -186,7 +202,7 @@ final class LinuxApplicationTests: XCTestCase {
         let host = Host(), window = Window()
         host.windows = [window]
         host.loop = { host, app in
-            host.events = [{ app.terminate() }]
+            host.events = [{ app.terminate(); app.stopModal(code: 3) }]
             XCTAssertEqual(app.runModal(for: window), -1001)
         }
         LinuxApplication(host: host).run()
