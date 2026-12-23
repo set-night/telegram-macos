@@ -271,7 +271,7 @@ final class HostTests: XCTestCase {
         let indicator = try XCTUnwrap(download)
         let browser = Painter.progressArc(try XCTUnwrap(tab), side: 20)
         XCTAssertEqual(browser.radius, 7.75)
-        XCTAssertEqual(browser.sweep, 1.6 * .pi, accuracy: 0.0001)
+        XCTAssertEqual([0, 1.25, 2.5].map { Painter.progressArc(tab!, side: 20, at: $0).sweep }, [0, 2 * .pi, 0])
         for value in [0.0, 0.4, 1.0] {
             runtime.set("progress", .double(value))
             _ = runtime.flush()
@@ -281,7 +281,10 @@ final class HostTests: XCTestCase {
         }
         runtime.set("progress", .null)
         _ = runtime.flush()
-        XCTAssertEqual(Painter.progressArc(indicator, side: 32).sweep, 1.6 * .pi, accuracy: 0.0001)
+        let opening = Painter.progressArc(indicator, side: 32, at: 0.6), closing = Painter.progressArc(indicator, side: 32, at: 1.9)
+        XCTAssertEqual(opening.sweep, closing.sweep, accuracy: 0.0001)
+        XCTAssertGreaterThan(opening.sweep, 0.5)
+        XCTAssertEqual(opening.from, .pi / 2 + 0.58 + 0.8 * .pi, accuracy: 0.0001)
     }
 
     func testSourcesFeedTheirState() throws {
