@@ -1419,7 +1419,7 @@ final class LoomMetalGlassPipelines {
         let W = backdrop.width, H = backdrop.height
         guard let out = target ?? (keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(W, H)) : cached("composite", W, H, .bgra8Unorm)),
               copy(cb, from: backdrop, to: out) else { return nil }
-        let drawn = drawsGPUI(plan, over: out, commandBuffer: cb) { self.program($0, plan: plan, press: press, lensed: lensed) }
+        let drawn = drawsGPUI(plan, over: out, commandBuffer: cb) { self.program($0, plan: plan, press: press, lensed: lensed.map { lens in { self.content(of: lens.0, in: lens.1) } }) }
         guard drawn || encode(plan, source: backdrop, out: out, commandBuffer: cb, content: lensed, beforeRim: content.map { c in { c($0, out) } }) else { return nil }
         if let overlay {
             var keep: [Float]?
@@ -1483,6 +1483,23 @@ final class LoomMetalGlassPipelines {
                   to: dst, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
         blit.endEncoding()
         return true
+    }
+
+    func drawsGPUI(_ plan: LoomMetalGlassGroup.Plan, over out: MTLTexture, commandBuffer: MTLCommandBuffer, build: (GlassProgramBuilder) -> Bool) -> Bool {
+        guard let gpui = LoomGlassBackends.shared.gpui else { return false }
+        let builder = GlassProgramBuilder(frame: GlassProgramFrame(originPixels: plan.originPixels, size: [out.width, out.height]))
+        guard build(builder) else { return gpui.missed("the glass has no program") }
+        if builder.steps.isEmpty { return true }
+        guard let bytes = builder.finish()?.encoded() else { return gpui.missed("the program is not valid") }
+        return gpui.encode(Data(bytes), over: out, commandBuffer: commandBuffer) || gpui.missed("the renderer refused the program")
+    }
+
+    private func content(of texture: MTLTexture, in rect: CGRect) -> GlassProgramContent? {
+        guard let copy = device.makeTexture(descriptor: Self.surfaceDescriptor(texture.width, texture.height)), let cb = queue.makeCommandBuffer(),
+              self.copy(cb, from: texture, to: copy) else { return nil }
+        finish(cb)
+        guard cb.error == nil, let data = LoomShaders.readBack(copy)?.dataProvider?.data as Data? else { return nil }
+        return GlassProgramContent(bgra: data, width: texture.width, height: texture.height, rect: GlassProgramOutline.list(rect))
     }
 
     func snapshot(_ cb: MTLCommandBuffer, _ out: MTLTexture, role: String) -> MTLTexture? {
