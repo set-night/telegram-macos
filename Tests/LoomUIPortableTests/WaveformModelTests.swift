@@ -25,9 +25,15 @@ final class WaveformModelTests: XCTestCase {
         XCTAssertEqual(WaveformProgress.trim(min: 2, max: 8), 2..<8)
         XCTAssertEqual(WaveformProgress.trim(min: 0, max: 0), 0..<CGFloat.greatestFiniteMagnitude)
         XCTAssertEqual(WaveformProgress.trim(min: 4, max: 4), 4..<4)
+        XCTAssertEqual(WaveformProgress.trim(min: 0, max: -1), 0..<0)
         XCTAssertEqual(WaveformProgress.playedWidth(progress: 7, trim: 2..<8), 5)
         XCTAssertEqual(WaveformProgress.playedWidth(progress: 1, trim: 2..<8), 0)
         XCTAssertEqual(WaveformProgress.playedWidth(progress: 20, trim: 2..<8), 6)
+    }
+
+    func testPeaksStayBetweenSilenceAndFull() {
+        XCTAssertEqual(WaveformProgress.peaks(.list([.double(0.25), .int(3), .double(-1), .string("loud")])), [0.25, 1, 0, 0])
+        XCTAssertEqual(WaveformProgress.peaks(.null), [])
     }
 
     func testBarsFollowWidthMetricsAndTrim() {
@@ -58,6 +64,7 @@ final class WaveformModelTests: XCTestCase {
         XCTAssertEqual(bars.count, 2)
         XCTAssertEqual(bars[0].rect, CGRect(x: 0, y: 2, width: 2, height: 8))
         XCTAssertEqual(bars[1].rect, CGRect(x: 3, y: 6, width: 2, height: 4))
+        XCTAssertEqual(WaveformBars.layout(peaks: [1, 1, 1], metrics: metrics, height: 10, width: 5, trim: 0..<100).count, 2)
         XCTAssertTrue(WaveformBars.layout(peaks: [1], metrics: metrics, height: 10, width: 0, trim: 0..<100).isEmpty)
     }
 }
