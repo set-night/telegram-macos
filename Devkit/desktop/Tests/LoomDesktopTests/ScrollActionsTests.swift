@@ -172,6 +172,30 @@ final class ScrollActionsTests: XCTestCase {
         }
     }
 
+    func testRevealLeavesARowOnAnEdgeAlone() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 3.3) { for i in range(40) key i { Rect().frame(height: 21.1).id("row-\\(i)") } } }.frame(height: 77.7).id("list")
+        on place(row, edge) { scroll.to(row, edge, false) }
+        on show(row) { scroll.reveal(row, 16, false) }
+        """)
+        let list = try XCTUnwrap(find(screen, "list"))
+        var time = 0.0
+        for edge in ["top", "bottom"] {
+            for row in 5..<35 {
+                let id: Value = .string("row-\(row)")
+                XCTAssertTrue(screen.runtime.handle("place", [id, .string(edge)]))
+                time += 1
+                screen.frame(size, scale: 1, time: time)
+                let placed = list.scrollOffset.y
+                XCTAssertGreaterThan(placed, 0)
+                XCTAssertTrue(screen.runtime.handle("show", [id]))
+                time += 1
+                screen.frame(size, scale: 1, time: time)
+                XCTAssertEqual(list.scrollOffset.y, placed, "\(edge) row \(row)")
+            }
+        }
+    }
+
     func testHorizontalOffsetsAreMeasuredFromTheLeadingEdge() throws {
         let screen = try open("""
         ScrollView(.horizontal) { HStack { Rect().frame(width: 1000, height: 30) } }.id("strip")

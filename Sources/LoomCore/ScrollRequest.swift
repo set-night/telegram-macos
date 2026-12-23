@@ -49,6 +49,8 @@ public struct LoomScrollRequest: Equatable, Sendable {
 }
 
 public enum LoomScrollTargeting {
+    private static let edgeTolerance: CGFloat = 0.5
+
     public static func clampedOffset(_ offset: CGFloat, contentLength: CGFloat, viewportLength: CGFloat) -> CGFloat {
         min(max(0, offset), max(0, contentLength - viewportLength))
     }
@@ -68,8 +70,8 @@ public enum LoomScrollTargeting {
         insetBottom: CGFloat,
         gap: CGFloat
     ) -> CGFloat? {
-        if rowFrame.minY >= viewportFrame.minY + insetTop,
-           rowFrame.maxY <= viewportFrame.maxY - insetBottom {
+        if rowFrame.minY >= viewportFrame.minY + insetTop - edgeTolerance,
+           rowFrame.maxY <= viewportFrame.maxY - insetBottom + edgeTolerance {
             return nil
         }
         return rowFrame.minY - viewportFrame.minY + scrollOffsetY - insetTop - gap
@@ -102,8 +104,8 @@ public enum LoomScrollTargeting {
         case "bottom", "trailing", "end": target = mirrored ? start : start + length - visible
         default:
             if mirrored && length > visible { target = start + length - visible }
-            else if start < current { target = start }
-            else if start + length > current + visible { target = min(start, start + length - visible) }
+            else if start < current - edgeTolerance { target = start }
+            else if start + length > current + visible + edgeTolerance { target = min(start, start + length - visible) }
             else { return nil }
         }
         return target + (mirrored ? -offset : offset)

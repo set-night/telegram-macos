@@ -68,6 +68,13 @@ final class ScrollRequestAndNavigationTests: XCTestCase {
         XCTAssertFalse(LoomScrollTargeting.isEndAnchor("leading"))
 
         let viewport = CGRect(x: 0, y: 10, width: 200, height: 100)
+        for (shift, target) in [(-0.4, nil), (0.4, nil), (-0.6, 23.4), (0.6, 24.6)] as [(CGFloat, CGFloat?)] {
+            let height: CGFloat = shift < 0 ? 20 : 80
+            let found = LoomScrollTargeting.revealRowOffset(
+                rowFrame: CGRect(x: 0, y: 10 + shift, width: 100, height: height), viewportFrame: CGRect(x: 0, y: 0, width: 100, height: 100),
+                scrollOffsetY: 40, insetTop: 10, insetBottom: 10, gap: 16)
+            XCTAssertEqual(found ?? -1, target ?? -1, accuracy: 1e-9)
+        }
         XCTAssertNil(LoomScrollTargeting.revealRowOffset(
             rowFrame: CGRect(x: 0, y: 20, width: 200, height: 30),
             viewportFrame: viewport, scrollOffsetY: 50, insetTop: 10, insetBottom: 10, gap: 4

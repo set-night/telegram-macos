@@ -47,7 +47,7 @@ extension LoomView {
         if runtime.hasPagers, let page = target.hiddenPage, page.awaitsLayout || layoutEngine.holdsLayout(in: page) {
             layoutEngine.layOutHiddenPages(around: target) { layOutHeldChanges() }
         }
-        guard let destination = request.destination(from: target, frame: { absoluteFrame($0) }) else { return }
+        guard let destination = request.destination(from: target) else { return }
         scrollAxis(destination.scroll, to: destination.offset, animated: request.animated)
         if destination.sticksToBottom { destination.scroll.sticksToBottom = true }
     }
