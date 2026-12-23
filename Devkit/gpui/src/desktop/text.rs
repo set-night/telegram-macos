@@ -1,10 +1,10 @@
 use gpui::{
     Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, LineLayout, SharedString, TextRun,
-    UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, fill, font, point, px, rgba, size,
+    UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, WritingDirection, fill, font, point, px, rgba, size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
-use std::{borrow::Cow, cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::{OnceCell, RefCell}, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -45,6 +45,24 @@ struct Line {
     row: Row,
     width: f32,
     segments: Vec<Segment>,
+    clusters: OnceCell<Vec<Cluster>>,
+}
+
+struct Cluster {
+    range: Range<usize>,
+    left: f32,
+    right: f32,
+    backwards: bool,
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoomTextGlyph {
+    left: f32,
+    right: f32,
+    start: u32,
+    backwards: bool,
 }
 
 struct Source {
@@ -166,7 +184,7 @@ impl Shaper<'_> {
             x += segment.width;
             segments.push(segment);
         }
-        Line { row: Row { range, cut: None }, width: x, segments }
+        Line { row: Row { range, cut: None }, width: x, segments, clusters: OnceCell::new() }
     }
 
     fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
@@ -350,6 +368,20 @@ impl Line {
         self.segments.last().map_or(0., |s| s.x + s.width)
     }
 
+    fn glyph(&self, index: usize) -> LoomTextGlyph {
+        let clusters = self.clusters.get_or_init(|| self.segments.iter().flat_map(Segment::clusters).collect());
+        let last = clusters.partition_point(|c| c.range.start <= index).checked_sub(1).map(|i| &clusters[i]);
+        if let Some(c) = last.filter(|c| index < c.range.end) {
+            return LoomTextGlyph { left: c.left, right: c.right, start: c.range.start as u32, backwards: c.backwards };
+        }
+        if let Some(dots) = self.segments.iter().find(|s| s.len == 0 && s.start == index) {
+            return LoomTextGlyph { left: dots.x, right: dots.x + dots.width, start: index as u32, backwards: false };
+        }
+        let backwards = last.is_some_and(|c| c.backwards);
+        let x = last.map_or(0., |c| if c.backwards { c.left } else { c.right });
+        LoomTextGlyph { left: x, right: x, start: index as u32, backwards }
+    }
+
     fn index(&self, x: f32) -> usize {
         for s in &self.segments {
             if x < s.x + s.width {
@@ -362,6 +394,48 @@ impl Line {
 }
 
 impl Segment {
+    fn clusters(&self) -> Vec<Cluster> {
+        let Some(layout) = &self.layout else {
+            let range = self.start..self.start + self.len;
+            return vec![Cluster { range, left: self.x, right: self.x + self.width, backwards: false }];
+        };
+        if self.len == 0 {
+            return vec![];
+        }
+        let kern = self.styles[0].1.kern;
+        let glyphs = layout.runs.iter().flat_map(|r| r.glyphs.iter()).enumerate();
+        let mut places: Vec<f32> = glyphs.map(|(i, g)| self.x + f32::from(g.position.x) + kern * i as f32).collect();
+        places.push(self.x + self.width);
+        let mut clusters = Vec::<Cluster>::with_capacity(places.len());
+        for run in &layout.runs {
+            let mut turns = run.glyphs.windows(2).map(|g| g[0].index.cmp(&g[1].index)).filter(|o| o.is_ne());
+            let first = turns.next();
+            let order = first.filter(|first| turns.all(|turn| turn == *first));
+            for glyph in run.glyphs.iter() {
+                let (left, next) = (places[clusters.len()], places[clusters.len() + 1]);
+                let backwards = order.map_or_else(
+                    || layout.run_direction_for_index(glyph.index) == Some(WritingDirection::RightToLeft),
+                    |order| order.is_gt(),
+                );
+                clusters.push(Cluster { range: glyph.index..self.len, left, right: next.max(left), backwards });
+            }
+        }
+        clusters.sort_by_key(|c| c.range.start);
+        clusters.dedup_by(|next, kept| {
+            let same = next.range.start == kept.range.start;
+            if same {
+                (kept.left, kept.right) = (kept.left.min(next.left), kept.right.max(next.right));
+            }
+            same
+        });
+        let mut end = self.start + self.len;
+        for (i, cluster) in clusters.iter_mut().enumerate().rev() {
+            let start = self.start + if i == 0 { 0 } else { cluster.range.start };
+            cluster.range = start..std::mem::replace(&mut end, start);
+        }
+        clusters
+    }
+
     fn offset(&self, index: usize) -> f32 {
         let Some(layout) = &self.layout else { return 0. };
         let kern = self.styles[0].1.kern;
@@ -672,6 +746,11 @@ pub fn loom_text_x(id: u32, line: u32, byte: u32) -> f32 {
 }
 
 #[ffi_export]
+pub fn loom_text_glyph(id: u32, line: u32, byte: u32) -> LoomTextGlyph {
+    read_line(id, line, |l| l.glyph(byte as usize))
+}
+
+#[ffi_export]
 pub fn loom_text_byte(id: u32, line: u32, x: f32) -> u32 {
     read_line(id, line, |l| l.index(finite(x)) as u32)
 }
@@ -760,6 +839,73 @@ mod tests {
         assert_eq!(line.segments[1].styles[0].1.font.weight.0, 700.);
         assert_eq!(line.width, line.segments[2].x + line.segments[2].width);
         assert_eq!(line.row, row);
+    }
+
+    fn shaped(glyphs: &[(usize, f32)], width: f32, len: usize, kern: f32) -> Line {
+        let runs = vec![gpui::ShapedRun {
+            font_id: gpui::FontId(0),
+            glyphs: gpui::ShapedGlyphs::from_vec(
+                glyphs
+                    .iter()
+                    .map(|&(index, x)| gpui::ShapedGlyph { id: gpui::GlyphId(1), position: point(px(x), px(0.)), index, is_emoji: false })
+                    .collect(),
+            ),
+        }];
+        let layout = LineLayout { font_size: px(10.), width: px(width), ascent: px(8.), descent: px(2.), runs, len };
+        let style = Style {
+            font: font("test"),
+            size: 10.,
+            color: Hsla::default(),
+            background: Hsla::default(),
+            underline: false,
+            strike: false,
+            kern,
+            attachment: None,
+        };
+        let width = width + kern * glyphs.len() as f32;
+        let segment = Segment { x: 5., width, start: 0, len, layout: Some(Arc::new(layout)), styles: vec![(len, style)] };
+        Line { row: Row { range: 0..len, cut: None }, width, segments: vec![segment], clusters: OnceCell::new() }
+    }
+
+    fn edges(line: &Line, bytes: Range<usize>) -> Vec<(f32, f32, u32, bool)> {
+        bytes.map(|b| line.glyph(b)).map(|g| (g.left, g.right, g.start, g.backwards)).collect()
+    }
+
+    #[test]
+    fn glyphs_report_their_edges_and_direction() {
+        let line = shaped(&[(0, 0.), (1, 10.), (2, 16.)], 20., 3, 1.);
+        assert_eq!(edges(&line, 0..4), [(5., 16., 0, false), (16., 23., 1, false), (23., 28., 2, false), (28., 28., 3, false)]);
+        let line = shaped(&[(4, 0.), (2, 10.), (0, 16.)], 20., 6, 0.);
+        assert_eq!(edges(&line, 0..7), [
+            (21., 25., 0, true), (21., 25., 0, true), (15., 21., 2, true), (15., 21., 2, true), (5., 15., 4, true), (5., 15., 4, true), (5., 5., 6, true),
+        ]);
+        let line = shaped(&[(0, 0.), (1, 6.), (6, 12.), (4, 18.)], 24., 8, 0.);
+        assert_eq!([0, 1, 4, 6].map(|b| line.glyph(b).backwards), [false, false, true, true]);
+    }
+
+    #[test]
+    fn a_ligature_and_a_mark_are_one_glyph() {
+        let line = shaped(&[(0, 0.), (3, 12.), (3, 20.)], 20., 6, 0.);
+        assert_eq!(edges(&line, 0..6), [
+            (5., 17., 0, false), (5., 17., 0, false), (5., 17., 0, false), (17., 25., 3, false), (17., 25., 3, false), (17., 25., 3, false),
+        ]);
+    }
+
+    #[test]
+    fn the_cut_is_the_ellipsis_and_a_trailing_space_keeps_its_width() {
+        let system = system();
+        let text = "one two three ";
+        let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
+        let shaper = Shaper { system: &system, text, spans: &spans };
+        let line = shaper.line(&Row { range: 0..text.len(), cut: Some(4..text.len()) }, &style(400., 0.));
+        let (space, dots) = (line.glyph(3), line.glyph(4));
+        assert_eq!((space.right, dots.start), (dots.left, 4));
+        assert_eq!((dots.left, dots.right), (line.segments[0].width, line.width));
+        assert!(space.left < space.right && dots.left < dots.right);
+        assert_eq!((line.glyph(6).left, line.glyph(6).right), (dots.left, dots.left));
+        let line = shaper.line(&Row { range: 0..text.len(), cut: None }, &style(400., 0.));
+        assert_eq!(line.glyph(13).left, line.width);
+        assert!(line.glyph(13).right > line.width);
     }
 
     fn colored(text: &str, changes: &[usize]) -> Vec<Span> {
