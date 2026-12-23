@@ -332,8 +332,7 @@ public final class LoomShaders {
     public static func renderImage(_ name: String, content: CGImage?, size: CGSize, scale: CGFloat, args: [Value] = [], time: Double = 0, theme: LoomTheme = .light, library: Int? = nil) -> CGImage? {
         let s = shared
         guard let device = s.device, let queue = s.queue, let pipeline = s.pipeline(name, library: library) else { return nil }
-        let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
-        guard pw > 0, ph > 0 else { return nil }
+        guard let (pw, ph) = LoomShaderUniforms.pixels(size, scale: scale) else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: pw, height: ph, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = device.loomUnifiedMemory ? .shared : .managed
@@ -344,7 +343,7 @@ public final class LoomShaders {
             input = s.makeTexture(width: pw, height: ph)
             if let data = ctx.data { input?.replace(region: MTLRegionMake2D(0, 0, pw, ph), mipmapLevel: 0, withBytes: data, bytesPerRow: ctx.bytesPerRow) }
         }
-        var uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: Float(time), args: LoomShaderState.pack(args, theme: theme))
+        var uniforms = LoomShaderUniforms.block(size: size, scale: scale, time: Float(time), arguments: LoomShaderState.pack(args, theme: theme))
         guard let buffer = queue.makeCommandBuffer() else { return nil }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
@@ -757,36 +756,12 @@ final class LoomShaderState {
     }
 
     static func pack(_ values: [Value], theme: LoomTheme, space: CGColorSpace = LoomRasterSpace.sRGB) -> [Float] {
-        var out = [Float](repeating: 0, count: 32)
-        for (i, v) in values.prefix(8).enumerated() {
-            switch v {
-            case .int, .double, .bool:
-                out[i * 4] = Float(v.asDouble ?? 0)
-            case let .list(items):
-                for (j, item) in items.prefix(4).enumerated() { out[i * 4 + j] = Float(item.asDouble ?? 0) }
-            case .string:
-                let c = theme.color(ColorRef(v), default: "clear")
-                let srgb = c.converted(to: space, intent: .defaultIntent, options: nil) ?? c
-                let comps = srgb.components ?? []
-                if comps.count >= 4 {
-                    for j in 0..<4 { out[i * 4 + j] = Float(comps[j]) }
-                } else if comps.count == 2 {
-                    out[i * 4] = Float(comps[0]); out[i * 4 + 1] = Float(comps[0]); out[i * 4 + 2] = Float(comps[0]); out[i * 4 + 3] = Float(comps[1])
-                }
-            default:
-                break
-            }
+        LoomShaderUniforms.pack(values) { value in
+            let color = theme.color(ColorRef(value), default: "clear")
+            let components = (color.converted(to: space, intent: .defaultIntent, options: nil) ?? color).components?.map { Float($0) } ?? []
+            if components.count >= 4 { return SIMD4(components[0], components[1], components[2], components[3]) }
+            return components.count == 2 ? SIMD4(components[0], components[0], components[0], components[1]) : nil
         }
-        return out
-    }
-
-    static func uniforms(size: CGSize, scale: CGFloat, time: Float, args: [Float]) -> [Float] {
-        [Float(size.width), Float(size.height), time, Float(scale)] + args + [Float(scale), Float(scale), Float((size.width * scale).rounded(.up)), Float((size.height * scale).rounded(.up))]
-    }
-
-    static func name(of v: Value) -> String {
-        if case let .record(r) = v { return r["value"]?.text ?? "" }
-        return v.text
     }
 
     func recordGPUTime(_ seconds: Double) {
@@ -800,60 +775,28 @@ final class LoomShaderState {
     var trippedKey: String { "\(library ?? 0):\(name)" }
 
     @discardableResult
-    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, pointer: LoomPointerBinding? = nil, curve: LoomCurve? = nil) -> Bool {
-        var name = ""
-        var values: [Value] = []
-        var animated = false
-        var fill = false
-        var passValue: Value?
-        var instanceValue: Value?
-        var still = false
-        var tween = false
-        var clockValue: Value = .null
-        switch v {
-        case let .string(s): name = s
-        case let .record(r):
-            name = r["value"]?.text ?? ""
-            values = r["args"]?.asList ?? []
-            animated = r["animated"]?.isTruthy ?? false
-            fill = r["fill"]?.isTruthy ?? false
-            passValue = r["passes"]
-            instanceValue = r["instances"]
-            still = r["still"]?.isTruthy ?? false
-            tween = r["animatesArgs"]?.isTruthy ?? false
-            clockValue = r["clock"] ?? .null
-        default: break
-        }
-        setClock(LoomShaderClock(clockValue))
+    func update(_ request: LoomShaderRequest, theme: LoomTheme, bounded: Bool = false, pointer: LoomPointerBinding? = nil, curve: LoomCurve? = nil) -> Bool {
+        let name = request.name, fill = request.fill, still = request.still, animated = request.animated
+        setClock(LoomShaderClock(request.clock))
         let space = fill ? LoomRasterSpace.sRGB : displaySpace
-        if let passValue, passValue != .null {
-            guard var list = LoomShaderPass.list(passValue, trusted: !bounded, theme: theme, space: space) else { return false }
+        if let requested = request.passes {
+            guard var list = LoomShaderPass.list(requested, trusted: !bounded, theme: theme, space: space) else { return false }
             if let pointer, pointer.shaderArgument != nil { _ = LoomShaderPass.inject(pointer.argument, into: &list) }
             setPasses(list, curve: curve)
         } else if !passes.isEmpty {
             setPasses([], curve: nil)
         }
-        if let instanceValue, instanceValue != .null {
-            guard fill, let list = LoomShaderInstance.list(instanceValue, limit: bounded ? LoomShaderCode.maxInstances : LoomShaderCode.maxAppInstances) else { return false }
+        if let requested = request.instances {
+            guard fill, let list = LoomShaderInstance.list(requested, limit: bounded ? LoomShaderCode.maxInstances : LoomShaderCode.maxAppInstances) else { return false }
             setInstances(list, curve: curve)
         } else if instances != nil {
             setInstances(nil, curve: nil)
         }
-        var packed = LoomShaderState.pack(values, theme: theme, space: space)
-        if bounded {
-            let m = LoomShaderCode.maxUntrustedArgument
-            packed = packed.map { $0.isFinite ? max(-m, min(m, $0)) : 0 }
-        }
-        if let pointer, let index = pointer.shaderArgument {
-            let offset = index * 4
-            let argument = pointer.argument
-            packed[offset] = argument.x
-            packed[offset + 1] = argument.y
-            packed[offset + 2] = argument.z
-            packed[offset + 3] = argument.w
-        }
+        var packed = LoomShaderState.pack(request.arguments, theme: theme, space: space)
+        if bounded { packed = LoomShaderUniforms.bounded(packed) }
+        if let pointer, let slot = pointer.shaderArgument { LoomShaderUniforms.set(pointer.argument, slot: slot, in: &packed) }
         if name != self.name || packed != args || fill != self.fill {
-            if tween, let curve, draws > 0, name == self.name, fill == self.fill {
+            if request.tweensArguments, let curve, draws > 0, name == self.name, fill == self.fill {
                 argStart = shownArgs
                 argCurve = curve
                 argElapsed = 0
@@ -1001,9 +944,8 @@ final class LoomShaderState {
             return
         }
         let scale = owner.contentsScale
-        let pw = Int((owner.bounds.width * scale).rounded(.up)), ph = Int((owner.bounds.height * scale).rounded(.up))
         let shaders = LoomShaders.shared
-        guard pw > 0, ph > 0, pw <= 8192, ph <= 8192, let queue = shaders.queue else {
+        guard let (pw, ph) = LoomShaderUniforms.pixels(owner.bounds.size, scale: scale), pw <= 8192, ph <= 8192, let queue = shaders.queue else {
             texture = nil
             renderer = nil
             return
@@ -1101,8 +1043,7 @@ final class LoomShaderState {
         }
         let scale = owner.contentsScale
         let size = owner.bounds.size
-        let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
-        guard pw > 0, ph > 0 else { return }
+        guard let (pw, ph) = LoomShaderUniforms.pixels(size, scale: scale) else { return }
         if !fill && texture == nil {
             needsCapture = true
             LoomShaders.scheduleCaptures()
@@ -1134,7 +1075,7 @@ final class LoomShaderState {
             steps = resolved
             builtins = b
         }
-        let uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: still && !continuous ? 0 : Float(shaderTime.truncatingRemainder(dividingBy: 3600)), args: argCurve == nil ? args : shownArgs)
+        let uniforms = LoomShaderUniforms.block(size: size, scale: scale, time: still && !continuous ? 0 : LoomShaderUniforms.seconds(shaderTime), arguments: argCurve == nil ? args : shownArgs)
         let fragmentTexture = fill ? s.placeholder : (texture ?? s.placeholder)
         let ownContent = fill ? nil : texture
         let time = uniforms[2]
@@ -1229,8 +1170,7 @@ final class LoomShaderState {
         }
         let scale = owner.contentsScale
         let size = owner.bounds.size
-        let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
-        guard pw > 0, ph > 0 else { return }
+        guard let (pw, ph) = LoomShaderUniforms.pixels(size, scale: scale) else { return }
         guard let captured = LoomSoftwarePasses.capture(source, width: pw, height: ph, scale: scale) else {
             owner.endShading()
             return
@@ -1386,13 +1326,9 @@ final class LoomShaderState {
     }
 
     func setPointerArgument(_ index: Int, _ value: SIMD4<Float>) {
-        let offset = index * 4
         let passesChanged = !passes.isEmpty && LoomShaderPass.inject(value, into: &passes)
-        guard passesChanged || args[offset] != value.x || args[offset + 1] != value.y || args[offset + 2] != value.z || args[offset + 3] != value.w else { return }
-        args[offset] = value.x
-        args[offset + 1] = value.y
-        args[offset + 2] = value.z
-        args[offset + 3] = value.w
+        guard passesChanged || LoomShaderUniforms.value(slot: index, of: args) != value else { return }
+        LoomShaderUniforms.set(value, slot: index, in: &args)
         dynamic = true
         needsDraw = true
         if !animated { refresh() }
@@ -1751,20 +1687,14 @@ extension Renderer {
             if l.shader != nil { l.endShading() }
             return
         }
-        let name = LoomShaderState.name(of: v)
+        let request = LoomShaderRequest(v), name = request.name
         let trusted = trust == .app
         let library = trusted ? shaderLibrary : nil
-        let requested = LoomSurfaceValues.field(v, "textures")
-        let textures = requested.flatMap(LoomShaderTextureSpec.list)
-        if requested != nil && (!trusted || textures == nil) {
-            l.endShading()
-            return
-        }
+        let textures = request.textures.flatMap(LoomShaderTextureSpec.list)
         let software = LoomShaders.softwarePasses && LoomSoftwarePasses.accepts(v, name: name)
-        guard v != .null, !(l is ScrollLayer), !nativeKinds.contains(e.kind),
-              trusted || LoomShaderCode.curated.contains(name),
+        guard request.isAllowed(trusted: trusted), (textures == nil) == (request.textures == nil), !(l is ScrollLayer), !nativeKinds.contains(e.kind),
               software || LoomShaders.isAvailable && !LoomShaders.shared.tripped.contains("\(library ?? 0):\(name)")
-                && (LoomSurfaceValues.field(v, "instances") != nil ? LoomShaders.shared.instancePipeline(name, library: library) : LoomShaders.shared.pipeline(name, library: library)) != nil else {
+                && (request.namesInstances ? LoomShaders.shared.instancePipeline(name, library: library) : LoomShaders.shared.pipeline(name, library: library)) != nil else {
             if l.shader != nil { l.endShading() }
             return
         }
@@ -1781,7 +1711,7 @@ extension Renderer {
         if let textures, s.inputs?.specs != textures {
             s.inputs = LoomShaderTextures(textures, renderer: self, state: s)
             s.invalidateInputs()
-        } else if requested == nil, s.inputs != nil {
+        } else if textures == nil, s.inputs != nil {
             s.inputs = nil
             s.invalidateInputs()
         }
@@ -1789,7 +1719,7 @@ extension Renderer {
         s.host = hostView as? LoomView
         s.hostRenderer = self
         let curve = l.animating && !CATransaction.disableActions() ? l.curve : nil
-        if !s.update(v, theme: theme, bounded: !trusted, pointer: l.surface?.pointer, curve: curve) { l.endShading() }
+        if !s.update(request, theme: theme, bounded: !trusted, pointer: l.surface?.pointer, curve: curve) { l.endShading() }
     }
 }
 

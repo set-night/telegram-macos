@@ -54,7 +54,7 @@ final class ShaderTextureTests: XCTestCase {
         let queue = try XCTUnwrap(LoomShaders.shared.queue)
         let pipeline = try XCTUnwrap(LoomShaders.shared.pipeline("mixInputs", library: shader.library))
         let target = try XCTUnwrap(LoomShaders.shared.makeTexture(width: 4, height: 4, renderTarget: true))
-        let uniforms = LoomShaderState.uniforms(size: CGSize(width: 4, height: 4), scale: 1, time: 0, args: shader.args)
+        let uniforms = LoomShaderUniforms.block(size: CGSize(width: 4, height: 4), scale: 1, time: 0, arguments: shader.args)
         func pixels() throws -> [UInt8] {
             let buffer = try XCTUnwrap(LoomShaderState.encode(queue: queue, pipeline: pipeline, target: target, uniforms: uniforms, texture: nil, inputs: shader.inputs?.bindings ?? []))
             if target.storageMode == .managed {
@@ -139,7 +139,7 @@ final class ShaderTextureTests: XCTestCase {
             let target = try XCTUnwrap(LoomShaders.shared.makeTexture(width: 4, height: 4, renderTarget: true))
             var args = [Float](repeating: 0, count: 32)
             args[0] = 3
-            let uniforms = LoomShaderState.uniforms(size: CGSize(width: 4, height: 4), scale: 1, time: 0, args: args)
+            let uniforms = LoomShaderUniforms.block(size: CGSize(width: 4, height: 4), scale: 1, time: 0, arguments: args)
             let buffer = try XCTUnwrap(LoomShaderState.encode(queue: queue, pipeline: pipeline, target: target, uniforms: uniforms, texture: nil, inputs: shader.inputs?.bindings ?? []))
             if target.storageMode == .managed {
                 let blit = try XCTUnwrap(buffer.makeBlitCommandEncoder())
