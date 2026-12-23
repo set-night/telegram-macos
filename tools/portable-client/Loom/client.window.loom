@@ -14,6 +14,7 @@ state quote = nil
 state forwarding = ""
 state searching = false
 state search = ""
+state finding = false
 state settings = false
 state page = nil
 state modal = nil
@@ -38,6 +39,30 @@ func leaveSearch() {
     searching = false
     search = ""
     emit("searchClosed")
+}
+
+on escape() {
+    if menu != nil {
+        emit("menuClosed")
+    } else if dialog != nil {
+        emit("answered", "cancel")
+    } else if modal != nil {
+        emit("modalClosed")
+    } else if searching && finding {
+        leaveSearch()
+    } else if page != nil {
+        emit("pageClosed")
+    } else if quote != nil && chat != nil {
+        emit("quoteClosed")
+    } else if forwarding != "" {
+        emit("forwardClosed")
+    } else if searching {
+        leaveSearch()
+    } else if settings {
+        emit("settingsClosed")
+    } else {
+        emit("escapeUnused")
+    }
 }
 
 component QuoteLine(title, text, icon) {
@@ -86,6 +111,7 @@ ZStack(alignment: .topLeading) {
                     }
                     SearchInput(text: $search).fillWidth().id("search")
                         .onFocus {
+                            finding = focused
                             if focused {
                                 searching = true
                                 emit("search", search)
