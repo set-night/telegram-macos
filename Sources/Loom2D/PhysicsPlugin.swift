@@ -1591,6 +1591,33 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     }
 }
 
+final class LoomGameLayer: CALayer {
+    convenience init(still keys: [String]) {
+        self.init()
+        actions = Dictionary(uniqueKeysWithValues: keys.map { ($0, NSNull()) })
+    }
+
+    static func pixels(still keys: [String]) -> LoomGameLayer {
+        let layer = LoomGameLayer(still: keys)
+        layer.magnificationFilter = .nearest
+        layer.minificationFilter = .nearest
+        layer.contentsGravity = .resize
+        return layer
+    }
+
+    func mirror(_ flips: Bool) { transform = flips ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity }
+}
+
+extension CALayer {
+    func showCamera(offset: CGPoint, zoom: CGFloat) {
+        sublayerTransform = CATransform3DConcat(CATransform3DMakeScale(zoom, zoom, 1), CATransform3DMakeTranslation(offset.x, offset.y, 0))
+    }
+}
+
+extension Element {
+    var gameHost: CALayer? { renderObject as? CALayer }
+}
+
 extension LoomPhysicsPlugin {
     // MARK: joints
 
