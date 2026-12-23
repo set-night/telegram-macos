@@ -1206,7 +1206,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard button == 0 else { return loom_host_redraw() }
         if let e = drag, e.kind == .colorPicker {
             drag = nil
-            return change(e, .string(ColorPicker.of(e).hex))
+            if let color = ColorPicker.of(e).release() { change(e, .string(color)) }
+            return
         }
         if let e = drag, e.kind == .stepSlider { settle(e) }
         offerSelection()
