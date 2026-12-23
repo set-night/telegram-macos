@@ -866,6 +866,8 @@ final class Painter {
         if let roll = shown.roll {
             c.backgrounds(of: placed)
             for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
+        } else if let morph = shown.morph {
+            c.letters(morph.letters(at: time))
         } else if let swap = shown.swap {
             for (old, pose) in swap.leaving(at: time) {
                 draw(old.placed, e, c.moved(Double(old.origin.x - shown.frame.minX), Double(old.origin.y - shown.frame.minY) + pose.offset * Double(e.frame.height), opacity: pose.opacity))

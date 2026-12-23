@@ -65,7 +65,7 @@ final class ContentTransitionTests: XCTestCase {
     }
 
     func testTextFadesFromTheShownTextWhenInterrupted() throws {
-        let stage = try Stage("state text = \"one\"\nVStack { Text(text).contentTransition(\"textMorph\") }")
+        let stage = try Stage("state text = \"one\"\nVStack { Text(text).contentTransition(\"fade\") }")
         XCTAssertNil(stage.paint(at: 0))
         stage.set("text", "two")
         XCTAssertNotNil(stage.paint(at: 1))

@@ -1,17 +1,17 @@
 import Foundation
 
-enum TextMorphDiff {
+public enum TextMorphDiff {
     static let tokenCells = 40_000
     static let graphemeSpan = 48
     private static let maxBoundaryExpand = 16
 
-    struct Grapheme {
-        let location: Int
-        let text: String
-        let kind: Kind
+    public struct Grapheme {
+        public let location: Int
+        public let text: String
+        public let kind: Kind
     }
 
-    enum Kind {
+    public enum Kind {
         case word, space, mark
     }
 
@@ -21,13 +21,13 @@ enum TextMorphDiff {
         let text: String
     }
 
-    struct Window {
-        let a: NSRange
-        let b: NSRange
-        var delta: Int { b.length - a.length }
+    public struct Window {
+        public let a: NSRange
+        public let b: NSRange
+        public var delta: Int { b.length - a.length }
     }
 
-    static func graphemes(_ s: NSString) -> [Grapheme] {
+    public static func graphemes(_ s: NSString) -> [Grapheme] {
         graphemes(s, in: NSRange(location: 0, length: s.length))
     }
 
@@ -42,14 +42,14 @@ enum TextMorphDiff {
         return out
     }
 
-    static func kind(_ g: String) -> Kind {
+    public static func kind(_ g: String) -> Kind {
         guard let u = g.unicodeScalars.first else { return .space }
         if CharacterSet.whitespacesAndNewlines.contains(u) { return .space }
         if CharacterSet.alphanumerics.contains(u) { return .word }
         return .mark
     }
 
-    static func isSpaceUnit(_ s: NSString, at index: Int) -> Bool {
+    public static func isSpaceUnit(_ s: NSString, at index: Int) -> Bool {
         let c = s.character(at: index)
         if c < 0x80 {
             return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0B || c == 0x0C
@@ -86,7 +86,7 @@ enum TextMorphDiff {
         (48...57).contains(c) || (65...90).contains(c) || (97...122).contains(c)
     }
 
-    static func window(_ a: NSString, _ b: NSString, expandToSpace: Bool = false) -> Window {
+    public static func window(_ a: NSString, _ b: NSString, expandToSpace: Bool = false) -> Window {
         let lenA = a.length, lenB = b.length
         let minLen = min(lenA, lenB)
         let chunk = min(256, minLen)
@@ -257,7 +257,7 @@ enum TextMorphDiff {
         return out
     }
 
-    static func pairs(in a: NSString, _ b: NSString, rangeA: NSRange, rangeB: NSRange, into result: inout [Int: Int]) {
+    public static func pairs(in a: NSString, _ b: NSString, rangeA: NSRange, rangeB: NSRange, into result: inout [Int: Int]) {
         guard rangeA.length > 0, rangeB.length > 0 else { return }
         let ga = graphemes(a, in: rangeA), gb = graphemes(b, in: rangeB)
         let ta = tokens(ga), tb = tokens(gb)
@@ -307,7 +307,7 @@ enum TextMorphDiff {
         }
     }
 
-    static func pairs(_ a: NSString, _ b: NSString) -> [Int: Int] {
+    public static func pairs(_ a: NSString, _ b: NSString) -> [Int: Int] {
         let w = window(a, b, expandToSpace: false)
         var result: [Int: Int] = [:]
         result.reserveCapacity(min(a.length, b.length))

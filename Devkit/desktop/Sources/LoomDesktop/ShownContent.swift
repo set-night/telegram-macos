@@ -20,6 +20,7 @@ final class ShownContent {
     private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, origin: CGPoint)>?
     private(set) var fade: LoomContentSwap<Face>?
     private(set) var roll: LoomCounterRoll?
+    private(set) var morph: TextMorph?
     private var carried = CGPoint.zero
 
     init(_ e: Element) { link = e.link }
@@ -41,6 +42,7 @@ final class ShownContent {
         text = shown
         if !follows || swap?.isRunning(at: time) == false { swap = nil }
         if !follows || roll?.isRunning(at: time) == false { roll = nil }
+        if !follows || morph?.isRunning(at: time) == false { morph = nil }
         if swap == nil, roll == nil {
             carried = .zero
         } else if moves, let before {
@@ -48,6 +50,7 @@ final class ShownContent {
             carried.y += shown.frame.minY - before.frame.minY
         }
         guard follows, let old, old.placed.block !== next.block else { return false }
+        if morphs(from: old, to: shown, s, reducesMotion: reducesMotion, at: time) { return true }
         if s.counter.isEmpty {
             guard let transition = LoomContentTransition.text(s.contentTransition, from: old.placed.string, to: next.string, reducesMotion: reducesMotion) else { return true }
             var swap = swap ?? LoomContentSwap()
@@ -65,6 +68,24 @@ final class ShownContent {
             roll.change(to: to, reversed: s.counterReversed, at: time)
             self.roll = roll
         }
+        return true
+    }
+
+    private func morphs(from old: Text, to shown: Text, _ s: ElementStyle, reducesMotion: Bool, at time: Double) -> Bool {
+        var running = morph
+        morph = nil
+        guard s.counter.isEmpty, !reducesMotion, swap == nil else { return false }
+        if old.placed.string == shown.placed.string {
+            guard running != nil, let letters = shown.placed.letters, running?.replace(shown.placed, letters) == true else { return false }
+            morph = running
+            return true
+        }
+        guard s.contentTransition == "textMorph" else { return false }
+        let curve = s.animation > 0 ? s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0) : nil
+        let shift = CGPoint(x: old.frame.minX - shown.frame.minX, y: old.frame.minY - shown.frame.minY)
+        var next = running ?? TextMorph()
+        guard next.change(from: old.placed, to: shown.placed, shift: shift, curve: curve, at: time) else { return false }
+        morph = next
         return true
     }
 
