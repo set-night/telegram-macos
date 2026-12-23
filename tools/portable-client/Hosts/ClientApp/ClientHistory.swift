@@ -61,6 +61,7 @@ final class ClientHistory {
     var isLoading: Bool { loading }
     var count: Int { rows.count }
     private var goal: Goal? = .unread
+    private var mark: (key: Int, start: Double)?
     private var typing: ClientTimer?
 
     init(_ app: ClientApp, account: Account, peerId: PeerId, media: ClientMedia, avatars: ClientAvatars, delegate: ClientHistoryDelegate) throws {
@@ -273,6 +274,7 @@ final class ClientHistory {
 
     private static let unreadKey = 4_999_999_999
     private static let away: CGFloat = 60
+    private static let shining = 1.0
 
     private lazy var list = screen.scroller
 
@@ -293,6 +295,7 @@ final class ClientHistory {
         }
         let moved = pursue(list)
         look(list)
+        shine()
         place(away: later != nil || list.maxScrollOffset - list.scrollOffset.y > Self.away)
         return moved
     }
@@ -330,8 +333,21 @@ final class ClientHistory {
                 return false
             }
             self.goal = nil
+            mark = (key, ProcessInfo.processInfo.systemUptime)
             return place(key, 0.5)
         }
+    }
+
+    private func shine() {
+        guard let mark else { return }
+        let share = (ProcessInfo.processInfo.systemUptime - mark.start) / Self.shining
+        if share >= 1 { self.mark = nil }
+        screen.show(["ix": share >= 1 ? [:] : .record(LoomRecord([String(mark.key): ["dx": 0, "dd": 0, "mh": .string("palette.focusAnimationColor@\(Self.glow(share))")]]))])
+    }
+
+    static func glow(_ share: Double) -> Double {
+        let part = 1 - abs(2 * min(max(share, 0), 1) - 1)
+        return (part * (1.4 - 0.4 * part) * 0.32 * 1000).rounded() / 1000
     }
 
     private func look(_ list: Element) {
