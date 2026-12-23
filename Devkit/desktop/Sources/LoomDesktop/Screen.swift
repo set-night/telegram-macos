@@ -7,6 +7,14 @@ import LoomAudio
 #endif
 
 final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+    struct Fixture {
+        let document: Document
+        let scenario: Scenario
+        let libraries: (LoomLibraries) -> LoomLibraries
+        let prepare: (LoomRuntime) -> Void
+    }
+
+    private var fixture: Fixture?
     private lazy var session = open()
     private let scrollActions = ScrollActions()
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
@@ -120,23 +128,28 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     var runtime: LoomRuntime { session.runtime }
 
-    init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
+    static func compile(_ url: URL, prelude: Prelude) throws -> Document {
+        let source = try String(contentsOf: url, encoding: .utf8)
+        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        let folder = file.deletingLastPathComponent()
+        return try LoomCompiler.compile(source, prelude: prelude.text.isEmpty ? nil : prelude.text, libraries: prelude.libraries,
+                                        resources: LoomSVG.fileResolver(base: folder), modules: LoomScreenBuild.moduleFiles(root: LoomScreenBuild.moduleRoot(from: folder)), sourceID: file.path)
+    }
+
+    init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil, fixture: Fixture? = nil) throws {
         guard let screenURL = options.screen else { throw Failure(Options.usage) }
         let prelude = try Prelude.cached(options.prelude)
-        let scenario = try Scenario(options.mock, name: options.scenario)
+        self.fixture = fixture
+        let scenario = try fixture?.scenario ?? Scenario(options.mock, name: options.scenario)
         chosenTheme = { try Self.palette(options, mockTheme: scenario.theme) }
         theme = try Self.palette(options, mockTheme: scenario.theme)
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
-        let source = try String(contentsOf: screenURL, encoding: .utf8)
-        let file = screenURL.standardizedFileURL.resolvingSymlinksInPath()
-        let folder = file.deletingLastPathComponent()
         do {
-            document = try LoomCompiler.compile(source, prelude: prelude.text.isEmpty ? nil : prelude.text, libraries: prelude.libraries,
-                                                resources: LoomSVG.fileResolver(base: folder), modules: LoomScreenBuild.moduleFiles(root: LoomScreenBuild.moduleRoot(from: folder)), sourceID: file.path)
+            document = try fixture?.document ?? Self.compile(screenURL, prelude: prelude)
         } catch let error as CompileError {
-            throw Failure("\(error.file ?? file.path):\(error.line):\(error.column): \(error.message)")
+            throw Failure("\(error.file ?? screenURL.standardizedFileURL.resolvingSymlinksInPath().path):\(error.line):\(error.column): \(error.message)")
         }
         clock = Clock()
         tooltips = Tooltips(clock)
@@ -147,7 +160,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         environment.sizes = { images.size($0) }
         images.prepare(document.constantImageNames)
         state = scenario.state.merging(extra) { $1 }
-        libraries = (host ?? mock).libraries(prelude.libraries, for: document)
+        libraries = fixture == nil ? (host ?? mock).libraries(prelude.libraries, for: document) : prelude.libraries
         rightToLeft = scenario.rightToLeft
         updates = scenario.update
         shade = options.background ?? document.meta["background"]?.asString
@@ -223,10 +236,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
         let installed = scrollActions.install(in: libraries, for: document)
-        let made = LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
+        let made = LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment, libraries: fixture?.libraries(installed) ?? installed, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
+        fixture?.prepare(made.runtime)
         made.runtime.delegate = self
         SystemDisplay.adopt(made.runtime, given: state)
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
@@ -1171,7 +1185,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.style.tapOnPress, painter.pressed === e { activate(e, local, p, modifiers) }
     }
 
-    var reducesMotion: Bool { runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
+    var reducesMotion: Bool { fixture != nil || runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
 
     func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
         let linkOnPress = pressedLink, dragged = travel?.isDrag == true
@@ -1343,7 +1357,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return runtime.slots[Int(slot)].asDouble ?? 0
     }
 
-    private func pick(_ e: Element, _ index: Int) {
+    func pick(_ e: Element, _ index: Int) {
         if Double(index) != currentValue(e.style).rounded(.towardZero) { change(e, .int(index)) }
         if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
     }
@@ -1616,7 +1630,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         showMenu(e, action, local, p)
     }
 
-    private func showMenu(_ e: Element, _ action: Int32, _ local: CGPoint, _ p: CGPoint) {
+    func showMenu(_ e: Element, _ action: Int32, _ local: CGPoint, _ p: CGPoint) {
         var arguments: [Value] = []
         if e.style.menuPoint {
             let segment = e.kind == .segments ? painter.segmentFrames(of: e).firstIndex { local.x >= $0.minX && local.x < $0.maxX } : nil
@@ -2871,6 +2885,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             stops = tabStops(keeping: current)
         }
         guard let next = LoomFocusTraversal.next(in: stops, after: current, forward: !back) else { return }
+        focusControl(next)
+        if !fieldsOnly, let field = painter.field, let e = field.element, !KeyEntry.holds(e) { edited(field) { $0.select(0..<$0.length) } }
+    }
+
+    func focusControl(_ next: Element) {
         if next.kind == .timePicker {
             focus(next, field: 0)
         } else if Field.takes(next) {
@@ -2881,7 +2900,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             loom_host_redraw()
         }
         unrevealed = next
-        if !fieldsOnly, let field = painter.field, let e = field.element, !KeyEntry.holds(e) { edited(field) { $0.select(0..<$0.length) } }
     }
 
     func accessNodes() -> [Access.Node] {
