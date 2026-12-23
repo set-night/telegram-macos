@@ -291,8 +291,8 @@ final class ClientAppTests: XCTestCase {
         return (app, window, main, try XCTUnwrap(main.chats).ids)
     }
 
-    private func choose(_ action: String, _ main: ClientMain, _ window: Screen) throws {
-        let peer = try XCTUnwrap(main.history?.peerId), id = MessageId(peerId: peer, namespace: Namespaces.Message.Cloud, id: 303)
+    private func choose(_ action: String, _ main: ClientMain, _ window: Screen, number: Int32 = 303) throws {
+        let peer = try XCTUnwrap(main.history?.peerId), id = MessageId(peerId: peer, namespace: Namespaces.Message.Cloud, id: number)
         wait(window) { main.history?.message(id) != nil }
         let history = try XCTUnwrap(main.history)
         main.history(history, menu: try XCTUnwrap(history.message(id)))
@@ -402,6 +402,22 @@ final class ClientAppTests: XCTestCase {
         wait(window) { marks().isEmpty }
         XCTAssertTrue(marks().isEmpty)
         XCTAssertEqual([0, 0.5, 1].map(ClientHistory.glow), [0, 0.32, 0])
+        withExtendedLifetime(app) {}
+    }
+
+    func testMarksTypedInTheFieldKeepTheFormattingOfAnEditedMessage() throws {
+        let (app, window, main, chats) = try opened(), id = MessageId(peerId: chats[1], namespace: Namespaces.Message.Cloud, id: 204)
+        main.open(chats[1])
+        try choose("Message.Context.Edit", main, window, number: 204)
+        wait(window) { window.focus(on: "draft") && window.value("draft").asString?.isEmpty == false }
+        XCTAssertEqual(main.drafts[chats[1]]?.edit?.id, id)
+        window.key("up", modifiers: 16)
+        window.type("**")
+        for _ in 0 ..< 4 { window.key("right", modifiers: 0) }
+        window.type("**")
+        let draft = try XCTUnwrap(main.drafts[chats[1]]), sent = draft.outgoing(draft.text), made = ClientMarkup(sent.text, sent.entities)
+        XCTAssertEqual(made.text, "They do. Same line of code:\nlet radius = 14")
+        XCTAssertEqual(made.entities, [MessageTextEntity(range: 0 ..< 4, type: .Bold), MessageTextEntity(range: 28 ..< 43, type: .Pre(language: "swift"))])
         withExtendedLifetime(app) {}
     }
 

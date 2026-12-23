@@ -36,6 +36,25 @@ final class ClientDraftTests: XCTestCase {
         XCTAssertEqual(sent.entities, [MessageTextEntity(range: 3 ..< 7, type: .Bold)])
     }
 
+    func testMarksTypedIntoAnEditedMessageKeepItsLink() {
+        let link = MessageTextEntityType.TextUrl(url: "https://example.com")
+        func typed(_ steps: [(Int, String)], _ text: String) -> ClientMarkup {
+            var draft = ClientMain.Draft()
+            draft.change(first, preview: "", text, [MessageTextEntity(range: 6 ..< 10, type: link)])
+            for (place, added) in steps {
+                for (offset, letter) in added.enumerated() { draft.text.insert(letter, at: draft.text.index(draft.text.startIndex, offsetBy: place + offset)) }
+            }
+            let sent = draft.outgoing(draft.text)
+            return ClientMarkup(sent.text, sent.entities)
+        }
+        let whole = typed([(0, "**"), (12, "**")], "Hello Mira")
+        XCTAssertEqual(whole.text, "Hello Mira")
+        XCTAssertEqual(whole.entities, [MessageTextEntity(range: 0 ..< 10, type: .Bold), MessageTextEntity(range: 6 ..< 10, type: link)])
+        let parts = typed([(0, "**"), (7, "**"), (19, "**"), (24, "**")], "Hello Mira and Ada")
+        XCTAssertEqual(parts.text, "Hello Mira and Ada")
+        XCTAssertEqual(parts.entities, [MessageTextEntity(range: 0 ..< 5, type: .Bold), MessageTextEntity(range: 6 ..< 10, type: link), MessageTextEntity(range: 15 ..< 18, type: .Bold)])
+    }
+
     func testPendingForwardIsSuspendedWhileEditing() {
         var draft = ClientMain.Draft()
         draft.forward = [first]
