@@ -1,0 +1,60 @@
+name: Programs
+on:
+  push:
+    branches: ['ci/loom-linux-c2-programs*']
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: c2-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+      - name: Libraries
+        run: |
+          set -eu
+          while read -r name rev; do
+            git checkout -q "$rev" -- Devkit/gpui Devkit/media
+            (cd Devkit/gpui && cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-soname,libloom_gpui.so")
+            mkdir -p "out/$name"
+            cp Devkit/gpui/target/release/libloom_gpui.so "out/$name/"
+          done < .github/revs
+          git checkout -q "$GITHUB_SHA" -- Devkit/gpui Devkit/media
+          sha256sum out/*/*
+      - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: 6.2.3
+      - name: Programs
+        run: |
+          set -eu
+          while read -r name rev; do
+            git worktree add --detach "/tmp/$name" "$rev"
+            python3 .github/bench.patch.py "/tmp/$name"
+            f=Devkit/desktop/Sources/LoomDesktop/Painter.swift; (cd "/tmp/$name"; perl -0pi -e 's/let height = height \?\? min\(rect\.width, rect\.height \* 1\.25\)(\n\s*image\(e, face\(e, name\), c, CGRect\(x: x \+ rect\.minX, y: y \+ rect\.midY - )height( \/ 2, width: rect\.width, height: )height\)/let side = height ?? min(rect.width, rect.height * 1.25)$1side$2side)/' $f; git diff --stat -- $f)
+            export LOOM_HOST_LIBRARY="$GITHUB_WORKSPACE/out/$name"
+            (cd "/tmp/$name/Devkit/desktop" && swift build -c release --static-swift-stdlib --product LoomDesktop -Xswiftc -g)
+            products=$(cd "/tmp/$name/Devkit/desktop" && swift build -c release --static-swift-stdlib --show-bin-path)
+            mkdir -p "programs/$name"
+            cp "$products/LoomDesktop" "$LOOM_HOST_LIBRARY/libloom_gpui.so" "programs/$name/"
+            cp -R "$products"/Loom_*.resources "programs/$name/" 2>/dev/null || cp -R "$products"/Loom_*.bundle "programs/$name/"
+            strip --strip-debug "programs/$name/LoomDesktop"
+            rm -rf "/tmp/$name/Devkit/desktop/.build"
+          done < .github/revs
+          cp .github/revs programs/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs
+          path: programs
+          retention-days: 3
