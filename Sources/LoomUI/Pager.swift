@@ -1,7 +1,17 @@
 import AppKit
 import LoomCore
 
+extension NSEvent.Phase: LoomPagingPhase {}
+
+extension NSEvent: LoomPagingInput {
+    var pagingScrollInverted: Bool { LoomView.isScrollInverted }
+}
+
 extension LoomView {
+    public static var scrollInverted: () -> Bool = { System.isScrollInverted }
+
+    public static var isScrollInverted: Bool { scrollInverted() }
+
     func pager(at p: CGPoint) -> Element? {
         hit(runtime.root, p, { $0.isPager && $0.pageCount > 1 })?.0
     }
@@ -43,20 +53,19 @@ extension LoomView {
         guard runtime.hasPagers else { return false }
         if event.phase.contains(.began) || event.phase.contains(.mayBegin) { pagerTarget = pager(at: p) }
         let target = pagerTarget
-        let sign: CGFloat = target?.rightToLeft == true ? -1 : 1
-        let (consumed, step) = paging.handle(event) { delta in
+        let (consumed, step) = paging.handle(event, rightToLeft: target?.rightToLeft == true) { delta in
             guard let e = target else { return false }
-            return canBeginPaging(e, towards: delta * sign, at: p)
+            return canBeginPaging(e, towards: delta, at: p)
         }
         guard let e = target else { return consumed }
         switch step {
         case .none: break
         case let .begin(delta):
             catchPagerSettle(e)
-            trackPager(e, delta * sign)
-        case let .track(delta): trackPager(e, delta * sign)
+            trackPager(e, delta)
+        case let .track(delta): trackPager(e, delta)
         case .cancel: settlePager(e, to: e.selectedPage)
-        case let .release(velocity): settlePager(e, to: LoomPaging.target(selected: e.selectedPage, offset: e.pagerOffset, width: pageWidth(e), velocity: velocity * sign))
+        case let .release(velocity): settlePager(e, to: LoomPaging.target(selected: e.selectedPage, offset: e.pagerOffset, width: pageWidth(e), velocity: velocity))
         }
         return consumed
     }
@@ -138,7 +147,7 @@ extension LoomView {
         e.pagerOffset = offset
         e.scrollOffset.x = LayoutEngine.pagerScroll(e, page: selected, offset: e.pagerOffset, width: width)
         applyScroll(e)
-        firePage(e, position: CGFloat(selected) - e.pagerOffset / width, animated: false)
+        firePage(e, position: LoomPaging.position(selected: selected, offset: e.pagerOffset, width: width), animated: false)
     }
 
     func layOutHeldChanges() {

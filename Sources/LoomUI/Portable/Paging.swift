@@ -1,9 +1,20 @@
-import AppKit
+import Foundation
 
-extension LoomView {
-    public static var scrollInverted: () -> Bool = { System.isScrollInverted }
+protocol LoomPagingPhase: OptionSet where Element == Self {
+    static var mayBegin: Self { get }
+    static var began: Self { get }
+    static var ended: Self { get }
+    static var cancelled: Self { get }
+}
 
-    public static var isScrollInverted: Bool { scrollInverted() }
+protocol LoomPagingInput {
+    associatedtype Phase: LoomPagingPhase
+    var phase: Phase { get }
+    var momentumPhase: Phase { get }
+    var scrollingDeltaX: CGFloat { get }
+    var scrollingDeltaY: CGFloat { get }
+    var timestamp: TimeInterval { get }
+    var pagingScrollInverted: Bool { get }
 }
 
 struct LoomPaging {
@@ -23,7 +34,7 @@ struct LoomPaging {
         var samples: [(timestamp: TimeInterval, delta: CGFloat)] = []
     }
 
-    static let settleDuration: CFTimeInterval = 0.4
+    static let settleDuration: TimeInterval = 0.4
     static let velocityWindow: TimeInterval = 0.1
     static let switchVelocity: CGFloat = 180
     static let switchFraction: CGFloat = 0.35
@@ -38,11 +49,11 @@ struct LoomPaging {
         swallowsMomentum = false
     }
 
-    static func fingerDelta(_ event: NSEvent) -> CGFloat {
-        LoomView.isScrollInverted ? event.scrollingDeltaX : -event.scrollingDeltaX
+    static func fingerDelta(_ event: some LoomPagingInput) -> CGFloat {
+        event.pagingScrollInverted ? event.scrollingDeltaX : -event.scrollingDeltaX
     }
 
-    mutating func handle(_ event: NSEvent, canBegin: (CGFloat) -> Bool) -> (consumed: Bool, step: Step) {
+    mutating func handle(_ event: some LoomPagingInput, rightToLeft: Bool, canBegin: (CGFloat) -> Bool) -> (consumed: Bool, step: Step) {
         if !event.momentumPhase.isEmpty {
             guard swallowsMomentum else { return (false, .none) }
             if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) { swallowsMomentum = false }
@@ -56,6 +67,7 @@ struct LoomPaging {
         }
         guard let axis = gesture?.axis else { return (false, .none) }
         let isEnd = phase.contains(.ended) || phase.contains(.cancelled)
+        let sign: CGFloat = rightToLeft ? -1 : 1
         switch axis {
         case .undecided:
             if isEnd {
@@ -68,10 +80,10 @@ struct LoomPaging {
                 return (false, .none)
             }
             let delta = LoomPaging.fingerDelta(event)
-            if abs(dx) > abs(dy), canBegin(delta) {
+            if abs(dx) > abs(dy), canBegin(delta * sign) {
                 gesture?.axis = .horizontal
                 gesture?.samples.append((event.timestamp, delta))
-                return (true, .begin(delta))
+                return (true, .begin(delta * sign))
             }
             gesture?.axis = .vertical
             return (false, .none)
@@ -84,11 +96,12 @@ struct LoomPaging {
                 swallowsMomentum = true
                 let consumed = !current.beganPassedThrough
                 if phase.contains(.cancelled) { return (consumed, .cancel) }
-                return (consumed, .release(velocity: LoomPaging.velocity(at: event.timestamp, samples: current.samples)))
+                let velocity = LoomPaging.velocity(at: event.timestamp, samples: current.samples)
+                return (consumed, .release(velocity: velocity * sign))
             }
             let delta = LoomPaging.fingerDelta(event)
             gesture?.samples.append((event.timestamp, delta))
-            return (true, .track(delta))
+            return (true, .track(delta * sign))
         }
     }
 
@@ -97,6 +110,16 @@ struct LoomPaging {
         guard let first = recent.first else { return 0 }
         let span = max(CGFloat(timestamp - first.timestamp), 1.0 / 60.0)
         return recent.reduce(0) { $0 + $1.delta } / span
+    }
+
+    static func pageOrigin(_ index: Int, selected: Int, offset: CGFloat, width: CGFloat, rightToLeft: Bool) -> CGFloat {
+        let slot = CGFloat(max(-1, min(1, index - selected)))
+        let x = slot * width + offset
+        return rightToLeft ? -x : x
+    }
+
+    static func position(selected: Int, offset: CGFloat, width: CGFloat) -> CGFloat {
+        CGFloat(selected) - offset / width
     }
 
     static func offset(_ offset: CGFloat, adding delta: CGFloat, selected: Int, count: Int, width: CGFloat) -> CGFloat {
