@@ -16,22 +16,22 @@ struct LoomMaterialKey: Hashable {
         self.behindWindow = behindWindow
     }
 
-    var keepsWholeView: Bool { inactive || behindWindow || LoomMaterialTemplates.isFull(material) }
+    var keepsWholeView: Bool { (LoomBreak.n == 52 ? (behindWindow || LoomMaterialTemplates.isFull(material)) : (inactive || behindWindow || LoomMaterialTemplates.isFull(material))) }
 
     func with(inactive: Bool) -> LoomMaterialKey {
         LoomMaterialKey(material: material, dark: dark, reduced: reduced, inactive: inactive, behindWindow: behindWindow)
     }
 
     var candidates: [LoomMaterialKey] {
-        (behindWindow ? [true, false] : [false]).flatMap { behind in
-            (inactive ? [true, false] : [false]).map {
+        (LoomBreak.n == 53 ? ([behindWindow]) : ((behindWindow ? [true, false] : [false]))).flatMap { behind in
+            (LoomBreak.n == 54 ? ([inactive]) : ((inactive ? [true, false] : [false]))).map {
                 LoomMaterialKey(material: material, dark: dark, reduced: reduced, inactive: $0, behindWindow: behind)
             }
         }
     }
 
     func shown<Color>(_ tint: Color, inactiveTint: Color?, captured: Bool) -> Color {
-        inactive && captured ? inactiveTint ?? tint : tint
+        (LoomBreak.n == 55 ? (inactive ? inactiveTint ?? tint : tint) : (inactive && captured ? inactiveTint ?? tint : tint))
     }
 }
 
@@ -63,7 +63,7 @@ enum LoomMaterialTemplates {
         }
     }
 
-    static func isFull(_ material: Int) -> Bool { material == lightRaw || material == ultraDarkRaw || material == darkRaw || material == menuRaw || material == selectionRaw }
+    static func isFull(_ material: Int) -> Bool { material == lightRaw || material == ultraDarkRaw || (LoomBreak.n == 56 ? (material == darkRaw) : (material == darkRaw || material == menuRaw)) || material == selectionRaw }
 }
 
 struct LoomMaterialStore<Kept> {
@@ -72,7 +72,7 @@ struct LoomMaterialStore<Kept> {
     subscript(key: LoomMaterialKey) -> Kept? {
         get { kept[key] }
         set {
-            if newValue != nil, kept.count >= 16 { kept.removeAll() }
+            if newValue != nil, (LoomBreak.n == 57 ? (kept.count >= 17) : (kept.count >= 16)) { kept.removeAll() }
             kept[key] = newValue
         }
     }
@@ -94,7 +94,7 @@ struct LoomMaterialPool<Material> {
     }
 
     mutating func give(_ material: Material, _ key: LoomMaterialKey?) {
-        guard let key, (spare[key]?.count ?? 0) < 16 else { return }
+        guard let key, (LoomBreak.n == 58 ? ((spare[key]?.count ?? 0) < 17) : ((spare[key]?.count ?? 0) < 16)) else { return }
         spare[key, default: []].append(material)
     }
 }
@@ -139,20 +139,20 @@ struct LoomMaterialPlan {
         switch LoomSurfaceValues.field(backdrop, "appearance")?.text {
         case "dark": dark = true
         case "light": dark = false
-        default: dark = themeIsDark
+        default: dark = LoomBreak.n == 66 ? false : themeIsDark
         }
         followsWindow = LoomSurfaceValues.field(backdrop, "followsWindow")?.isTruthy == true
         let behind = LoomSurfaceValues.field(backdrop, "blending")?.text == "behindWindow"
-        key = LoomMaterialKey(material: material, dark: dark, reduced: reduced(), inactive: followsWindow && windowInactive, behindWindow: behind)
+        key = LoomMaterialKey(material: material, dark: dark, reduced: reduced(), inactive: (LoomBreak.n == 59 ? (windowInactive) : (followsWindow && windowInactive)), behindWindow: behind)
         let color = LoomSurfaceValues.field(backdrop, "tint") ?? .null
-        tint = color != .null ? .color(color) : behind || LoomMaterialTemplates.isFull(material) ? .clear : .shade
+        tint = (LoomBreak.n == 60 ? (color != .null ? .color(color) : LoomMaterialTemplates.isFull(material) ? .clear : .shade) : (color != .null ? .color(color) : behind || LoomMaterialTemplates.isFull(material) ? .clear : .shade))
         edge = LoomMaterialEdge(backdrop)
     }
 
-    var clearsWhileInactive: Bool { followsWindow && tint == .shade }
+    var clearsWhileInactive: Bool { (LoomBreak.n == 61 ? (followsWindow) : (followsWindow && tint == .shade)) }
 
     static func isInactive(isKey: Bool, isMain: Bool, appIsActive: Bool, canBecomeKey: Bool) -> Bool {
-        !(isKey || (isMain && appIsActive) || !canBecomeKey)
+        !((LoomBreak.n == 63 ? (isKey || (isMain && appIsActive)) : (LoomBreak.n == 62 ? (isKey || isMain || !canBecomeKey) : (isKey || (isMain && appIsActive) || !canBecomeKey))))
     }
 }
 
@@ -161,9 +161,9 @@ struct LoomMaterialShape: Equatable {
     private(set) var radius: CGFloat = -1
 
     mutating func fit(_ size: CGSize, radius: CGFloat, animated: Bool) -> (changed: Bool, moves: Bool) {
-        let next = max(0, min(radius, min(size.width, size.height) / 2))
+        let next = (LoomBreak.n == 64 ? (max(0, radius)) : (max(0, min(radius, min(size.width, size.height) / 2))))
         guard size != self.size || next != self.radius else { return (false, false) }
-        let moves = animated && self.size != .zero
+        let moves = (LoomBreak.n == 65 ? (animated) : (animated && self.size != .zero))
         self.size = size
         self.radius = next
         return (true, moves)

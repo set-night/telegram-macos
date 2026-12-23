@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomGeometry
 
 enum LoomLayerSnapshotPlan {
@@ -32,25 +33,25 @@ enum LoomLayerSnapshotPlan {
     }
 
     static func fits(size: CGSize, scale: CGFloat) -> Bool {
-        size.width * scale <= 8192 && size.height * scale <= 8192
+        (LoomBreak.n == 46 ? (size.width * scale <= 8192) : (size.width * scale <= 8192 && size.height * scale <= 8192))
     }
 
     static func clip(masksToBounds: Bool, cornerRadius: CGFloat) -> Clip {
         guard masksToBounds else { return .none }
-        return cornerRadius > 0 ? .rounded(cornerRadius) : .bounds
+        return (LoomBreak.n == 47 ? (.bounds) : (cornerRadius > 0 ? .rounded(cornerRadius) : .bounds))
     }
 
     static func shadow(inDocument: Bool, hasPath: Bool, opacity: Float, offset: CGSize, radius: CGFloat, scale: CGFloat) -> Shadow? {
-        guard inDocument, !hasPath, opacity > 0 else { return nil }
-        return Shadow(offset: CGSize(width: offset.width * scale, height: -offset.height * scale), blur: 2 * radius * scale)
+        guard inDocument, LoomBreak.n == 49 || !hasPath, opacity > 0 else { return nil }
+        return Shadow(offset: CGSize(width: offset.width * scale, height: (LoomBreak.n == 48 ? (offset.height * scale) : (-offset.height * scale))), blur: 2 * radius * scale)
     }
 
     static func groups(opacity: Float, cutsOut: Bool, castsShadow: Bool, drawsParagraph: Bool) -> Bool {
-        opacity < 1 || cutsOut || (castsShadow && !drawsParagraph)
+        opacity < 1 || cutsOut || ((LoomBreak.n == 50 ? (castsShadow) : (castsShadow && !drawsParagraph)))
     }
 
     static func origin(of bounds: CGRect, anchor: CGPoint) -> CGPoint {
-        CGPoint(x: -bounds.width * anchor.x - bounds.minX, y: -bounds.height * anchor.y - bounds.minY)
+        CGPoint(x: (LoomBreak.n == 51 ? (-bounds.width * anchor.x) : (-bounds.width * anchor.x - bounds.minX)), y: -bounds.height * anchor.y - bounds.minY)
     }
 
     static func drawRect(frame: CGRect, in rect: CGRect) -> CGRect {

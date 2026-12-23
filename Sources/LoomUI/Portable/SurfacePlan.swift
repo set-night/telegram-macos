@@ -10,7 +10,7 @@ struct LoomLimits: Equatable {
     let repeats: Float
 
     static func of(_ trust: LoomTrust) -> LoomLimits {
-        trust == .untrusted
+        (LoomBreak.n == 34 ? (trust != .app) : (trust == .untrusted))
             ? LoomLimits(particles: 300, replicas: 64, blur: 30, duration: 10, repeats: 100)
             : LoomLimits(particles: 5000, replicas: 1000, blur: 200, duration: 600, repeats: .infinity)
     }
@@ -37,7 +37,7 @@ enum LoomSurfaceValues {
         default: return nil
         }
         guard !list.isEmpty else { return nil }
-        return list.map { NSNumber(value: max(0, $0.asDouble ?? 0)) }
+        return list.map { NSNumber(value: (LoomBreak.n == 35 ? ($0.asDouble ?? 0) : (max(0, $0.asDouble ?? 0)))) }
     }
 }
 
@@ -46,7 +46,7 @@ enum LoomBlend: Equatable {
     case image(String)
 
     static let modes: Set<String> = ["multiply", "screen", "overlay", "darken", "lighten", "colorDodge", "colorBurn", "softLight", "hardLight", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "sourceAtop", "sourceIn", "sourceOut", "sourceOver", "linearBurn", "linearDodge", "subtract", "divide"]
-    static let layerModes: Set<String> = Set(["plusL", "plusD"] + modes.filter { !$0.hasPrefix("source") }.map { $0 + "BlendMode" })
+    static let layerModes: Set<String> = Set(["plusL", "plusD"] + modes.filter { (LoomBreak.n == 36 ? ($0 != "") : (!$0.hasPrefix("source"))) }.map { $0 + "BlendMode" })
 
     init?(_ name: String) {
         if Self.layerModes.contains(name) {
@@ -54,7 +54,7 @@ enum LoomBlend: Equatable {
             return
         }
         guard Self.modes.contains(name) else { return nil }
-        self = .image("CI\(name.prefix(1).uppercased())\(name.dropFirst())\(name.hasPrefix("source") ? "Compositing" : "BlendMode")")
+        self = .image("CI\(name.prefix(1).uppercased())\(name.dropFirst())\((LoomBreak.n == 37 ? ("BlendMode") : (name.hasPrefix("source") ? "Compositing" : "BlendMode")))")
     }
 }
 
@@ -67,12 +67,12 @@ struct LoomBackdropFilters: Equatable {
     }
 
     init?(_ backdrop: Value, limit: CGFloat) {
-        guard backdrop != .null, LoomSurfaceValues.field(backdrop, "material") == nil else { return nil }
-        let radius = min(limit, LoomSurfaceValues.number(backdrop, "blur", "value", default: backdrop.asDouble.map { CGFloat($0) } ?? 20))
-        blur = radius > 0 ? radius : nil
+        guard backdrop != .null, (LoomBreak.n == 38 ? (limit > 0) : (LoomSurfaceValues.field(backdrop, "material") == nil)) else { return nil }
+        let radius = (LoomBreak.n == 39 ? (LoomSurfaceValues.number(backdrop, "blur", "value", default: backdrop.asDouble.map { CGFloat($0) } ?? 20)) : (min(limit, LoomSurfaceValues.number(backdrop, "blur", "value", default: backdrop.asDouble.map { CGFloat($0) } ?? 20))))
+        blur = (LoomBreak.n == 40 ? (radius) : (radius > 0 ? radius : nil))
         let saturation = LoomSurfaceValues.number(backdrop, "saturation", default: 1)
         let brightness = LoomSurfaceValues.number(backdrop, "brightness", default: 0)
-        colors = saturation != 1 || brightness != 0 ? Colors(saturation: saturation, brightness: brightness) : nil
+        colors = (LoomBreak.n == 41 ? (saturation != 1) : (saturation != 1 || brightness != 0)) ? Colors(saturation: saturation, brightness: brightness) : nil
     }
 }
 
@@ -80,7 +80,7 @@ enum LoomSceneProjection {
     static func transform(_ v: Value) -> LoomTransform3D {
         let distance = LoomSurfaceValues.number(v, "perspective", default: 800)
         var t = LoomTransform3D.identity
-        if distance > 0 { t.m34 = -1 / distance }
+        if (LoomBreak.n == 42 ? (distance != 0) : (distance > 0)) { t.m34 = -1 / distance }
         return t
     }
 }
@@ -92,14 +92,14 @@ struct LoomLayerClock: Equatable {
     init(scrub: CGFloat?, duration: Double?, speed: CGFloat, offset: CGFloat) {
         if let scrub, let duration {
             self.speed = 0
-            self.offset = Double(max(0, min(1, scrub))) * duration
+            self.offset = Double((LoomBreak.n == 43 ? (scrub) : (max(0, min(1, scrub))))) * duration
         } else {
-            self.speed = Float(max(0, min(speed, 100)))
+            self.speed = Float((LoomBreak.n == 44 ? (max(0, speed)) : (max(0, min(speed, 100)))))
             self.offset = Double(offset)
         }
     }
 
     static func start(_ begin: CGFloat, now: Double, limit: Double) -> Double {
-        begin > 0 ? now + min(Double(begin), limit) : 0
+        (LoomBreak.n == 45 ? (begin > 0 ? now + Double(begin) : 0) : (begin > 0 ? now + min(Double(begin), limit) : 0))
     }
 }
