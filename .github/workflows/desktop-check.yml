@@ -1,0 +1,84 @@
+name: Desktop check
+on:
+  push:
+    branches: ['ci/loom-mac-2258-340dca49']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify and check out the unmodified Loom parent
+        run: |
+          set -euo pipefail
+          sha=340dca49435db05837f3f33162082972ab98dfa4
+          tree=81b942202342a8ff8075cf3212383d1594148b78
+          test "$(uname -s)" = Darwin
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$sha"
+          git diff --exit-code "$sha" HEAD -- . ':(exclude).github/workflows'
+          git checkout --detach "$sha"
+          git show -s --format='%H %T %P'
+          test "$(git rev-parse HEAD)" = "$sha"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$tree"
+          test "$(git write-tree)" = "$tree"
+          test "$(git show -s --format=%P HEAD)" = 2ec4a385a121d8a1485df19ffc0f405af89149ca
+          test -z "$(git status --porcelain)"
+          if [ -d /Applications/Xcode_26.2.app/Contents/Developer ]; then
+              export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
+          else
+              latest="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+              export DEVELOPER_DIR="$latest/Contents/Developer"
+          fi
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+      - name: Build all tests in Debug
+        id: build
+        run: |
+          set -euo pipefail
+          unset LOOM_PORTABLE LOOM_BENCH
+          swift build -c debug --build-tests -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+          git diff --exit-code HEAD
+      - name: Run document and portable tool tests and check their names
+        run: |
+          set -euo pipefail
+          unset LOOM_PORTABLE LOOM_BENCH
+          classes='LoomDeveloperToolsTests|TestToolsTrialTests|DeveloperCommandDiagnosticsTests|EngineGapsFlowTests|OverrideHistoryTests|BindingFormsTests|PointerAnchorTests|ViewThatFitsTests|DemoReplaySubmitTests|MultilineTextFieldTests|TestFunctionCallTests|HostProfileFileTests|SegmentsWidthTests|ImageSizeTests|DemoReplayScrollTests'
+          log="$RUNNER_TEMP/2258-tests.log"
+          swift test -c debug --skip-build -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter "^(LoomUITests\\.($classes)/|LoomToolsPortableTests\\.)" 2>&1 | tee "$log"
+          python3 - "$log" <<'PY'
+          import hashlib, pathlib, re, sys
+          log = pathlib.Path(sys.argv[1]).read_text()
+          passed = re.findall(r"Test Case '-\[(?:\w+\.)?(\w+) (test\w+)\]' passed", log)
+          names = sorted(f"{cls}.{method}" for cls, method in passed)
+          digest = hashlib.sha256(('\n'.join(names) + '\n').encode()).hexdigest()
+          print(len(names), digest)
+          if len(names) != 245 or len(set(names)) != 245 or digest != '1136f466bb902c2f353da64bd60cd8f2613d3a2c6109d2e0259672c64941ed8a':
+              sys.exit("Check the XCTest case names and output format")
+          PY
+      - name: Run a chat recipe and reject an empty selection with the native CLI
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          unset LOOM_PORTABLE LOOM_BENCH
+          test "$(git rev-parse HEAD)" = 340dca49435db05837f3f33162082972ab98dfa4
+          swift build -c debug --product loomc -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+          bin="$(swift build -c debug --show-bin-path)"
+          recipe=Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom
+          "$bin/loomc" test "$recipe" --filter 'opens at the bottom' | tee "$RUNNER_TEMP/2258-cli.log"
+          grep -Fx '1 passed, 0 failed' "$RUNNER_TEMP/2258-cli.log"
+          status=0
+          "$bin/loomc" test "$recipe" --filter 'missing-2258-v2' >"$RUNNER_TEMP/2258-negative.log" 2>&1 || status=$?
+          test "$status" = 1
+          grep -F 'no tests matched missing-2258-v2' "$RUNNER_TEMP/2258-negative.log"
+          git diff --exit-code HEAD
