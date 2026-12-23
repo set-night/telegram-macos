@@ -129,9 +129,16 @@ def run(names, fixes):
         raise RuntimeError(f"Timeout on {label}")
     log = data.decode("utf-8", errors="replace")
     print(log, flush=True)
-    count = validate(log, child.returncode, names, fixes)
+    try:
+        count = validate(log, child.returncode, names, fixes)
+    except RuntimeError as error:
+        print(f"{label} failed validation, {error}", flush=True)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print(f"- {label} FAILED validation. See the test log.", file=summary)
+        return False
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         print(f"- {label} verified all 40 tests including HWND, {count} expected failing cases.", file=summary)
+    return True
 
 
 def main():
@@ -140,8 +147,11 @@ def main():
     print(version, flush=True)
     require(re.search(r"Swift version 6\.4\.4(?![.\d])", version) and re.search(r"x86_64-.*windows-msvc", version), "Wrong Swift toolchain")
     names = prepare()
+    rejected = []
     for fixes in [(), ("1441",), ("1802",), ("1441", "1802")]:
-        run(names, fixes)
+        if not run(names, fixes):
+            rejected.append("+".join(fixes) or "base")
+    require(not rejected, f"Failed comparisons in {', '.join(rejected)}")
 
 
 if __name__ == "__main__":
