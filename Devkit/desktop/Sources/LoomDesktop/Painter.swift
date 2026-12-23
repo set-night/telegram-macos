@@ -8,6 +8,9 @@ final class Painter {
     let images: Images
     let animations: Animations
     let tilts: PointerTilts
+    let matches: LoomMatchedElements?
+    private(set) var intoScreen = Affine()
+    var displaced = 0
     var palette: Palette { type.palette }
     var scale: CGFloat = 1
     var time = 0.0 {
@@ -61,6 +64,8 @@ final class Painter {
         self.images = images
         animations = Animations(document)
         tilts = PointerTilts(document)
+        matches = LoomMatchedElements(document)
+        if let matches { animations.follow(matches.nodes) }
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -72,6 +77,11 @@ final class Painter {
         animations.begin(at: time, size: size)
         tilts.begin(at: time, reducesMotion: reducesMotion)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
+        if let matches {
+            intoScreen = canvas.t.inverse ?? Affine()
+            matches.begin(root)
+            animations.update = matches.updateCurve
+        }
         turn &+= 1
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.t.bounds(bounds)
@@ -85,6 +95,7 @@ final class Painter {
             particleOverlays = particleOverlays.filter { $0.value.turn == turn }
         }
         glass.end()
+        matches?.finish()
         if let menu { paint(menu, on: canvas) }
         return wake
     }
@@ -94,6 +105,7 @@ final class Painter {
         if let known = kept as? Look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
+        if let matches, matches.covers(e) { made.matched = true }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         return made
     }
@@ -183,7 +195,10 @@ final class Painter {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         var c = canvas
+        if look.matched { arrive(e, in: canvas) }
         let shown = animated(e), swipe = swipes.swipe(e)
+        if shown != nil { displaced += 1 }
+        defer { if shown != nil { displaced -= 1 } }
         c.alpha *= shown?.opacity ?? look.opacity
         let tilt = tilts.tilt(e, palette, type.generation)
         if let tilt {
@@ -211,6 +226,10 @@ final class Painter {
         if let matrix = tilt?.matrix { c.t = matrix.then(c.t) }
         let resting = c.t
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
+        if look.matched {
+            look.moving = shown?.radii.clamped(frame.size)
+            matches?.show(e, at: LoomMatchedPlace(c.t.then(intoScreen), frame.size, look.radii(e, frame.size), opacity: beside.alpha))
+        }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = e.children.isEmpty
         if (look.clips || leaf) && !area.touches(visible, within: 60) { return }
@@ -567,7 +586,7 @@ final class Painter {
         let s = e.style, padding = look.padding
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
-        case .text: text(e, look, c, inner)
+        case .text: text(e, look, c, inner.offsetBy(dx: bounds.minX, dy: bounds.minY))
         case .image: picture(e, look, c, inner, s.clip ? radii : Radii())
         case .svg:
             if let vector = s.vector { c.vector(vector, inner, current: palette.ink(e.effectiveForeground, "text"), tint: palette.ink(s.tint)) }
@@ -625,10 +644,10 @@ final class Painter {
         let s = e.style, text = look.text(e, type, width: inner.width), content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
-        if let selection, selection.element === e {
-            for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
-        }
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
+        if let selection, selection.element === e {
+            for rect in placed.rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
+        }
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), at: time) { contentSteps += 1 }
         if let roll = shown.roll {

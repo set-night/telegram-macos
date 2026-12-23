@@ -141,7 +141,7 @@ final class Reorder {
         if loop.isLazy {
             let step = index < hole ? -1 : 1
             var reached = hole
-            while reached != index, let next = session.runtime.realize(loop, row: reached + step), next.isMovableRow { reached += step }
+            while reached != index, let next = session.realize(loop, row: reached + step), next.isMovableRow { reached += step }
             index = reached
         }
         guard index != hole else { return }
