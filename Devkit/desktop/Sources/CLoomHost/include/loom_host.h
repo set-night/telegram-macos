@@ -37,6 +37,13 @@ uint32_t loom_text_line_start(uint32_t id, uint32_t line);
 uint32_t loom_text_line_end(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
+typedef struct {
+    uint32_t start;
+    float x, width;
+} LoomTextCluster;
+uint32_t loom_text_clusters(uint32_t id, uint32_t line);
+LoomTextCluster loom_text_cluster(uint32_t id, uint32_t line, uint32_t cluster);
+void loom_text_cluster_paint(uint32_t id, uint32_t line, uint32_t cluster, float a, float b, float c, float d, float x, float y, float opacity, bool tinted, uint32_t color);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
 void loom_clip_push(float x, float y, float w, float h);
