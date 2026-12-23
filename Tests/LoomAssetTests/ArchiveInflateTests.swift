@@ -90,8 +90,13 @@ final class ArchiveInflateTests: XCTestCase {
     }
 
     private func crc32(_ data: Data) -> UInt32 {
-        ~data.reduce(~UInt32(0)) { sum, byte in
-            (0..<8).reduce(sum ^ UInt32(byte)) { value, _ in value & 1 == 0 ? value >> 1 : value >> 1 ^ 0xedb8_8320 }
+        ~data.reduce(~UInt32(0)) { (sum: UInt32, byte: UInt8) -> UInt32 in
+            var value = sum ^ UInt32(byte)
+            for _ in 0..<8 {
+                let half = value >> 1
+                value = value & 1 == 0 ? half : half ^ 0xedb8_8320
+            }
+            return value
         }
     }
 
