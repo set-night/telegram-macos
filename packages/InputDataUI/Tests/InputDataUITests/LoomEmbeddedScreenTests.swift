@@ -369,12 +369,12 @@ final class LoomEmbeddedScreenTests: XCTestCase {
         XCTAssertNil(LoomScreenController.account(of: first.view))
         var secondAccount: Account? = Account(environment: environment)
         weak var releasedSecondAccount = secondAccount
-        weak var releasedScreen: LoomEmbeddedScreen?
-        weak var releasedView: LoomView?
+        weak var releasedScreen: LoomEmbeddedScreen?, releasedView: LoomView?
         let screenIdentity = try autoreleasepool {
             let screen = try embed(source, environment: environment)
             screen.account = secondAccount
-            XCTAssertNotNil(LoomScreenController.account(of: screen.view))
+            XCTAssertTrue(LoomScreenController.account(of: screen.view) === secondAccount)
+            XCTAssertEqual(LoomEmbeddedScreen.instances.live.filter { $0 === screen }.count, 1)
             releasedScreen = screen
             releasedView = screen.view
             return ObjectIdentifier(screen)
@@ -382,7 +382,7 @@ final class LoomEmbeddedScreenTests: XCTestCase {
         drainMainQueue()
         XCTAssertNil(releasedScreen)
         XCTAssertNil(releasedView)
-        XCTAssertFalse(LoomEmbeddedScreen.live.allObjects.contains { ObjectIdentifier($0) == screenIdentity })
+        XCTAssertFalse(LoomEmbeddedScreen.instances.live.contains { ObjectIdentifier($0) == screenIdentity })
         secondAccount = nil
         XCTAssertNil(releasedSecondAccount)
     }

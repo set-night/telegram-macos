@@ -34,10 +34,10 @@ public final class LoomEmbeddedScreen {
     #if DEBUG
     private var checkoutSubscription: LoomLiveRevisions.Subscription?
     #endif
-    static let live = NSHashTable<LoomEmbeddedScreen>.weakObjects()
+    private(set) static var instances = LoomWeakSet<LoomEmbeddedScreen>()
 
     public static var visible: [LoomEmbeddedScreen] {
-        live.allObjects.filter { $0.view.window?.isVisible == true && !$0.view.isHiddenOrHasHiddenAncestor }
+        instances.live.filter { $0.view.window?.isVisible == true && !$0.view.isHiddenOrHasHiddenAncestor }
     }
 
     public var isOverridden: Bool {
@@ -72,7 +72,7 @@ public final class LoomEmbeddedScreen {
         let view = LoomView(document: resolved.document, context: source.viewContext(base, document: resolved.document, origin: resolved.origin, libraries: libraries, resolver: resolver), initialState: initialState, frame: frame, images: images ?? accountContext?.loomImages, media: LoomScreens.media(media, fallback: accountContext?.loomMedia), layers: layers, trust: source.trust(for: resolved.origin, resolver: resolver), startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry)
         self.view = view
         self.account = account
-        Self.live.add(self)
+        Self.instances.insert(self)
         view.adoptBacking(of: nil)
         if let mediaMeasure { view.mediaMeasure = mediaMeasure }
         view.applyScreenDefaults(from: resolved.document)
@@ -159,7 +159,7 @@ public final class LoomEmbeddedScreen {
 
     static func releaseUnusedOverrideContext() {
         guard overrideCache != nil else { return }
-        if let presentation = overridePresentation, live.allObjects.contains(where: { $0.presentationOverride === presentation }) { return }
+        if let presentation = overridePresentation, instances.live.contains(where: { $0.presentationOverride === presentation }) { return }
         overridePresentation = nil
         overrideLanguage = nil
         overrideCache = nil
@@ -180,7 +180,7 @@ public final class LoomEmbeddedScreen {
     }
 
     static func reloadDownloadedScreens(_ ids: Set<String>) {
-        for screen in live.allObjects {
+        for screen in instances.live {
             guard let id = screen.source.id, ids.contains(id), case .bundled = screen.source,
                   let reloaded = screen.source.resolveReload(with: screen.environment.resolver) else { continue }
             screen.applyOverride(reloaded.document, origin: reloaded.origin, id: reloaded.id)
@@ -203,6 +203,6 @@ public final class LoomEmbeddedScreen {
 
 extension LoomScreenController {
     public static func account(of view: PlatformHost) -> AnyObject? {
-        owner(of: view)?.account ?? LoomEmbeddedScreen.live.allObjects.first { $0.view === view }?.account
+        owner(of: view)?.account ?? LoomEmbeddedScreen.instances.live.first { $0.view === view }?.account
     }
 }

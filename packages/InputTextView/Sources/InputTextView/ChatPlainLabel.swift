@@ -29,11 +29,11 @@ public final class ChatPlainLabel {
         TextInputAttributes.textMention, TextInputAttributes.formattedDate, .link
     ].map(\.rawValue))
 
-    private static let accessibleViews = NSHashTable<LoomView>.weakObjects()
+    private static var accessibleViews = LoomWeakSet<LoomView>()
     private static let accessibilityObserver = NotificationCenter.default.addObserver(
         forName: Platform.accessibilityTreeChanged, object: nil, queue: .main
     ) { _ in
-        for view in accessibleViews.allObjects {
+        for view in accessibleViews.live {
             view.runtime.set("accessibilityEnabled", .bool(Platform.accessibilityTreeEnabled))
             view.updateNow()
         }
@@ -54,7 +54,7 @@ public final class ChatPlainLabel {
             ink.clipsToBounds = false
         }
         _ = Self.accessibilityObserver
-        Self.accessibleViews.add(ink)
+        Self.accessibleViews.insert(ink)
         ink.runtime.set("accessibilityEnabled", .bool(Platform.accessibilityTreeEnabled))
     }
 

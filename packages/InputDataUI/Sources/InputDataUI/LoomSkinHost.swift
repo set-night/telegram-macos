@@ -310,7 +310,7 @@ final class LoomChromeTheme {
 public final class LoomSkinBoxChrome {
     private static let options = NSMapTable<LoomNavigationHost, LoomSkinBoxChrome>.weakToStrongObjects()
     private weak var navigation: LoomNavigationHost?
-    private let observedScreens = NSHashTable<LoomScreenController>.weakObjects()
+    private var observedScreens = LoomWeakSet<LoomScreenController>()
     var radius: CGFloat?
     var placement: Value?
     var chromeScreen: String?
@@ -379,7 +379,7 @@ public final class LoomSkinBoxChrome {
     }
     private func observe(_ top: LoomScreenHost) {
         guard let screen = top as? LoomScreenController, !observedScreens.contains(screen) else { return }
-        observedScreens.add(screen)
+        observedScreens.insert(screen)
         let refresh = { [weak navigation, weak screen] in
             if let screen, navigation?.controller === screen { navigation?.modal?.updateHeader(animated: false) }
         }
