@@ -1,0 +1,190 @@
+name: Desktop check
+
+on:
+  push:
+    branches: ['ci/**']
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: ${{ !contains(github.ref_name, 'mac-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config
+      - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with: { swift-version: '6.2.3' }
+      - uses: actions/cache/restore@v4
+        id: gpui
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: gpui-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ hashFiles('Devkit/gpui/src/**') }}
+          restore-keys: gpui-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-
+      - name: Renderer library
+        working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-soname,libloom_gpui.so"
+      - uses: actions/cache/save@v4
+        if: steps.gpui.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: gpui-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ hashFiles('Devkit/gpui/src/**') }}
+      - name: LoomDesktopTests
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/Devkit/gpui/target/release
+        run: |
+          nm -D --defined-only "$LOOM_HOST_LIBRARY/libloom_gpui.so" | grep loom_media || true
+          swift test --filter LoomDesktopTests
+      - name: Pictures
+        if: ${{ !cancelled() && hashFiles('.github/shots.sh') != '' }}
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/Devkit/gpui/target/release
+        run: |
+          swift build --product LoomDesktop
+          mkdir -p "$RUNNER_TEMP/shots"
+          PATH="$(swift build --show-bin-path):$PATH" OUT="$RUNNER_TEMP/shots" bash ../../.github/shots.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && hashFiles('.github/shots.sh') != '' }}
+        with: { name: shots, path: '${{ runner.temp }}/shots', retention-days: 3 }
+      - name: Rust tests
+        if: ${{ !cancelled() && contains(github.ref_name, '-rust') }}
+        working-directory: Devkit/gpui
+        run: cargo test --release --locked --features capture --lib -- desktop
+      - name: Help Swift 6.2 with one test file of main
+        run: |
+          f=Tests/LoomTests/MetalGlassPyramidPassesTests.swift
+          [ ! -f $f ] || perl -pi -e 's#\b1(\.0)? / 64\b#0.015625#g, s#\b1(\.0)? / 32\b#0.03125#g if /downsampleParameters/' $f
+      - name: LoomTests
+        if: ${{ !cancelled() && (!contains(github.ref_name, 'linux-') || contains(github.ref_name, '-core')) }}
+        run: |
+          swift build --build-tests
+          tests=.build/debug/LoomPackageTests.xctest
+          "$tests" "$("$tests" --list-tests | grep -E '^(LoomTests|LoomUIPortableTests|LoomGLTFTests|Loom3DPortableTests|LoomToolsPortableTests|Loom3DPhysicsTests)\.' | sed 's|/.*||' | sort -u | paste -sd,)"
+
+      - name: Broken on purpose
+        if: ${{ contains(github.ref_name, '-broken') }}
+        run: |
+          set +e
+          d=Sources/LoomGLTF; t=$d/GLTFTextures.swift; h=$d/GLTFImageHeader.swift
+          suites=$(.build/debug/LoomPackageTests.xctest --list-tests | grep -E '^LoomGLTFTests\.' | sed 's|/.*||' | sort -u | paste -sd,)
+          alive=0
+          try() {
+            cp "$2" /tmp/original
+            perl -0pi -e "$3" "$2"
+            if cmp -s "$2" /tmp/original; then echo "MUTANT $1: not applied"; alive=1; return; fi
+            if ! swift build --build-tests > /tmp/build.log 2>&1; then echo "MUTANT $1: does not build"; grep error: /tmp/build.log | head -3; alive=1
+            elif .build/debug/LoomPackageTests.xctest "$suites" > /tmp/test.log 2>&1; then echo "MUTANT $1: SURVIVED"; alive=1
+            else echo "MUTANT $1: caught by $(grep -oE "[A-Za-z0-9]+\.test[A-Za-z0-9]+ : |Fatal error" /tmp/test.log | sort | uniq -c | tr '\n' ' ')"; fi
+            cp /tmp/original "$2"; touch "$2"
+          }
+          try "side limit 16385" $t 's/= 16384/= 16385/'
+          try "pixel limit off by one" $t 's/width \* height <= maxSourcePixels/width * height < maxSourcePixels/'
+          try "no limit before the decoder" $t 's/, request\.admits\(width: header\.width, height: header\.height\)//'
+          try "orientation kept" $t 's/header\.withoutOrientation\(request\.data\)/request.data/'
+          try "answer of another size" $t 's/still\.width == header\.width, still\.height == header\.height,\n\s*still\.pixels\.count == header\.width \* header\.height \* 4/still.pixels.count == still.width * still.height * 4/'
+          try "short answer" $t 's/,\n\s*still\.pixels\.count == header\.width \* header\.height \* 4 else/ else/'
+          try "no check of the texture size" $t 's/sides\.contains\(texture\.width\), sides\.contains\(texture\.height\)/texture.width > 0, texture.height > 0/'
+          try "no check of the row count" $t 's/,\n\s*texture\.pixels\.count \/ \(texture\.width \* 4\) == texture\.height else/ else/'
+          try "average rounds down" $t 's/\+ count \/ 2\)/)/'
+          try "size rounds down" $t 's/\* scale\)\.rounded\(\)/* scale)/'
+          try "tables read as frames" $h 's/marker != 0xC4, //'
+          try "wrong WebP height" $h 's/height: height \+ 1/height: height/'
+          try "slices start at zero" $h 's/data\[data\.startIndex \+ mark\]/data[mark]/'
+          try "first chunk not checked" $h 's/, bytes\.matches\(12, Array\("IHDR"\.utf8\)\)//'
+          try "last Exif mark lost" $h 's/marks\.append/if header == nil { marks.append/; s/(marks\.append\(offset \+ 4\))/$1 }/'
+          try "count limit" $d/GLTFDocument.swift 's/textures\.count < limits\.maxTextures, //'
+          try "byte limit" $d/GLTFDocument.swift 's/textureBytes \+ decoded\.pixels\.count <= limits\.maxTextureBytes/true/'
+          exit $alive
+
+  mac:
+    if: ${{ !contains(github.ref_name, 'linux-') && !contains(github.ref_name, 'mac-desk-') }}
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          swift --version
+      - name: Help the older compiler with one closure
+        run: |
+          perl -0pi -e 's/let elapsed = frame\.elapsed/let elapsed: Double = frame.elapsed/; s/let start = trim\?/let start: Double = trim?/; s/let turn = angle \+ Double\(i\)/let turn: Double = angle + Double(i)/; s/return \.init\(start: Float\(turn \+ start \* 2 \* \.pi\), length: Float\(max\(0, end - start\) \* 2 \* \.pi\)\)/let from: Double = turn + start * 2 * Double.pi\n            let span: Double = max(0, end - start) * 2 * Double.pi\n            return GPUIRing.Arc(start: Float(from), length: Float(span))/' Sources/LoomUI/GPUI.swift
+      - name: Build LoomUI
+        run: swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: Build loombench, Loom3D, Loom2D and LoomTools
+        run: |
+          swift build --product loombench -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+          bad=0
+          swift build --target Loom3D -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types || bad=1
+          swift build --target Loom2D -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types || bad=1
+          swift build --target LoomTools -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types || bad=1
+          exit $bad
+      - name: LoomUI tests
+        run: |
+          filter=$(cat .github/mac-filter)
+          swift test --filter "$filter" -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+
+  mac-desktop:
+    if: ${{ contains(github.ref_name, 'mac-desk-') }}
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-ffmpeg
+      - run: |
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+          swift --version
+      - uses: actions/cache/restore@v4
+        id: gpui
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: gpui-mac-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ hashFiles('Devkit/gpui/src/**') }}
+          restore-keys: gpui-mac-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-
+      - name: Help the older compiler with one closure
+        run: |
+          perl -0pi -e 's/let elapsed = frame\.elapsed/let elapsed: Double = frame.elapsed/; s/let start = trim\?/let start: Double = trim?/; s/let turn = angle \+ Double\(i\)/let turn: Double = angle + Double(i)/; s/return \.init\(start: Float\(turn \+ start \* 2 \* \.pi\), length: Float\(max\(0, end - start\) \* 2 \* \.pi\)\)/let from: Double = turn + start * 2 * Double.pi\n            let span: Double = max(0, end - start) * 2 * Double.pi\n            return GPUIRing.Arc(start: Float(from), length: Float(span))/' Sources/LoomUI/GPUI.swift
+      - name: Renderer library
+        working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib"
+      - name: All desktop tests
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+        run: swift test --filter LoomDesktopTests
+      - name: Rust tests
+        if: ${{ !cancelled() }}
+        working-directory: Devkit/gpui
+        run: cargo test --release --locked --features capture --lib -- desktop::window --test-threads=1
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.gpui.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: gpui-mac-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ hashFiles('Devkit/gpui/src/**') }}
