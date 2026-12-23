@@ -1,0 +1,4 @@
+before-album-Day --theme Day --wait 8 --click 150,435 --wait 2 $play
+before-album-Night --theme Night --wait 8 --click 150,435 --wait 2 $play
+before-tall-long-Day --theme Day --wait 8 --click 150,435 --wait 3 $(ffmpeg -v error -y -f lavfi -i testsrc=size=1080x2400 -frames:v 1 /tmp/tall.png < /dev/null) --drop 700,400,/tmp/tall.png --wait 4 --type "The bridge from below, on the way back in the evening, with the whole of the northern shore behind it" --wait 1 --key enter --wait 2 $play
+before-tall-short-Day --theme Day --wait 8 --click 150,435 --wait 3 --drop 700,400,/tmp/tall.png --wait 4 --type "The bridge from below in the evening" --wait 1 --key enter --wait 2 $play
