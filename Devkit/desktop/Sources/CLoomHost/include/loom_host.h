@@ -36,6 +36,11 @@ LoomTextCluster loom_text_cluster(uint32_t index);
 uint32_t loom_text_breaks(const char *_Nonnull text);
 uint32_t loom_text_break(uint32_t index);
 LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
+typedef struct {
+    float left, right;
+    uint32_t start;
+    bool backwards;
+} LoomTextGlyph;
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, uint32_t background, float kern);
 void loom_text_attachment(const char *_Nonnull text, float size, float width);
@@ -47,6 +52,7 @@ float loom_text_ascent(uint32_t id);
 float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
+LoomTextGlyph loom_text_glyph(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
@@ -258,6 +264,7 @@ void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));
+void loom_host_on_scroll_cancel(void (*_Nonnull cancel)(void));
 void loom_host_on_paste(void (*_Nonnull paste)(void));
 void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
