@@ -1,0 +1,21 @@
+name: Assistant Studio
+
+on:
+  push:
+    branches: ['ci/portable-client-studio*']
+
+permissions:
+  contents: read
+
+jobs:
+  session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: bash .github/studio/run.sh
+        shell: bash
