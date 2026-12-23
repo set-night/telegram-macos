@@ -659,6 +659,29 @@ impl Segment {
         let i = self.styles.partition_point(|(end, _)| *end <= index).min(self.styles.len() - 1);
         &self.styles[i].1
     }
+
+    fn decorate(&self, x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
+        let mut from = 0;
+        for (end, style) in &self.styles {
+            let start = std::mem::replace(&mut from, *end);
+            if !style.underline && !style.strike {
+                continue;
+            }
+            let (a, b) = (self.offset(start), if *end >= self.len.max(1) { self.width } else { self.offset(*end) });
+            let left = px(x + (self.x + a.min(b)) * scale);
+            let width = px((b - a).abs() * scale);
+            let color = ink.unwrap_or(style.color).opacity(opacity);
+            let thickness = px((style.size * scale / 14.).max(1.));
+            if style.underline {
+                let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
+                window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
+            }
+            if style.strike {
+                let line = StrikethroughStyle { thickness, color: Some(color) };
+                window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
+            }
+        }
+    }
 }
 
 pub enum Mark {
@@ -731,50 +754,41 @@ impl Block {
         {
             return;
         }
-        window.paint_layer(|window| {
-            for s in &line.segments {
-                let Some(layout) = &s.layout else { continue };
-                let mut from = 0;
-                for (end, style) in &s.styles {
-                    let start = std::mem::replace(&mut from, *end);
-                    if !style.underline && !style.strike {
-                        continue;
-                    }
-                    let (a, b) = (s.offset(start), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
-                    let left = px(x + (s.x + a.min(b)) * scale);
-                    let width = px((b - a).abs() * scale);
+        let lined = |s: &Segment| s.styles.iter().any(|(_, style)| style.underline || style.strike);
+        if line.segments.iter().any(lined) {
+            window.paint_layer(|window| line.segments.iter().for_each(|s| s.decorate(x, baseline, scale, opacity, ink, window)));
+        }
+        for s in &line.segments {
+            let Some(layout) = &s.layout else { continue };
+            for run in &layout.runs {
+                let mut rest = &run.glyphs[..];
+                while let Some(first) = rest.first() {
+                    let (style, emoji) = (s.style(first.index), first.is_emoji);
+                    let same = |g: &&ShapedGlyph| !g.is_emoji && std::ptr::eq(s.style(g.index), style);
+                    let (glyphs, next) = rest.split_at(if emoji { 1 } else { rest.iter().take_while(same).count() });
+                    rest = next;
+                    let side = px(style.size * scale);
                     let color = ink.unwrap_or(style.color).opacity(opacity);
-                    let thickness = px((style.size * scale / 14.).max(1.));
-                    if style.underline {
-                        let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
-                        window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
-                    }
-                    if style.strike {
-                        let line = StrikethroughStyle { thickness, color: Some(color) };
-                        window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
-                    }
-                }
-                for run in &layout.runs {
-                    for glyph in run.glyphs.iter() {
-                        let style = s.style(glyph.index);
-                        let gx = s.x + f32::from(glyph.position.x);
-                        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
-                        let side = px(style.size * scale);
-                        let color = ink.unwrap_or(style.color).opacity(opacity);
-                        let result = if !glyph.is_emoji {
-                            window.paint_glyph(origin, run.font_id, glyph.id, side, color)
-                        } else if color.a > 0. {
-                            window.paint_emoji(origin, run.font_id, glyph.id, side)
-                        } else {
-                            Ok(())
-                        };
-                        if let Err(e) = result {
-                            eprintln!("Loom text: {e}");
+                    let paint = |window: &mut Window| {
+                        for glyph in glyphs {
+                            let gx = s.x + f32::from(glyph.position.x);
+                            let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
+                            let result = if !emoji {
+                                window.paint_glyph(origin, run.font_id, glyph.id, side, color)
+                            } else if color.a > 0. {
+                                window.paint_emoji(origin, run.font_id, glyph.id, side)
+                            } else {
+                                Ok(())
+                            };
+                            if let Err(e) = result {
+                                eprintln!("Loom text: {e}");
+                            }
                         }
-                    }
+                    };
+                    if emoji { paint(window) } else { window.paint_layer(paint) }
                 }
             }
-        });
+        }
     }
 }
 
@@ -1629,5 +1643,296 @@ mod painted_emoji_tests {
         assert_eq!(all_via_block, visible_direct);
         assert_eq!(offscreen_only, blank);
         assert_ne!(visible_red, blank);
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod glyph_order_tests {
+    use super::*;
+    use gpui::{AppContext, Context, HeadlessAppContext, IntoElement, Render, Styled, canvas, fill};
+
+    const PIECES: [&str; 14] = [
+        "fjord ", "AVAWAToTy", "wave", "«jgf»", "Привет ", "שלום ", "مرحبا ", "日本語", "👋", "👩‍👩‍👧", "e\u{301}", "ﬁ", "12:45 ", "_|/",
+    ];
+
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, count: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) as usize % count
+        }
+
+        fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+            from[self.below(from.len())]
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Order {
+        Block,
+        OneLayer,
+        Glyphs,
+        Swapped,
+        BackgroundLast,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mix {
+        OneStyle,
+        Loose,
+        Piled,
+    }
+
+    struct Label {
+        block: Block,
+        x: f32,
+        baseline: f32,
+        scale: f32,
+        opacity: f32,
+        ink: Option<Hsla>,
+        background: Hsla,
+    }
+
+    impl Label {
+        fn new(random: &mut Random, system: &WindowTextSystem, row: usize, mix: Mix) -> Self {
+            let (mut text, mut spans) = (String::new(), vec![]);
+            let size = random.pick(&[9., 13., 14.5, 22.]);
+            let (pieces, parts) = if mix == Mix::OneStyle { (&PIECES[..3], 1) } else { (&PIECES[..], 1 + random.below(5)) };
+            for _ in 0..parts {
+                let start = text.len();
+                for _ in 0..1 + random.below(4) {
+                    text.push_str(random.pick(pieces));
+                }
+                let mut face = font(random.pick(&["IBM Plex Sans", ".SystemUIFont", "monospace"]));
+                face.weight = FontWeight(random.pick(&[400., 600.]));
+                face.style = random.pick(&[FontStyle::Normal, FontStyle::Italic]);
+                spans.push(Span {
+                    range: start..text.len(),
+                    style: Style {
+                        font: face,
+                        size,
+                        color: rgba(random.pick(&[0xff, 0xd02020ff, 0x2060e0ff, 0x10a04080])).into(),
+                        gap: random.pick(&[0., 0., 4.]),
+                        underline: random.below(3) == 0,
+                        strike: random.below(3) == 0,
+                        kern: match mix {
+                            Mix::OneStyle => random.pick(&[0., -1.3, -5.]),
+                            Mix::Loose => random.pick(&[0., 0., 0.7, -1.3]),
+                            Mix::Piled => -5.,
+                        },
+                        attachment: None,
+                    },
+                });
+            }
+            let block = whole(system, &text, &spans);
+            Label {
+                block,
+                x: 4. + random.below(40) as f32 * 0.37,
+                baseline: 24. + row as f32 * 13.3,
+                scale: random.pick(&[1., 1., 1.21]),
+                opacity: random.pick(&[1., 1., 0.6]),
+                ink: random.pick(&[None, None, Some(rgba(0x804000ff).into())]),
+                background: rgba(random.pick(&[0, 0xffe08080, 0x90e0b0ff])).into(),
+            }
+        }
+
+        fn paint(&self, order: Order, window: &mut Window) {
+            if order != Order::BackgroundLast {
+                self.fill(window);
+            }
+            match order {
+                Order::Block => self.block.paint(0, self.x, self.baseline, self.scale, self.opacity, self.ink, window),
+                Order::OneLayer => window.paint_layer(|window| {
+                    self.lines(window);
+                    self.glyphs(order, window);
+                }),
+                _ => {
+                    window.paint_layer(|window| self.lines(window));
+                    self.glyphs(order, window);
+                }
+            }
+            if order == Order::BackgroundLast {
+                self.fill(window);
+            }
+        }
+
+        fn lines(&self, window: &mut Window) {
+            for s in &self.block.lines[0].segments {
+                s.decorate(self.x, self.baseline, self.scale, self.opacity, self.ink, window);
+            }
+        }
+
+        fn glyphs(&self, order: Order, window: &mut Window) {
+            let Label { x, baseline, scale, opacity, ink, .. } = self;
+            let runs = self.block.lines[0].segments.iter().flat_map(|s| s.layout.as_ref().unwrap().runs.iter().map(move |run| (s, run)));
+            let mut glyphs: Vec<_> = runs.flat_map(|(s, run)| run.glyphs.iter().map(move |glyph| (s, run.font_id, glyph))).collect();
+            if order == Order::Swapped {
+                let differs = |i: &usize| !std::ptr::eq(glyphs[*i].0.style(glyphs[*i].2.index), glyphs[i - 1].0.style(glyphs[i - 1].2.index));
+                let edge = (1..glyphs.len()).find(differs);
+                if let Some(i) = edge {
+                    glyphs.swap(i - 1, i);
+                }
+            }
+            for (s, font, glyph) in glyphs {
+                let style = s.style(glyph.index);
+                let gx = s.x + f32::from(glyph.position.x);
+                let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
+                let side = px(style.size * scale);
+                if glyph.is_emoji {
+                    window.paint_emoji(origin, font, glyph.id, side).unwrap();
+                } else {
+                    window.paint_glyph(origin, font, glyph.id, side, ink.unwrap_or(style.color).opacity(*opacity)).unwrap();
+                }
+            }
+        }
+
+        fn fill(&self, window: &mut Window) {
+            if self.background.a > 0. {
+                let behind = Bounds::new(point(px(self.x + 9.5), px(self.baseline - 17.)), size(px(120.), px(22.)));
+                window.paint_quad(fill(behind, self.background).corner_radii(px(4.)));
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Content {
+        Random { seed: u64, rows: usize, mix: Mix },
+        Emoji { reversed: bool },
+        Chain,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Page {
+        content: Content,
+        order: Order,
+    }
+
+    fn whole(system: &WindowTextSystem, text: &str, spans: &[Span]) -> Block {
+        Shaper { system, text, spans }.block(&[Row { range: 0..text.len(), cut: None }], &spans[0].style, None)
+    }
+
+    fn plain(system: &WindowTextSystem, text: &str, kern: f32, baseline: f32) -> Label {
+        let style = Style {
+            font: font("IBM Plex Sans"),
+            size: 22.,
+            color: rgba(0x2060e0ff).into(),
+            gap: 0.,
+            underline: false,
+            strike: false,
+            kern,
+            attachment: None,
+        };
+        let spans = [Span { range: 0..text.len(), style }];
+        let block = whole(system, text, &spans);
+        Label { block, x: 4., baseline, scale: 1., opacity: 1., ink: None, background: rgba(0).into() }
+    }
+
+    fn emoji(system: &WindowTextSystem, reversed: bool) -> Vec<Label> {
+        let all: Vec<char> = [0x1f600..0x1f640, 0x1f680..0x1f6b0, 0x1f400..0x1f43f].into_iter().flatten().filter_map(char::from_u32).collect();
+        let rows = all.chunks(14).map(String::from_iter).collect::<Vec<_>>();
+        let mut labels: Vec<_> = rows.iter().enumerate().map(|(row, text)| plain(system, text, 0., 28. + row as f32 * 32.)).collect();
+        for row in 0..4 {
+            let pairs = (0..6).map(|i| (all[row * 6 + i], all[all.len() - 1 - row * 6 - i]));
+            let text: String = pairs.flat_map(|(early, late)| if reversed { [early, late] } else { [late, early] }).collect();
+            labels.push(plain(system, &text, -14., 460. + row as f32 * 40.));
+        }
+        labels
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let Page { content, order } = *self;
+            let paint = move |_, _, window: &mut Window, _: &mut gpui::App| {
+                let system = window.text_system().clone();
+                let labels = match content {
+                    Content::Random { seed, rows, mix } => {
+                        let mut random = Random(seed);
+                        (0..rows).map(|row| Label::new(&mut random, &system, row, mix)).collect()
+                    }
+                    Content::Emoji { reversed } => emoji(&system, reversed),
+                    Content::Chain => vec![plain(&system, &"mw".repeat(15), -6., 40.)],
+                };
+                labels.iter().for_each(|label| label.paint(order, window));
+                if let Content::Chain = content {
+                    window.paint_quad(fill(Bounds::new(point(px(0.), px(0.)), size(px(420.), px(80.))), rgba(0xff)));
+                }
+            };
+            canvas(|_, _, _| {}, paint).size_full()
+        }
+    }
+
+    fn painted<T>(page: Page, scale: f32, read: impl FnOnce(&mut HeadlessAppContext, gpui::AnyWindowHandle) -> T) -> T {
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.update(crate::desktop::window::load_fonts);
+        let window = cx.open_window(size(px(420.), px(640.)), |_, cx| cx.new(|_| page)).unwrap();
+        cx.simulate_window_scale_factor_change(window.into(), scale);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        read(&mut cx, window.into())
+    }
+
+    fn pixels(page: Page, scale: f32) -> Vec<u8> {
+        painted(page, scale, |cx, window| cx.capture_screenshot(window).unwrap().into_bytes())
+    }
+
+    fn largest_difference(rows: usize, mix: Mix, orders: [Order; 2]) -> u8 {
+        let cases = (0..12).flat_map(|seed| [1., 1.5, 2.].map(|scale| (seed, scale)));
+        let differences = cases.map(|(seed, scale)| {
+            let [a, b] = orders.map(|order| pixels(Page { content: Content::Random { seed, rows, mix }, order }, scale));
+            assert!(a.iter().any(|&byte| byte != a[0]), "nothing was painted");
+            a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+        });
+        differences.max().unwrap()
+    }
+
+    #[test]
+    fn glyphs_cover_each_other_in_reading_order_above_backgrounds_and_lines() {
+        let differences = [Mix::OneStyle, Mix::Loose, Mix::Piled].map(|mix| largest_difference(8, mix, [Order::Block, Order::Glyphs]));
+        assert_eq!(differences, [0, 0, 0]);
+    }
+
+    #[test]
+    fn a_line_of_one_style_looks_exactly_like_a_line_in_one_layer() {
+        assert_eq!(largest_difference(44, Mix::OneStyle, [Order::Block, Order::OneLayer]), 0);
+    }
+
+    #[test]
+    fn glyphs_from_several_atlas_pages_differ_only_by_rounding() {
+        let loose = largest_difference(44, Mix::Loose, [Order::Block, Order::Glyphs]);
+        assert!(loose <= 1, "{loose} of 255 where up to three glyphs overlap");
+        let piled = largest_difference(44, Mix::Piled, [Order::Block, Order::Glyphs]);
+        assert!(piled <= 2, "{piled} of 255 where more glyphs overlap");
+    }
+
+    #[test]
+    fn two_swapped_glyphs_or_a_background_on_top_are_far_beyond_rounding() {
+        let noticed = [Order::Swapped, Order::BackgroundLast].map(|order| largest_difference(8, Mix::Piled, [order, Order::Glyphs]));
+        assert!(noticed.iter().all(|&largest| largest > 100), "{noticed:?}");
+    }
+
+    #[test]
+    fn overlapping_emoji_from_several_atlas_pages_keep_their_order() {
+        let [shown, single] = [Order::Block, Order::Glyphs].map(|order| pixels(Page { content: Content::Emoji { reversed: false }, order }, 2.));
+        assert!(shown == single);
+        assert!(shown != pixels(Page { content: Content::Emoji { reversed: true }, order: Order::Block }, 2.));
+    }
+
+    #[test]
+    fn a_run_of_overlapping_glyphs_takes_one_place_in_the_draw_order() {
+        let place = |order| {
+            painted(Page { content: Content::Chain, order }, 1., |cx, window| {
+                cx.update_window(window, |_, window, _| window.painted_quads().last().unwrap().order).unwrap()
+            })
+        };
+        assert_eq!(place(Order::Block), 2);
+        assert!(place(Order::Glyphs) > 10);
     }
 }
