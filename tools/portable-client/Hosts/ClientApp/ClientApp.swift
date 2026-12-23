@@ -43,26 +43,15 @@ final class ClientApp {
         }
         self.window = window
         Desktop.back = { [weak self] in self?.escape() ?? false }
-        Desktop.taken = { [weak self] in self?.scroll($0) ?? false }
     }
 
     private func placeFocus() {
         guard let window else { return }
         if let wanted {
             if window.focus(on: wanted) { self.wanted = nil }
-        } else if !isEditing {
-            let chat = window.value("chat") != .null, found = window.pressedAt.x < screens["search"]?.size.width ?? 0
-            _ = window.focus(on: window.value("searching").isTruthy && (found || !chat) ? "search" : "draft")
+        } else if !window.editing, levels.isEmpty, dialogs.isEmpty, window.value("chat") != .null, window.value("modal") == .null {
+            _ = window.focus(on: "draft")
         }
-    }
-
-    private var isEditing: Bool { window?.editing == true || screens.values.contains(where: \.editing) }
-
-    private func scroll(_ name: String) -> Bool {
-        guard ["pageup", "pagedown"].contains(name), let window, let history = screens["history"], !screens.values.contains(where: \.editing) else { return false }
-        guard !window.value("finding").isTruthy, ["page", "menu", "dialog", "modal"].allSatisfy({ window.value($0) == .null }) else { return false }
-        history.key(name, modifiers: 0)
-        return true
     }
 
     private func escape() -> Bool {
