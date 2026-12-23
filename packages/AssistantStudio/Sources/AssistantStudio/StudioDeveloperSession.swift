@@ -641,8 +641,12 @@ public final class StudioDeveloperSession: StudioModelSink {
 
     private func stream(id: String, paths: [String], old: [String: String]) {
         let files = (try? studio.draftFiles(id)) ?? [:]
-        if paths.contains(currentPath), files[currentPath] == nil {
+        let gone = Set(paths.filter { files[$0] == nil })
+        streamer.drop(gone)
+        if gone.contains(currentPath) {
             currentPath = files.keys.filter { !$0.hasPrefix("assets/") }.min { Self.fileOrder($0) < Self.fileOrder($1) } ?? StudioWorkbench.placeholderPath
+        }
+        if let path = surface?.path, gone.contains(path) {
             surface?.show(path: currentPath, text: files[currentPath].map { String(decoding: $0, as: UTF8.self) } ?? StudioWorkbench.placeholder)
         }
         let texts = paths.filter { !$0.hasPrefix("assets/") }
@@ -652,6 +656,7 @@ public final class StudioDeveloperSession: StudioModelSink {
             let text = String(decoding: data, as: UTF8.self)
             streamer.enqueue(path: path, from: old[path], text: text) { [weak self] in self?.currentPath = path }
         }
+        streamer.resume()
         if isBusy, streamer.isStreaming { phase = .writing }
         changed()
     }

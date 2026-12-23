@@ -117,6 +117,19 @@ final class DeveloperSessionTests: DeveloperTestCase {
         }
     }
 
+    func testDeletingAFileThatIsBeingWrittenLeavesTheNextOneAlone() throws {
+        startPanel()
+        let id = try XCTUnwrap(session.projectID), path = "documents/added.loom", text = main
+        session.streamer.tick = 0.005
+        for change in [String(repeating: "// more\n", count: 60), nil] as [String?] {
+            studio.call("addon_write", ["id": id, "files": [path: change.map { $0 as Any } ?? NSNull()]]) { self.ok($0) }
+            XCTAssertEqual(session.streamer.isStreaming, change != nil)
+        }
+        idle()
+        XCTAssertEqual(editor.source, text)
+        XCTAssertEqual(session.currentPath, "documents/main.loom")
+    }
+
     func testSelfRepairFixesCompileErrorAndExhaustsOnPersistentTestFailure() throws {
         startPanel()
         model.append([.say("Adding a chart. "), .write("documents/main.loom") { $0.replacingOccurrences(of: "    SectionGap()\n", with: "    Chartt(type: .bars)\n    SectionGap()\n") }])
