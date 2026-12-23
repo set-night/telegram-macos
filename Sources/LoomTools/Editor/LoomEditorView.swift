@@ -2081,17 +2081,15 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let located = diagnostics.enumerated().filter { $0.element.line > 0 }
         let ranges = LoomSyntax.diagnosticRanges(currentText, locations: located.map { ($0.element.line, $0.element.column) })
         var marks: [CodeDiagnosticMark] = []
-        var lines: [Int: Bool] = [:]
         var quickFixAvailability = Array(repeating: false, count: diagnostics.count)
         for ((index, failure), range) in zip(located, ranges) {
             let hasQuickFix = !failure.transient && quickFix(for: failure, in: text, location: range.location) != nil
             marks.append(CodeDiagnosticMark(line: failure.line, column: failure.column, range: range, message: failure.message, isError: isError, hasQuickFix: hasQuickFix))
-            lines[failure.line] = (lines[failure.line] ?? false) || isError
             quickFixAvailability[index] = hasQuickFix
         }
         codeView.diagnosticMarks = marks
         ruler.errorLine = isError ? marks.first?.line : nil
-        ruler.diagnosticLines = lines
+        ruler.diagnosticLines = LoomCodeGutter.diagnosticLines(marks)
         minimap.diagnostics = marks
         return quickFixAvailability
     }
