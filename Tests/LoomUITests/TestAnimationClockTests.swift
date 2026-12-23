@@ -131,11 +131,12 @@ final class TestAnimationClockTests: XCTestCase {
         let owner = LoomLayer()
         let shader = LoomShaderState(owner: owner)
         shader.useManualTime(try XCTUnwrap(view.frameClock))
-        shader.animated = true
+        func animate(_ on: Bool) { shader.update(LoomShaderRequest(.record(["value": .string("wave"), "animated": .bool(on)])), theme: .light) }
+        animate(true)
         XCTAssertEqual(shader.time, 0)
         for _ in 0..<15 { clock.advance() }
         XCTAssertEqual(shader.time, 0.25, accuracy: 1e-12)
-        shader.animated = false
+        animate(false)
         XCTAssertEqual(shader.time, 0)
     }
 }

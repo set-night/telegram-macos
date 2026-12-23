@@ -376,43 +376,34 @@ final class LoomShaderState {
     private var retrying = false
     private(set) var skippedFrames = 0
     var frameSurfaces: [IOSurface] { frames.surfaces.map(\.surface) }
-    var still = false
+    private var model = LoomShaderModel()
+    private var watchdog = LoomShaderWatchdog()
     private(set) var stillKey: Int?
     weak var owner: LoomLayer?
     weak var hostRenderer: Renderer?
-    var name = ""
     var library: Int?
-    var budget: Double = 0.008
-    private var overBudget = 0
-    var args: [Float] = Array(repeating: 0, count: 32)
-    private var argStart: [Float]?
-    private var argCurve: LoomCurve?
-    private var argElapsed: Double = 0
-    private var clock: LoomShaderClockState?
-    var shownArgs: [Float] {
-        guard let argCurve, let argStart else { return args }
-        let k = Float(argCurve.progress(at: argElapsed))
-        return zip(argStart, args).map { $0 + ($1 - $0) * k }
+    var budget: Double {
+        get { watchdog.budget }
+        set { watchdog.budget = newValue }
     }
-    var fill = false
-    var animated = false
+    var name: String { model.name }
+    var args: [Float] { model.arguments }
+    var shownArgs: [Float] { model.shownArguments }
+    var fill: Bool { model.fill }
+    var still: Bool { model.still }
+    var animated: Bool { model.animated }
+    var draws: Int { model.draws }
+    private var clock: LoomShaderClockState?
     var software = false
     private let softwareWork = LoomSoftwarePassWork()
     var contents: Any?
     var background: CGColor?
     var borderWidth: CGFloat = 0
     private var texture: MTLTexture?
-    private var signature: Int?
-    private var drawnSize = CGSize.zero
-    private var needsDraw = true
-    private var dynamic = false
-    private var needsCapture = false
     var inputs: LoomShaderTextures?
     var holdsTexture: Bool { texture != nil }
     private(set) var passes: [LoomShaderPass] = []
-    private var passStart: [LoomShaderPass] = []
-    private var passCurve: LoomCurve?
-    private var passElapsed: Double = 0
+    private var passTween = LoomShaderTween<[LoomShaderPass]>()
     private var stopMotionFrames: (() -> Void)?
     private(set) var instances: [LoomShaderInstance]?
     private var instanceMotion: LoomInstanceMotion?
@@ -421,8 +412,7 @@ final class LoomShaderState {
     private static var passUsers = 0
 
     var shownPasses: [LoomShaderPass] {
-        guard let c = passCurve else { return passes }
-        return LoomShaderPass.mix(passStart, passes, Float(c.progress(at: passElapsed)))
+        passTween.progress.map { LoomShaderPass.mix($0.start, passes, $0.amount) } ?? passes
     }
     #if DEBUG || LOOM_TEST_CLOCK
     weak var manualClock: LoomFrameClock?
@@ -438,9 +428,7 @@ final class LoomShaderState {
         if animated { LoomShaderTicker.shared.remove(self) }
     }
     #endif
-    private let start = CACurrentMediaTime()
-    private var pausedAt: Double?
-    private var offset: Double = 0
+    private var playback = LoomShaderPlayback(start: CACurrentMediaTime())
 
     init(owner: LoomLayer) {
         self.owner = owner
@@ -499,20 +487,16 @@ final class LoomShaderState {
 
     private func setPasses(_ new: [LoomShaderPass], curve: LoomCurve?) {
         guard new != passes else { return }
-        let shown = shownPasses
-        if let curve, draws > 0, new.count == passes.count, zip(new, passes).allSatisfy({ $0.sameShape($1) }) {
-            passStart = shown
-            passCurve = curve
-            passElapsed = 0
+        if let curve = model.curve(curve), new.count == passes.count, zip(new, passes).allSatisfy({ $0.sameShape($1) }) {
+            passTween.begin(from: shownPasses, curve: curve)
             startMotion()
         } else {
-            passCurve = nil
+            passTween.stop()
         }
         if passes.isEmpty && !new.isEmpty { LoomShaderState.passUsers += 1 }
         if !passes.isEmpty && new.isEmpty { LoomShaderState.releasePassUser() }
         passes = new
-        if draws > 0 { dynamic = true }
-        needsDraw = true
+        model.change()
     }
 
     var shownInstances: [[Float]] { instanceMotion?.shown ?? instances?.map(\.values) ?? [] }
@@ -522,14 +506,13 @@ final class LoomShaderState {
         if let new {
             let motion = instanceMotion ?? LoomInstanceMotion()
             instanceMotion = motion
-            motion.retarget(old: instances ?? [], new: new, curve: draws > 0 ? curve : nil)
+            motion.retarget(old: instances ?? [], new: new, curve: model.curve(curve))
             if motion.isMoving { startMotion() }
         } else {
             instanceMotion = nil
         }
         instances = new
-        if draws > 0 { dynamic = true }
-        needsDraw = true
+        model.change()
     }
 
     private func startMotion() {
@@ -538,23 +521,13 @@ final class LoomShaderState {
     }
 
     private func stepMotion(_ dt: Double) {
-        if let c = passCurve {
-            passElapsed += dt
-            if passElapsed >= c.duration + c.delay { passCurve = nil }
-        }
-        if let c = argCurve {
-            argElapsed += dt
-            if argElapsed >= c.duration + c.delay {
-                argCurve = nil
-                argStart = nil
-            }
-        }
+        passTween.step(dt)
+        model.step(dt)
         instanceMotion?.step(dt)
-        if passCurve == nil && argCurve == nil && instanceMotion?.isMoving != true {
+        if !passTween.isMoving && !model.isMoving && instanceMotion?.isMoving != true {
             stopMotionFrames?()
             stopMotionFrames = nil
         }
-        needsDraw = true
         if !animated { refresh() }
     }
 
@@ -572,9 +545,7 @@ final class LoomShaderState {
     }
 
     func recordGPUTime(_ seconds: Double) {
-        guard seconds > 0 else { return }
-        if seconds > budget { overBudget += 1 } else { overBudget = 0 }
-        guard overBudget >= 3, let owner else { return }
+        guard watchdog.trips(after: seconds), let owner else { return }
         LoomShaders.shared.tripped.insert(trippedKey)
         owner.endShading()
     }
@@ -583,7 +554,7 @@ final class LoomShaderState {
 
     @discardableResult
     func update(_ request: LoomShaderRequest, theme: LoomTheme, bounded: Bool = false, pointer: LoomPointerBinding? = nil, curve: LoomCurve? = nil) -> Bool {
-        let name = request.name, fill = request.fill, still = request.still, animated = request.animated
+        let fill = request.fill
         setClock(LoomShaderClock(request.clock))
         let space = fill ? LoomRasterSpace.sRGB : displaySpace
         if let requested = request.passes {
@@ -602,29 +573,9 @@ final class LoomShaderState {
         var packed = LoomShaderState.pack(request.arguments, theme: theme, space: space)
         if bounded { packed = LoomShaderUniforms.bounded(packed) }
         if let pointer, let slot = pointer.shaderArgument { LoomShaderUniforms.set(pointer.argument, slot: slot, in: &packed) }
-        if name != self.name || packed != args || fill != self.fill {
-            if request.tweensArguments, let curve, draws > 0, name == self.name, fill == self.fill {
-                argStart = shownArgs
-                argCurve = curve
-                argElapsed = 0
-                startMotion()
-            } else {
-                argStart = nil
-                argCurve = nil
-            }
-            if draws > 0 { dynamic = true }
-            self.name = name
-            self.args = packed
-            if fill != self.fill { signature = nil }
-            self.fill = fill
-            needsDraw = true
-        }
-        if still != self.still {
-            self.still = still
-            needsDraw = true
-        }
-        if animated != self.animated {
-            self.animated = animated
+        let change = model.apply(request, arguments: packed, curve: curve)
+        if change.moves { startMotion() }
+        if change.startsOrStops {
             #if DEBUG || LOOM_TEST_CLOCK
             if manualClock != nil { return true }
             #endif
@@ -637,24 +588,17 @@ final class LoomShaderState {
         guard let owner = owner else { return }
         refreshes += 1
         mirror(owner)
-        if fill {
-            if owner.bounds.size != drawnSize { needsDraw = true }
-            if needsDraw { draw() }
-            return
+        switch model.refresh(size: owner.bounds.size, hasTexture: texture != nil, signature: currentSignature) {
+        case .wait: break
+        case .draw: draw()
+        case .capture: LoomShaders.scheduleCaptures()
         }
-        if currentSignature() != signature || (needsDraw && texture == nil) {
-            needsCapture = true
-            LoomShaders.scheduleCaptures()
-            return
-        }
-        if needsDraw { draw() }
     }
 
     func captureIfNeeded() {
-        guard needsCapture, let owner = owner else { return }
+        guard model.needsCapture, let owner = owner else { return }
         if pending(source) || (contents == nil && (owner as? TextLayer).map { $0.box != nil && !$0.hasGlyphs } == true) { return }
-        needsCapture = false
-        signature = currentSignature()
+        model.captured(currentSignature())
         capture()
         draw()
     }
@@ -739,12 +683,10 @@ final class LoomShaderState {
     static var keepsCaptures = false
     private(set) var lastCapture: CGImage?
     private(set) var captures = 0
-    private(set) var draws = 0
     private(set) var refreshes = 0
-    private var framesInFlight = 0
 
     func prepareCapture() {
-        guard needsCapture, let owner = owner else { return }
+        guard model.needsCapture, let owner = owner else { return }
         if software {
             texture = nil
             renderer = nil
@@ -796,8 +738,7 @@ final class LoomShaderState {
         #if DEBUG || LOOM_TEST_CLOCK
         if let manualClock { return animated ? manualClock.frameTarget - manualStart : 0 }
         #endif
-        if let p = pausedAt { return p - offset }
-        return CACurrentMediaTime() - start - offset
+        return playback.time(at: CACurrentMediaTime())
     }
 
     private var clockNow: Double {
@@ -826,16 +767,9 @@ final class LoomShaderState {
         return clock.advance(to: clockNow)
     }
 
-    func pause() {
-        if pausedAt == nil { pausedAt = CACurrentMediaTime() - start }
-    }
+    func pause() { playback.pause(at: CACurrentMediaTime()) }
 
-    func resume() {
-        if let p = pausedAt {
-            offset += (CACurrentMediaTime() - start) - p
-            pausedAt = nil
-        }
-    }
+    func resume() { playback.resume(at: CACurrentMediaTime()) }
 
     func draw() {
         guard let owner = owner else { return }
@@ -852,16 +786,16 @@ final class LoomShaderState {
         let size = owner.bounds.size
         guard let (pw, ph) = LoomShaderUniforms.pixels(size, scale: scale) else { return }
         if !fill && texture == nil {
-            needsCapture = true
+            model.requestCapture()
             LoomShaders.scheduleCaptures()
             return
         }
         #if DEBUG || LOOM_TEST_CLOCK
-        let continuous = animated && manualClock == nil
+        let output = model.output(isManual: manualClock != nil)
         #else
-        let continuous = animated
+        let output = model.output(isManual: false)
         #endif
-        if continuous {
+        if output == .live {
             let metal = self.metal
             if metal.superlayer !== owner { owner.insertSublayer(metal, at: 0) }
             if metal.frame != owner.bounds { metal.frame = owner.bounds }
@@ -882,7 +816,7 @@ final class LoomShaderState {
             steps = resolved
             builtins = b
         }
-        let uniforms = LoomShaderUniforms.block(size: size, scale: scale, time: still && !continuous ? 0 : LoomShaderUniforms.seconds(shaderTime), arguments: argCurve == nil ? args : shownArgs)
+        let uniforms = LoomShaderUniforms.block(size: size, scale: scale, time: output == .still ? 0 : LoomShaderUniforms.seconds(shaderTime), arguments: shownArgs)
         let fragmentTexture = fill ? s.placeholder : (texture ?? s.placeholder)
         let ownContent = fill ? nil : texture
         let time = uniforms[2]
@@ -921,17 +855,14 @@ final class LoomShaderState {
             if plain { return LoomShaderState.encode(queue: queue, pipeline: pipeline, target: target, uniforms: uniforms, texture: fragmentTexture, inputs: bindings, viewport: (pw, ph)) }
             return LoomShaderChain.encode(queue: queue, builtins: builtins, target: target, size: size, scale: scale, time: time, source: ownContent, inputs: bindings, steps: steps, cachedSource: cachedSource, first: first)
         }
-        if still && !continuous {
+        switch output {
+        case .still:
             guard drawStill(width: pw, height: ph, scale: scale, encode: encode) else { return }
             dropFrames()
-        } else if continuous {
+        case .live:
             dropStill()
             dropFrames()
-            if framesInFlight > 0 {
-                needsDraw = true
-                return
-            }
-            framesInFlight += 1
+            guard model.beginLiveFrame() else { return }
             let layer = metal
             LoomShaderState.renderQueue.async { [weak self] in
                 if let next = layer.nextDrawable(), let buffer = encode(next.texture) {
@@ -939,9 +870,9 @@ final class LoomShaderState {
                     buffer.present(next)
                     buffer.commit()
                 }
-                DispatchQueue.main.async { self?.framesInFlight -= 1 }
+                DispatchQueue.main.async { self?.model.endLiveFrame() }
             }
-        } else {
+        case .once:
             guard let (index, frame) = frames.next(width: pw, height: ph, space: drawSpace, resizable: plain) else {
                 skippedFrames += 1
                 retryDraw()
@@ -958,15 +889,13 @@ final class LoomShaderState {
             frames.show(index)
             showFrame(frame.surface, owner: owner, scale: scale, visible: CGRect(x: 0, y: 0, width: CGFloat(pw) / CGFloat(frame.width), height: CGFloat(ph) / CGFloat(frame.height)))
         }
-        drawnSize = size
-        needsDraw = false
-        draws += 1
+        model.drew(size: size)
         LoomShaders.drawCount += 1
-        if !animated && !dynamic && !fill {
+        if !model.keepsTexture {
             texture = nil
             renderer = nil
         }
-        if continuous, let metalLayer, metalLayer.isHidden { metalLayer.isHidden = false }
+        if output == .live, let metalLayer, metalLayer.isHidden { metalLayer.isHidden = false }
     }
 
     private func drawSoftware(_ owner: LoomLayer) {
@@ -984,9 +913,7 @@ final class LoomShaderState {
         }
         if LoomShaderState.keepsCaptures { lastCapture = captured }
         captures += 1
-        drawnSize = size
-        needsDraw = false
-        draws += 1
+        model.drew(size: size)
         LoomShaders.drawCount += 1
         let work = softwareWork
         let generation = work.next()
@@ -1027,13 +954,13 @@ final class LoomShaderState {
     }
 
     private func retryDraw() {
-        needsDraw = true
+        model.redraw()
         guard !retrying else { return }
         retrying = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in
             guard let self else { return }
             self.retrying = false
-            guard self.needsDraw else { return }
+            guard self.model.needsDraw else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self.refresh()
@@ -1134,17 +1061,11 @@ final class LoomShaderState {
 
     func setPointerArgument(_ index: Int, _ value: SIMD4<Float>) {
         let passesChanged = !passes.isEmpty && LoomShaderPass.inject(value, into: &passes)
-        guard passesChanged || LoomShaderUniforms.value(slot: index, of: args) != value else { return }
-        LoomShaderUniforms.set(value, slot: index, in: &args)
-        dynamic = true
-        needsDraw = true
+        guard model.point(value, slot: index, passesChanged: passesChanged) else { return }
         if !animated { refresh() }
     }
 
-    func invalidateInputs() {
-        needsDraw = true
-        dynamic = true
-    }
+    func invalidateInputs() { model.invalidate() }
 
     func inputsChanged() {
         invalidateInputs()
@@ -1152,7 +1073,7 @@ final class LoomShaderState {
     }
 
     func tick() {
-        needsDraw = true
+        model.redraw()
         draw()
     }
 
@@ -1522,7 +1443,7 @@ extension Renderer {
             s.inputs = nil
             s.invalidateInputs()
         }
-        s.budget = trusted ? 0.008 : 0.002
+        s.budget = LoomShaderWatchdog.budget(trusted: trusted)
         s.host = hostView as? LoomView
         s.hostRenderer = self
         let curve = l.animating && !CATransaction.disableActions() ? l.curve : nil
