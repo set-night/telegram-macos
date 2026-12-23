@@ -1240,7 +1240,7 @@ final class Screen: LoomRuntimeDelegate {
         if step.axis == .vertical {
             e.scrollOffset.y = CGFloat(step.newOffset)
             e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
-            painter.scrolled = (e, painter.time)
+            painter.scrolled = (e, clock.now)
         } else if e.isPager {
             swipe(e, to: CGFloat(step.newOffset))
         } else {
@@ -1249,6 +1249,8 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     var bar: ScrollBar { painter.bar }
+
+    func indicator(_ e: Element) -> Double { painter.indicator(e) }
 
     private func showBar(at p: CGPoint?) -> Bool {
         if painter.bar.isPressed { return true }
@@ -2061,6 +2063,6 @@ final class Screen: LoomRuntimeDelegate {
         guard let step = steps[name] else { return }
         e.scrollOffset.y = min(max(0, e.scrollOffset.y + step), e.maxScrollOffset)
         e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
-        painter.scrolled = (e, painter.time)
+        painter.scrolled = (e, clock.now)
     }
 }
