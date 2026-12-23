@@ -24,6 +24,12 @@ public enum LoomRasterSpace {
     static let chromaticThreshold = 24
     static let maxDeepRasterDepth = 6
 
+    static func holdsDeepRaster<Node>(_ node: Node, depth: Int = 0, children: (Node) -> [Node], isDeep: (Node) -> Bool) -> Bool {
+        if isDeep(node) { return true }
+        guard depth < maxDeepRasterDepth else { return false }
+        return children(node).contains { holdsDeepRaster($0, depth: depth + 1, children: children, isDeep: isDeep) }
+    }
+
     static func isChromatic(red: Double, green: Double, blue: Double) -> Bool {
         (max(red, green, blue) - min(red, green, blue)) * 255 > Double(chromaticThreshold)
     }
