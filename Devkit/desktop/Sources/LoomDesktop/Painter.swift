@@ -16,6 +16,7 @@ final class Painter {
             if active { dustTime = time }
         }
     }
+    var flushes: Int?
     private var active = false
     private var dustTime = 0.0
     var dustLimit: Int?
@@ -190,15 +191,29 @@ final class Painter {
         return false
     }
 
-    private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+    @discardableResult
+    private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) -> Area? {
         if let reorder, reorder.isLifted {
             if e === reorder.container { gap(reorder, canvas) }
-            if e === reorder.loop { return drawRows(reorder, canvas, visible) }
+            if e === reorder.loop {
+                drawRows(reorder, canvas, visible)
+                return nil
+            }
         }
+        guard let flushes else {
+            forEachShown(e) { child, look in
+                draw(child, look, canvas, visible)
+                return true
+            }
+            return nil
+        }
+        var reach: Area? = .nowhere
         forEachShown(e) { child, look in
             draw(child, look, canvas, visible)
+            reach = reach.flatMap { known in look.reach(at: flushes).map(known.joined) }
             return true
         }
+        return reach
     }
 
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
@@ -224,7 +239,11 @@ final class Painter {
 
     private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         if hidesDividers, e.kind == .divider { return }
-        if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        if e.kind.isTransparent {
+            if let reach = drawChildren(e, canvas, visible), let flushes { look.keep(reach, at: flushes) }
+            return
+        }
+        if let flushes, look.bounded || e.children.isEmpty { look.keep(reach(e, look, .nowhere), at: flushes) }
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
@@ -372,9 +391,14 @@ final class Painter {
                 if scrolls { scroller(e, c) }
                 return
             }
-            drawChildren(e, c, visible)
+            if let inner = drawChildren(e, c, visible), let flushes, !look.bounded { look.keep(reach(e, look, inner), at: flushes) }
         }
         paintBorder?()
+    }
+
+    private func reach(_ e: Element, _ look: Look, _ content: Area) -> Area {
+        let frame = e.frame, area = Area(CGRect(origin: .zero, size: frame.size)).joined(content)
+        return look.moves(e) ? Self.pose(e).area(area.rect) : area.moved(frame.origin.x.native, frame.origin.y.native)
     }
 
     private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
