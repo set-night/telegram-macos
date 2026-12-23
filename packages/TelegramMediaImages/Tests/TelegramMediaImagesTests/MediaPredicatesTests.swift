@@ -14,6 +14,24 @@ final class MediaPredicatesTests: XCTestCase {
         XCTAssertFalse(file([.FileName(fileName: "a.bin")]).isMusicFile)
     }
 
+    func testVideoGridNeedsTheThumbnailUntilTheFrameIsComplete() {
+        let frame = Data([1, 2])
+        XCTAssertTrue(prefetchNeedsThumbnail(.init(Data([3]), nil, true)))
+        XCTAssertTrue(prefetchNeedsThumbnail(.init(Data([3]), frame, false)))
+        XCTAssertFalse(prefetchNeedsThumbnail(.init(Data([3]), frame, true)))
+    }
+
+    func testMediaRequestsBoundTheSizeAndOnlyKeyCompleteImages() throws {
+        for size: CGFloat in [0.5, 8192.5, .nan, .infinity] {
+            XCTAssertNil(mediaImageOptions(maxPixelSize: size, identity: nil, complete: true, transform: false))
+        }
+        let partial = try XCTUnwrap(mediaImageOptions(maxPixelSize: 120.9, identity: "frame", complete: false, transform: false))
+        XCTAssertEqual(partial.maxPixelSize, 120)
+        XCTAssertTrue(partial.incremental)
+        XCTAssertNil(partial.sourceIdentity)
+        XCTAssertEqual(mediaImageOptions(maxPixelSize: 120.9, identity: "frame", complete: true, transform: false)?.sourceIdentity, "frame")
+    }
+
     func testSilentVideoIsFoundAfterOtherAttributes() {
         XCTAssertTrue(file([.FileName(fileName: "a.mp4"), .Video(duration: 5, size: PixelDimensions(width: 100, height: 100), flags: [.isSilent], preloadSize: nil, coverTime: nil, videoCodec: nil)]).hasNoSound)
         XCTAssertFalse(file([.FileName(fileName: "a.mp4"), .Video(duration: 5, size: PixelDimensions(width: 100, height: 100), flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)]).hasNoSound)
