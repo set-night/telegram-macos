@@ -1,0 +1,4 @@
+ThemeHubsProbe test
+../base/packages/ColorPalette test
+../base/packages/PlatformServices test
+../base/packages/PlatformMac test
