@@ -17,14 +17,19 @@ public struct LinuxKeyboardLanguages {
         private let languages: [String: [String]]
 
         public init?() {
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: "/usr/share/X11/xkb/rules/evdev.xml")) else { return nil }
-            self.init(systemRules: data)
+            let rules = URL(fileURLWithPath: "/usr/share/X11/xkb/rules", isDirectory: true)
+            guard let data = try? Data(contentsOf: rules.appendingPathComponent("evdev.xml")) else { return nil }
+            self.init(systemRules: data, extraRules: try? Data(contentsOf: rules.appendingPathComponent("evdev.extras.xml")))
         }
 
-        init?(systemRules: Data) {
+        init?(systemRules: Data, extraRules: Data? = nil) {
             var reader = RulesReader()
             guard reader.read(systemRules), !reader.languages.isEmpty else { return nil }
-            languages = reader.languages
+            var extras = RulesReader()
+            if let extraRules, extras.read(extraRules) {
+                reader.languages.merge(extras.languages) { standard, _ in standard }
+            }
+            languages = reader.languages.filter { !$0.value.isEmpty }
         }
 
         public func resolve(layouts: String, variants: String = "", activeGroup: Int) -> LinuxKeyboardLanguages {
@@ -102,7 +107,7 @@ private struct RulesReader {
             if path == ["xkbConfigRegistry", "layoutList", "layout"] {
                 layout = name
                 languages[name] = codes
-            } else if path == ["xkbConfigRegistry", "layoutList", "layout", "variantList", "variant"], !layout.isEmpty, !codes.isEmpty {
+            } else if path == ["xkbConfigRegistry", "layoutList", "layout", "variantList", "variant"], !layout.isEmpty {
                 languages[layout + "+" + name] = codes
             }
         default: break

@@ -46,6 +46,38 @@ final class LinuxKeyboardLanguagesTests: XCTestCase {
         XCTAssertEqual(registry.resolve(layouts: "us", variants: "intl", activeGroup: 0).keyboardLanguage, "en")
     }
 
+    func testExtraLayoutsAndVariantsKeepStandardLanguages() throws {
+        let extra = """
+        <xkbConfigRegistry><layoutList>
+          <layout><configItem><name>ca</name><languageList><iso639Id>eng</iso639Id></languageList></configItem>
+            <variantList>
+              <variant><configItem><name>multi</name></configItem></variant>
+              <variant><configItem><name>ru</name><languageList><iso639Id>rus</iso639Id></languageList></configItem></variant>
+            </variantList>
+          </layout>
+          <layout><configItem><name>us</name></configItem>
+            <variantList>
+              <variant><configItem><name>intl</name><languageList><iso639Id>fra</iso639Id></languageList></configItem></variant>
+            </variantList>
+          </layout>
+          <layout><configItem><name>eu</name><languageList><iso639Id>deu</iso639Id></languageList></configItem></layout>
+        </layoutList></xkbConfigRegistry>
+        """
+        let registry = try XCTUnwrap(LinuxKeyboardLanguages.Registry(systemRules: Data(rules.utf8), extraRules: Data(extra.utf8)))
+        let result = registry.resolve(layouts: "us,ca,ca,eu", variants: "intl,ru,multi,", activeGroup: 1)
+        XCTAssertEqual(result.keyboardLanguage, "ru")
+        XCTAssertEqual(result.keyboardLanguages, ["en", "ru", "fr", "de"])
+        XCTAssertEqual(registry.resolve(layouts: "ca", activeGroup: 0).keyboardLanguages, ["fr", "en"])
+    }
+
+    func testTruncatedExtrasCannotPartiallyChangeTheRegistry() throws {
+        let partial = Data(rules.replacingOccurrences(of: "<name>us</name>", with: "<name>other</name>").dropLast(10).utf8)
+        let registry = try XCTUnwrap(LinuxKeyboardLanguages.Registry(systemRules: Data(rules.utf8), extraRules: partial))
+        let result = registry.resolve(layouts: "other,us", variants: "ru,", activeGroup: 0)
+        XCTAssertNil(result.keyboardLanguage)
+        XCTAssertEqual(result.keyboardLanguages, ["en"])
+    }
+
     func testUnknownAndEmptyGroupsKeepTheirPositions() throws {
         let registry = try XCTUnwrap(LinuxKeyboardLanguages.Registry(systemRules: Data(rules.utf8)))
         let result = registry.resolve(layouts: "unknown,,ca,us", activeGroup: 2)
