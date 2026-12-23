@@ -1,6 +1,7 @@
 import AppKit
 import LoomCore
 import LoomDeformables
+import LoomGame
 import LoomSIMD
 import LoomUI
 
@@ -235,7 +236,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     var handlers: Set<String> = []
     var wasAwake = false
     var slowFrames = 0
-    var particles: P2Particles?
+    var particles: LoomConfetti?
     var particleRenderer: P2ParticleRenderer?
     var records: [JointRecord] = []
     var pendingJoints = false
@@ -1235,7 +1236,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             room = min(n, max(0, limit - others - (particles?.count ?? 0)))
             guard room > 0 else { return }
         }
-        let p = particles ?? P2Particles(limit: limit)
+        let p = particles ?? LoomConfetti(limit: limit)
         particles = p
         if particleRenderer == nil {
             let r: P2ParticleRenderer = (Loom2D.forceLayerParticles ? nil : P2MetalParticleRenderer()) ?? P2LayerParticleRenderer()
@@ -1267,7 +1268,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         }
     }
 
-    func stepParticles(_ p: P2Particles, _ dt: Float) {
+    func stepParticles(_ p: LoomConfetti, _ dt: Float) {
         p.step(dt, gravity: config.gravity, floor: config.bounds ? Float(containerSize.height) : nil)
         stats.particles = p.count
         guard let r = particleRenderer, let host = r.layer.superlayer else { return }
@@ -2241,5 +2242,172 @@ extension LoomPhysicsPlugin {
 
     func deformableTransform(_ model: P2Deformable) -> CATransform3D {
         CATransform3DMakeTranslation(CGFloat(model.displayedCenter.x) - model.layout.x, CGFloat(model.displayedCenter.y) - model.layout.y, 0)
+    }
+}
+
+protocol P2ParticleRenderer: AnyObject {
+    var layer: CALayer { get }
+    var drawableWaitMs: Double { get }
+    func draw(_ particles: LoomConfetti, size: CGSize, scale: CGFloat)
+}
+
+final class P2MetalParticleRenderer: P2ParticleRenderer {
+    struct Shared {
+        let device: MTLDevice
+        let queue: MTLCommandQueue
+        let pipeline: MTLRenderPipelineState
+    }
+
+    static var sharedState: Shared?
+    static var failed = false
+
+    static func shared() -> Shared? {
+        if let s = sharedState { return s }
+        if failed { return nil }
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+              let library = try? device.makeLibrary(source: shaderSource, options: nil),
+              let vertex = library.makeFunction(name: "loom2dParticleVertex"), let fragment = library.makeFunction(name: "loom2dParticleFragment") else {
+            failed = true
+            return nil
+        }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = vertex
+        d.fragmentFunction = fragment
+        let a = d.colorAttachments[0]!
+        a.pixelFormat = .bgra8Unorm
+        a.isBlendingEnabled = true
+        a.sourceRGBBlendFactor = .one
+        a.sourceAlphaBlendFactor = .one
+        a.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        guard let pipeline = try? device.makeRenderPipelineState(descriptor: d) else {
+            failed = true
+            return nil
+        }
+        let s = Shared(device: device, queue: queue, pipeline: pipeline)
+        sharedState = s
+        return s
+    }
+
+    static let shaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Instance { float2 pos; float2 ax; float2 ay; uint color; uint shape; };
+    struct VOut { float4 position [[position]]; float2 uv; float4 color; uint shape [[flat]]; };
+    vertex VOut loom2dParticleVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device Instance *instances [[buffer(0)]], constant float2 &viewport [[buffer(1)]]) {
+        Instance i = instances[iid];
+        float2 c = float2((vid & 1) ? 1.0 : -1.0, (vid & 2) ? 1.0 : -1.0);
+        float2 p = i.pos + i.ax * c.x + i.ay * c.y;
+        VOut o;
+        o.position = float4(p.x / viewport.x * 2.0 - 1.0, 1.0 - p.y / viewport.y * 2.0, 0.0, 1.0);
+        o.uv = c;
+        o.color = unpack_unorm4x8_to_float(i.color);
+        o.shape = i.shape;
+        return o;
+    }
+    fragment float4 loom2dParticleFragment(VOut in [[stage_in]]) {
+        float d = in.shape == 1 ? length(in.uv) : max(abs(in.uv.x), abs(in.uv.y));
+        float w = max(fwidth(d), 0.001);
+        float a = 1.0 - smoothstep(1.0 - w, 1.0, d);
+        return in.color * a;
+    }
+    """
+
+    let shared: Shared
+    let metalLayer = CAMetalLayer()
+    var layer: CALayer { metalLayer }
+    var drawableWaitMs: Double = 0
+    let inFlight = DispatchSemaphore(value: LoomConfettiSurface.framesInFlight)
+
+    init?() {
+        guard let s = P2MetalParticleRenderer.shared() else { return nil }
+        shared = s
+        metalLayer.device = s.device
+        metalLayer.pixelFormat = .bgra8Unorm
+        metalLayer.isOpaque = false
+        metalLayer.framebufferOnly = true
+        if #available(macOS 10.13.2, *) { metalLayer.maximumDrawableCount = LoomConfettiSurface.framesInFlight }
+        metalLayer.allowsNextDrawableTimeout = true
+        metalLayer.zPosition = 1000
+    }
+
+    func draw(_ particles: LoomConfetti, size: CGSize, scale: CGFloat) {
+        drawableWaitMs = 0
+        guard let surface = LoomConfettiSurface(size: size, scale: scale) else { return }
+        if metalLayer.contentsScale != surface.scale { metalLayer.contentsScale = surface.scale }
+        if metalLayer.drawableSize != surface.drawable { metalLayer.drawableSize = surface.drawable }
+        let instances = particles.instances
+        guard inFlight.wait(timeout: .now()) == .success else { return }
+        let waitStart = DispatchTime.now().uptimeNanoseconds
+        let next = metalLayer.nextDrawable()
+        drawableWaitMs = Double(DispatchTime.now().uptimeNanoseconds - waitStart) / 1e6
+        guard let target = next, let commands = shared.queue.makeCommandBuffer() else {
+            inFlight.signal()
+            return
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        if !instances.isEmpty, let buffer = shared.device.makeBuffer(bytes: instances, length: instances.count * MemoryLayout<LoomConfettiInstance>.stride, options: .storageModeShared),
+           let encoder = commands.makeRenderCommandEncoder(descriptor: pass) {
+            var viewport = SIMD2<Float>(Float(size.width), Float(size.height))
+            encoder.setRenderPipelineState(shared.pipeline)
+            encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&viewport, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
+            encoder.endEncoding()
+        } else if let encoder = commands.makeRenderCommandEncoder(descriptor: pass) {
+            encoder.endEncoding()
+        }
+        let semaphore = inFlight
+        commands.addCompletedHandler { _ in semaphore.signal() }
+        commands.present(target)
+        commands.commit()
+    }
+}
+
+final class P2LayerParticleRenderer: P2ParticleRenderer {
+    static let maxLayers = 300
+    let layer = CALayer()
+    let drawableWaitMs: Double = 0
+    private struct LayerSlot {
+        let layer: CALayer
+        var shownColor: UInt32?
+    }
+
+    private var pool: [LayerSlot] = []
+
+    init() {
+        layer.zPosition = 1000
+    }
+
+    func draw(_ particles: LoomConfetti, size: CGSize, scale: CGFloat) {
+        let instances = particles.instances.prefix(P2LayerParticleRenderer.maxLayers), n = instances.count
+        while pool.count < n {
+            let l = CALayer()
+            l.actions = ["position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
+            layer.addSublayer(l)
+            pool.append(LayerSlot(layer: l))
+        }
+        for i in 0..<pool.count {
+            let l = pool[i].layer
+            guard i < n else {
+                l.isHidden = true
+                continue
+            }
+            let piece = instances[i], tile = LoomConfettiTile(piece)
+            l.isHidden = false
+            l.bounds = CGRect(origin: .zero, size: tile.size)
+            l.position = tile.center
+            l.transform = CATransform3DMakeRotation(tile.angle, 0, 0, 1)
+            l.cornerRadius = tile.cornerRadius
+            if pool[i].shownColor != piece.color {
+                let color = LoomConfettiTile.components(piece.color)
+                l.backgroundColor = CGColor.loomSRGB(red: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
+                pool[i].shownColor = piece.color
+            }
+        }
     }
 }
