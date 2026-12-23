@@ -38,6 +38,20 @@ final class ColorPickerModelTests: XCTestCase {
         XCTAssertEqual(flat.pick(.color, at: CGPoint(x: 10, y: 20), dragging: true, from: color), color)
     }
 
+    func testAPickerLowerThanItsBarHasNoPlane() {
+        let low = CGSize(width: 350, height: 30), picker = ColorPickerGeometry(size: low)
+        XCTAssertEqual(picker.planeFrame.size, CGSize(width: 350, height: 0))
+        XCTAssertEqual(picker.knobFrame(LoomHSV(hue: 0.5, saturation: 0.5, brightness: 1)), CGRect(x: 152.5, y: 0, width: 45, height: 45))
+        var state = self.picker("#2481cc")
+        let color = state.hsv
+        XCTAssertEqual(state.press(at: CGPoint(x: 200, y: 25), in: low), "#2481cc")
+        XCTAssertNil(state.drag(to: CGPoint(x: 300, y: 5), in: low))
+        XCTAssertEqual(state.hsv, color)
+        _ = state.press(at: CGPoint(x: 175, y: 10), in: low)
+        XCTAssertEqual(state.drag(to: CGPoint(x: 400, y: 10), in: low), "#000000")
+        XCTAssertEqual(state.hsv.hue, color.hue)
+    }
+
     func testEveryByteSurvivesTheConversion() {
         for byte in 0...255 {
             let pair = String(format: "%02x", byte)
