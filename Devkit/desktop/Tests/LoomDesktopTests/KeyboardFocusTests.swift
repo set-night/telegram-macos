@@ -217,4 +217,64 @@ final class KeyboardFocusTests: XCTestCase {
             XCTAssertEqual(id, expected)
         }
     }
+
+    func testGlassControlsTakeTheSameKeys() throws {
+        let supported = GlassSetting.supported
+        GlassSetting.requested = .gpui
+        GlassSetting.supported = { true }
+        defer {
+            GlassSetting.requested = nil
+            GlassSetting.supported = supported
+        }
+        let size = CGSize(width: 400, height: 300)
+        let screen = try Screen(document: LoomCompiler.compile("""
+        state on = false
+        state step = 0
+        state tab = 1
+        VStack(spacing: 10) {
+            Toggle(isOn: $on).onChange { emit("switch", newValue) }.id("toggle")
+            StepSlider(value: step, steps: ["S", "M", "L"]).frame(width: 200).onChange { step = newValue; emit("step", newValue) }.id("step")
+            Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").onTap { emit("tab", tab) }.id("tabs")
+            ZStack {}.frame(width: 80, height: 40).glass(radius: 20, interactive: true).onTap { emit("glass") }.id("glass")
+        }.frame(width: 400, height: 300)
+        """), title: "", size: size, state: [:])
+        var sent = 0
+        screen.painter.glass.send = { _ in
+            sent += 1
+            return true
+        }
+        screen.painter.glassLabels.rasterize = { text, _, _, _ in GlassLabel(advance: Double(text.count) * 7) }
+        screen.emitted = { name, args in
+            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
+            return true
+        }
+        var time = 0.0
+        func press(_ keys: String...) -> [String] {
+            events = []
+            for key in keys {
+                if !screen.takes(key, modifiers: 0) { screen.key(key, modifiers: 0) }
+                time += 1
+                screen.frame(size, scale: 1, time: time)
+            }
+            return events
+        }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertGreaterThan(sent, 0)
+        XCTAssertEqual(press("tab", "space", "enter"), ["switch true", "switch false"])
+        XCTAssertEqual(press("tab", "right", "right", "left"), ["step 1", "step 2", "step 1"])
+        XCTAssertEqual(press("tab", "space", "right"), [])
+        let tabs = try XCTUnwrap(screen.focused)
+        XCTAssertNotNil(screen.painter.glassControl(tabs))
+        XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Two"])
+        let ring = try XCTUnwrap(screen.focusRing).frame, control = screen.window(tabs).bounds(CGRect(origin: .zero, size: tabs.frame.size))
+        XCTAssertEqual(ring, control.insetBy(dx: -3, dy: -3))
+        XCTAssertEqual(press("tab", "space"), ["glass"])
+        XCTAssertNil(screen.pressingGlass)
+        XCTAssertTrue(screen.painter.swells.isEmpty)
+        let segment = CGPoint(x: control.midX, y: control.midY)
+        screen.down(segment, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(screen.segmenting)
+        XCTAssertNil(screen.focused)
+        screen.up(segment, button: 0, clicks: 1, modifiers: 0)
+    }
 }
