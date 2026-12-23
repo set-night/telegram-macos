@@ -1,0 +1,88 @@
+name: gpui 902
+
+on:
+  push:
+    branches: ['ci/gpui-902*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GPUI_LEAK_DETECTION: '1'
+  CARGO_TERM_COLOR: never
+
+jobs:
+  renderer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, path: patch }
+      - uses: actions/checkout@v4
+        with: { repository: TelegramMessenger/gpui, ref: b010cf44bd8f5cad78b96b6ce2770027dd6010dc, persist-credentials: false, fetch-depth: 0, path: gpui }
+      - name: The checked tree is the tree of the commit
+        working-directory: gpui
+        run: |
+          git apply --index ../patch/change.patch
+          git write-tree
+          test "$(git write-tree)" = c342d8598d77976b2e3956cf36c28d8b4a937987
+      - uses: ./gpui/.github/actions/linux-deps
+      - name: Renderer suite
+        working-directory: gpui
+        run: cargo test --locked -p gpui_renderer_wgpu --lib -- --test-threads=1
+      - name: The new test fails without the fix
+        if: ${{ !cancelled() }}
+        working-directory: gpui
+        run: |
+          python3 - <<'P'
+          p = "crates/gpui_renderer_wgpu/src/wgpu_renderer/effect.rs"
+          s = open(p).read()
+          fix = "        if !has_effects {\n            self.trim(None);\n        }\n"
+          assert s.count(fix) == 1
+          open(p, "w").write(s.replace(fix, "        let _ = has_effects;\n"))
+          P
+          git diff --stat
+          if cargo test --locked -p gpui_renderer_wgpu --lib -- --test-threads=1 > negative.txt 2>&1; then echo "passed without the fix"; exit 1; fi
+          grep -E "FAILED|panicked|left:|right:|test result" negative.txt
+          test "$(grep -c '\.\.\. FAILED' negative.txt)" = 1
+          grep -q 'effect_pool_returns_to_budget_on_the_first_frame_without_effects ... FAILED' negative.txt
+          git checkout -- crates
+          git write-tree
+      - name: Platform renderer suite
+        if: ${{ !cancelled() }}
+        working-directory: gpui
+        run: cargo test --locked -p gpui_platform --test renderer -- --test-threads=1
+
+  library:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, path: patch }
+      - uses: actions/checkout@v4
+        with: { repository: TelegramMessenger/gpui, ref: b010cf44bd8f5cad78b96b6ce2770027dd6010dc, persist-credentials: false, fetch-depth: 0, path: gpui }
+      - name: The checked tree is the tree of the commit
+        working-directory: gpui
+        run: |
+          git apply --index ../patch/change.patch
+          git write-tree
+          test "$(git write-tree)" = c342d8598d77976b2e3956cf36c28d8b4a937987
+      - uses: ./gpui/.github/actions/linux-deps
+      - name: Format, todos and release notes
+        working-directory: gpui
+        run: |
+          cargo fmt -p gpui_renderer_wgpu --check
+          ./script/check-todos
+          ./script/release-notes check
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        working-directory: gpui
+        run: cargo clippy --locked -p gpui_renderer_wgpu --lib --tests -- -D warnings
+      - name: gpui suite
+        if: ${{ !cancelled() }}
+        working-directory: gpui
+        run: cargo test --locked -p gpui --no-default-features --lib -- --test-threads=1
