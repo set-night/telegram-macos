@@ -285,6 +285,13 @@ final class Painter {
             }
             return
         }
+        if e.style.mask != .null {
+            switch cut(e, c, bounds, visible) {
+            case .nothing: break
+            case let .round(rect, corners): return c.clipping(rect, corners) { paint(e, look, shown, $0, bounds, radii, resting: resting, visible) }
+            case let .shape(mask): c.mask = mask
+            }
+        }
         paint(e, look, shown, c, bounds, radii, resting: resting, visible)
     }
 
@@ -621,6 +628,7 @@ final class Painter {
             return
         }
         let coat = panel(fields)
+        if c.mask != nil, radii.isZero { return c.fill(bounds, radii, coat.fill) }
         if fields["shadow"]?.isTruthy ?? true { c.shadow(bounds, radii, dx: 0, dy: 1, blur: 6, Ink(0, 0, 0, 0.12)) }
         c.fill(bounds, radii, coat.fill, border: coat.line == nil ? 0 : 0.5, borderInk: coat.line ?? Ink.clear)
     }
@@ -717,11 +725,13 @@ final class Painter {
     private func path(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ shown: Shown?) {
         let s = e.style
         guard let (vector, node, inner) = outline(e, c, bounds) else { return }
+        let box = inner.t.bounds(vector.box(node) ?? bounds)
+        if let mask = c.mask, s.fillRule == "evenOdd", mask.isFramed(by: box, vector, node) { return }
         if let ink = shown?.fill.ink ?? palette.ink(s.background ?? s.foreground) {
             loom_path_begin()
             inner.trace(vector, node)
-            inner.shade(vector, node, ink)
-            loom_path_fill(ink.faded(c.alpha).packed, s.fillRule == "evenOdd")
+            if c.stencil == nil { inner.shade(vector, node, ink) }
+            loom_path_fill((c.stencil?.pour(ink.a * c.alpha, over: box) ?? ink.faded(c.alpha)).packed, s.fillRule == "evenOdd")
         }
         let border = shown?.border ?? Double(s.borderWidth)
         guard border > 0 else { return }
@@ -731,8 +741,8 @@ final class Painter {
         for length in dash.compactMap(\.asDouble) { loom_path_dash(Float(length * c.t.magnitude)) }
         let caps = ["butt": 0, "round": 1, "square": 2], joins = ["miter": 0, "round": 1, "bevel": 2]
         let edge = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
-        c.shade(vector, node, stroke: s.stroke, width: border, through: inner.t, edge)
-        loom_path_stroke(edge.faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
+        if c.stencil == nil { c.shade(vector, node, stroke: s.stroke, width: border, through: inner.t, edge) }
+        loom_path_stroke((c.stencil?.pour(edge.a * c.alpha, over: box) ?? edge.faded(c.alpha)).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
     }
 
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area, _ dividerInk: Ink?) {
@@ -955,7 +965,7 @@ final class Painter {
         return takesState(e) && holds(e)
     }
 
-    private static func placed(_ size: CGSize, in rect: CGRect, mode: String) -> CGRect {
+    static func placed(_ size: CGSize, in rect: CGRect, mode: String) -> CGRect {
         guard size.width > 0, size.height > 0, mode != "stretch" else { return rect }
         let fit = min(rect.width / size.width, rect.height / size.height), fill = max(rect.width / size.width, rect.height / size.height)
         let k = mode == "fill" ? fill : mode == "center" || mode == "original" ? 1 : fit

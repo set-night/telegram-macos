@@ -94,6 +94,8 @@ extension Painter {
                   let path = GlassPath(vector.content, node, into: rect) else { return nil }
             made.path = path
             made.pathData = data
+        } else if let mask = glassMask(e, rect) {
+            (made.path, made.pathData, made.look.clip) = (mask.path, mask.name, true)
         }
         return made
     }
@@ -134,7 +136,7 @@ extension Painter {
                     resting = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(resting)
                     factor *= press.scale
                 }
-                if let look = glassLook(child), glassSegments(child) == nil, let made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl) {
+                if s.mask == .null, let look = glassLook(child), glassSegments(child) == nil, let made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl) {
                     members.append(made)
                 }
                 guard s.glassGroup < 0 else { continue }
