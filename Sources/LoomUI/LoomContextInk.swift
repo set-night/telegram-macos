@@ -5,6 +5,12 @@ private extension LoomCornerRadii {
     var equal: Bool { topLeading == topTrailing && topLeading == bottomLeading && topLeading == bottomTrailing }
 }
 
+public extension LoomImageTransform {
+    static func undoOrientation(_ orientation: CGImagePropertyOrientation, of image: CGImage) -> CGImage? {
+        undoOrientation(rawValue: orientation.rawValue, of: image)
+    }
+}
+
 public final class LoomContextInk {
     private enum Mask {
         case none
