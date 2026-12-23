@@ -47,6 +47,16 @@ public extension NSWindow {
     var hasTextResponder: Bool { firstResponder is NSText || firstResponder is NSTextField }
 }
 
+public extension WindowColorSpace {
+    static func apply(to window: NSWindow) {
+        if usesSRGB { window.colorSpace = .sRGB }
+    }
+}
+
+extension LoomView {
+    static var mainScreenRate: Int { NSScreen.main?.loomMaximumFramesPerSecond ?? 60 }
+}
+
 public protocol LoomAppearanceView: AnyObject {
     func applyAppearance(_ theme: AnyObject)
 }

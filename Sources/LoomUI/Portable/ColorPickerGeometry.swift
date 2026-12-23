@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 public struct LoomHSV: Equatable {
     public var hue: CGFloat
