@@ -58,6 +58,7 @@ final class HostTextShaper: LoomTextShaper {
     }
 
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+        guard text.utf8.contains(0x0A) else { return paragraph(Paragraph(text: text, face: style.face, kern: Double(style.kern))) }
         var result: [LoomGlyphCluster] = []
         var location = 0
         for part in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
@@ -97,5 +98,63 @@ final class HostTextShaper: LoomTextShaper {
             let cluster = loom_text_cluster(index)
             return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl)
         }
+    }
+}
+
+final class TextCuts {
+    typealias Cut = (text: LoomClusterText, breaker: LoomClusterBreaker)
+
+    private struct Piece: Hashable {
+        var text: String
+        let face: Face
+        let italic: Bool
+        let kern: Double
+        let attachment: Double?
+
+        func continues(_ other: Self) -> Bool {
+            face == other.face && italic == other.italic && kern == other.kern && attachment == nil && other.attachment == nil
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.face == rhs.face && lhs.italic == rhs.italic && lhs.kern == rhs.kern && lhs.attachment == rhs.attachment
+                && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+        }
+    }
+
+    static let capacity = 16384
+    private let shaper: HostTextShaper
+    private var known: [[Piece]: Cut] = [:]
+    private var kept: [[Piece]: Cut] = [:]
+    private var held = 0
+    var count: Int { known.count }
+
+    init(shaper: HostTextShaper) { self.shaper = shaper }
+
+    func cut(_ spans: [Span]) -> Cut {
+        let pieces = pieces(spans)
+        if let cut = known[pieces] { return cut }
+        let cut = kept[pieces] ?? make(pieces)
+        guard cut.text.length <= Self.capacity / 4 else { return cut }
+        if held + cut.text.length > Self.capacity { (known, kept, held) = ([:], known, 0) }
+        known[pieces] = cut
+        held += cut.text.length
+        return cut
+    }
+
+    private func pieces(_ spans: [Span]) -> [Piece] {
+        var pieces: [Piece] = []
+        pieces.reserveCapacity(spans.count)
+        for span in spans {
+            let piece = Piece(text: span.text, face: span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment)
+            if let last = pieces.last, last.continues(piece) { pieces[pieces.count - 1].text += piece.text } else { pieces.append(piece) }
+        }
+        return pieces
+    }
+
+    private func make(_ pieces: [Piece]) -> Cut {
+        let text = LoomClusterText(pieces.map { piece in
+            .init(piece.text, style: shaper.style(piece.face, italic: piece.italic, kern: piece.kern, attachment: piece.attachment))
+        }, shaper: shaper)
+        return (text, text.breaker())
     }
 }
