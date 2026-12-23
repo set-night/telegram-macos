@@ -183,3 +183,22 @@ public extension LoomHostedKeyframes {
         layer.add(animation, forKey: key)
     }
 }
+
+public final class LoomPathMask: CAShapeLayer {
+    public var data = ""
+    public var outline: LoomPathOutline?
+    public override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+public extension LoomCornerRadii {
+    static let all: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+
+    var maskedCorners: CACornerMask {
+        var m: CACornerMask = []
+        if topLeading > 0 { m.insert(.layerMinXMinYCorner) }
+        if topTrailing > 0 { m.insert(.layerMaxXMinYCorner) }
+        if bottomLeading > 0 { m.insert(.layerMinXMaxYCorner) }
+        if bottomTrailing > 0 { m.insert(.layerMaxXMaxYCorner) }
+        return m
+    }
+}

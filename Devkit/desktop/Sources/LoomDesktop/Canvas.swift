@@ -16,14 +16,12 @@ struct Radii: Equatable {
 
     init(_ s: ElementStyle, _ size: CGSize) {
         self.init(Double(s.cornerRadius))
-        if case let .record(r) = s.corners {
-            let all = r["all"]?.asDouble ?? Double(s.cornerRadius)
-            tl = max(0, r["topLeading"]?.asDouble ?? all)
-            tr = max(0, r["topTrailing"]?.asDouble ?? all)
-            bl = max(0, r["bottomLeading"]?.asDouble ?? all)
-            br = max(0, r["bottomTrailing"]?.asDouble ?? all)
+        if let corners = LoomCornerRadii(s.corners, fallback: s.cornerRadius)?.fitted(in: size) {
+            (tl, tr) = (Double(corners.topLeading), Double(corners.topTrailing))
+            (bl, br) = (Double(corners.bottomLeading), Double(corners.bottomTrailing))
+        } else {
+            self = clamped(size)
         }
-        self = clamped(size)
     }
 
     func clamped(_ size: CGSize) -> Radii {
