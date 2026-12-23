@@ -154,6 +154,7 @@ final class Screen: LoomRuntimeDelegate {
         let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: libraries, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
+        made.matchedElements = painter.matches
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
@@ -175,15 +176,18 @@ final class Screen: LoomRuntimeDelegate {
         self.size = size
         shown = true
         nested = [:]
-        painter.embed = embedded.map { find in { [weak self] name, canvas, rect, radii in
+        painter.embed = embedded.map { find in { [weak self] e, canvas, rect, radii in
+            let name = Painter.source(e)
             guard let self, let child = find(name) else { return false }
             self.nested[name] = child
             child.parent = self
-            child.placement = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
+            let shown = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
+            let displaced = self.painter.displaced > 0, rest = displaced ? self.painter.look(e).inner(CGRect(origin: .zero, size: e.frame.size)) : rect
+            child.placement = displaced ? Affine.translation(Double(rest.minX), Double(rest.minY)).then(self.window(e)).then(self.placement) : shown
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
-                inner.t = child.placement
-                child.frame(rect.size, scale: scale, time: time, on: inner)
+                inner.t = shown
+                child.frame(rest.size, scale: scale, time: time, on: inner)
             }
             return true
         } }
