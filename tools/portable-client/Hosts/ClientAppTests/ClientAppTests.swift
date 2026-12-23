@@ -405,6 +405,68 @@ final class ClientAppTests: XCTestCase {
         withExtendedLifetime(app) {}
     }
 
+    func testSettingsSearchFindsAndOpensPages() throws {
+        let (app, window, main, _) = try opened()
+        _ = main.handle("settings", [])
+        wait(window) { app.screens["settings"]?.value("data").fields?["ready"]?.isTruthy == true }
+        let settings = try XCTUnwrap(app.screens["settings"])
+        func results() -> [String] { settings.value("results").fields?["items"]?.asList?.compactMap { $0.fields?["title"]?.fields?["key"]?.asString } ?? [] }
+        let field = try XCTUnwrap(place("search", in: settings))
+        window.down(field, button: 0, clicks: 1, modifiers: 0)
+        window.up(field, button: 0, clicks: 1, modifiers: 0)
+        wait(window) { settings.editing }
+        window.type("p")
+        wait(window) { !results().isEmpty }
+        let several = results().count
+        XCTAssertTrue(results().contains("AccountSettings.Proxy"))
+        window.type("riv")
+        wait(window) { results().count < several }
+        XCTAssertFalse(results().contains("AccountSettings.Proxy"))
+        window.key("a", modifiers: 16)
+        window.type("blócked us")
+        wait(window) { results().count == 1 }
+        XCTAssertEqual(results(), ["PrivacySettings.BlockedUsers"])
+        let id = try XCTUnwrap(settings.value("results").fields?["items"]?.asList?.first?.fields?["id"]?.asString), row = try XCTUnwrap(place(id, in: settings))
+        window.down(row, button: 0, clicks: 1, modifiers: 0)
+        for _ in 0 ..< 10 { wait(window) { true } }
+        window.up(row, button: 0, clicks: 1, modifiers: 0)
+        wait(window) { window.value("page") != .null }
+        XCTAssertEqual(window.value("page").fields?["title"]?.asString, main.labels.text("PrivacySettings.BlockedUsers"))
+        click(CGPoint(x: 150, y: 560), window, at: clock + 1)
+        XCTAssertEqual(window.value("page").fields?["title"]?.asString, main.labels.text("PrivacySettings.BlockedUsers"))
+        XCTAssertTrue(settings.editing)
+        click(CGPoint(x: 600, y: 500), window, at: clock + 2)
+        XCTAssertFalse(settings.editing)
+        settings.show(["searching": true, "query": ""])
+        wait(window) { settings.value("results").fields?["recentIds"]?.asList?.isEmpty == false }
+        XCTAssertEqual(settings.value("results").fields?["recentIds"]?.asList?.count, 1)
+        for (query, key, title) in [("two-step", "PrivacySettings.TwoStepVerification", "PrivacySettings.TwoStepVerification"), ("group chats", "NotificationSettings.GroupChats", "NotificationSettings.GroupChats")] {
+            click(field, window, at: clock + 1)
+            window.key("a", modifiers: 16)
+            window.type(query)
+            wait(window) { results().first == key }
+            XCTAssertEqual(results().first, key)
+            let id = try XCTUnwrap(settings.value("results").fields?["items"]?.asList?.first?.fields?["id"]?.asString)
+            click(try XCTUnwrap(place(id, in: settings)), window, at: clock + 1)
+            wait(window) { window.value("page").fields?["title"]?.asString == main.labels.text(title) }
+            XCTAssertEqual(window.value("page").fields?["title"]?.asString, main.labels.text(title))
+        }
+        click(field, window, at: clock + 1)
+        window.key("a", modifiers: 16)
+        window.type("add account")
+        wait(window) { results().contains("EditAccount.AddAccount") }
+        XCTAssertTrue(results().contains("EditAccount.AddAccount"))
+        window.key("a", modifiers: 16)
+        window.type("storage")
+        wait(window) { results().isEmpty }
+        XCTAssertEqual(results(), [])
+    }
+
+    func testWordsForTheSettingsSearch() {
+        XCTAssertEqual(ClientSettingsSearch.words("Two-Step  Vérification 2").map { String(decoding: $0.asList?.compactMap { $0.asInt.map(UInt16.init) } ?? [], as: UTF16.self) }, ["two", "step", "verification", "2"])
+        XCTAssertEqual(ClientSettingsSearch.words(" - "), [])
+    }
+
     func testWarningSurvivesWithoutErrorOutput() {
         var recorded: [String] = []
         Log.record = { recorded.append($0) }
