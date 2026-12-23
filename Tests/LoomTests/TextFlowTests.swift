@@ -158,6 +158,78 @@ final class TextFlowTests: XCTestCase {
         XCTAssertEqual(breaker.balancedWidth(45), 30)
     }
 
+    func testACutInsideARunShapesOnlyThePieceOfTheLine() {
+        let first = LoomClusterStyle(font: font)
+        var second = first
+        second.underline = true
+        let text = LoomClusterText([.init("a👨🏽‍💻b", style: first), .init("cd", style: second)], shaper: shaper)
+        let breaker = text.breaker()
+        XCTAssertEqual(shaper.shaped, ["a👨🏽‍💻bcd"])
+        XCTAssertEqual(breaker.line(at: 8, count: 2).glyphs.map(\.style.underline), [false, true])
+        XCTAssertEqual(breaker.line(at: 9, count: 2).glyphs.map(\.range), [NSRange(location: 9, length: 1), NSRange(location: 10, length: 1)])
+        XCTAssertEqual(breaker.line(at: 1, count: 7).glyphs.map(\.range), [NSRange(location: 1, length: 7)])
+        XCTAssertEqual(shaper.shaped, ["a👨🏽‍💻bcd", "bc", "cd", "👨🏽‍💻"])
+    }
+
+    func testBreaksFollowTheLastCharacterOfACluster() {
+        for (text, width, counts) in [("ab\r\ncd", 45, [4, 2]), ("ab\u{2028}cd", 45, [3, 2]), ("字字𠮷字", 25, [2, 3]), ("字字。", 25, [1, 2]), ("ab-cd", 45, [3, 2]),
+                                      ("ab-12", 45, [4, 1]), ("ab\u{a0}cd ef", 65, [6, 2]), ("x字\u{fe00}cc", 35, [4, 1]), ("x𠮷yyy", 35, [3, 3])] as [(String, CGFloat, [Int])] {
+            let breaker = breaker(text)
+            var start = 0, found: [Int] = []
+            while start < breaker.length {
+                found.append(breaker.count(at: start, width: width))
+                start += found.last!
+            }
+            XCTAssertEqual(found, counts, text.debugDescription)
+        }
+    }
+
+    func testLinesWithoutRightToLeftLettersKeepTheirOrder() {
+        let text = "a 12% (b), €5 °+ 7"
+        let line = breaker(text).rest(at: 0)
+        XCTAssertEqual(line.glyphs.map(\.range.location), Array(0..<text.utf16.count))
+        XCTAssertEqual(line.glyphs.map(\.x), (0..<text.utf16.count).map { CGFloat($0) * 10 })
+        XCTAssertFalse(line.containsRightToLeft)
+        XCTAssertEqual(last("a 12% (b)", width: 65, .middle).shown, "a …b)")
+        let mixed = breaker("ab אב 12 cd").rest(at: 0)
+        XCTAssertEqual(mixed.glyphs.map(\.range.location), [0, 1, 2, 6, 7, 5, 4, 3, 8, 9, 10])
+        XCTAssertEqual(breaker("אב 12").rest(at: 0).glyphs.map(\.range.location), [3, 4, 2, 1, 0])
+        XCTAssertEqual((0...11).map { mixed.caret(at: $0).primary }, [0, 10, 20, 80, 70, 60, 30, 40, 80, 90, 100, 110])
+        let wrapped = breaker("אב 12, cd.").line(at: 3, count: 7)
+        XCTAssertEqual(wrapped.glyphs.map(\.range.location), [9, 7, 8, 6, 5, 3, 4])
+        XCTAssertEqual(wrapped.glyphs.map(\.isRightToLeft), [true, false, false, true, true, false, false])
+    }
+
+    func testEveryCharacterKeepsItsKind() {
+        final class ScalarShaper: LoomTextShaper {
+            func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+                var location = 0
+                return text.unicodeScalars.map { scalar in
+                    let length = scalar.value > 0xFFFF ? 2 : 1
+                    defer { location += length }
+                    return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: 10)
+                }
+            }
+        }
+        func direction(_ scalar: Unicode.Scalar) -> LoomClusterLine.Direction {
+            switch scalar.value {
+            case 0x2B...0x2F, 0x3A, 0xA0: return .numberSeparator
+            case 0x23...0x25, 0xB0: return .numberSign
+            default: break
+            }
+            if scalar.properties.isAlphabetic { return .leftToRight }
+            if scalar.properties.numericType != nil { return .number }
+            return scalar.properties.generalCategory == .currencySymbol ? .numberSign : .neutral
+        }
+        let scalars = (UInt32(0)...0x1FFFF).compactMap(Unicode.Scalar.init)
+        var text = ""
+        text.unicodeScalars.append(contentsOf: scalars)
+        let line = LoomClusterText([.init(text, style: LoomClusterStyle(font: font))], shaper: ScalarShaper()).breaker().rest(at: 0)
+        XCTAssertEqual(line.clusters.count, scalars.count)
+        let wrong = zip(line.clusters, scalars).filter { $0.direction != direction($1) || $0.isWhitespace != $1.properties.isWhitespace }
+        XCTAssertEqual(wrong.map { String($1.value, radix: 16) }, [])
+    }
+
     #if canImport(AppKit) && canImport(CoreText)
     private final class CoreTextShaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
