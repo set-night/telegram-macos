@@ -279,7 +279,7 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
     private var commonGroups: [PeerId: GroupsInCommonContext] = [:]
     var voterPages: [MessageId: PollVoterPages] = [:]
     private var pollStats: [MessageId: PollStatsContext] = [:], requestLists: [PeerId: CommunityPeerLinkRequestsContext] = [:]
-    let chartStores = NSHashTable<LoomAppDataChartStore>.weakObjects()
+    var chartStores = LoomWeakSet<LoomAppDataChartStore>()
     let calendarStore = LoomAppDataCalendarStore()
     let communityEditStore = LoomAppDataCommunityEditStore()
     let channelAdminStore = LoomAppDataChannelAdminStore(), foldersStore = LoomAppDataFoldersStore(), wallpapersStore = LoomAppDataWallpapersStore(), giveawayStore = LoomAppDataGiveawayStore()
