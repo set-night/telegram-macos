@@ -29,6 +29,8 @@ enum ClientSample {
         (1, 1, 70, "blurred.png", 1920, 1200, "Still loading"), (1, 1, 60, "animation.mp4", 320, 180, ""), (1, -1, 50, "animation.gif", 64, 48, "An old one"),
         (2, 2, 2800, "voice.ogg", 0, 0, ""), (2, -1, 2790, "voice.ogg", 0, 0, ""), (2, 2, 2700, "music.mp3", 0, 0, ""), (2, 2, 2600, "round.mp4", 320, 320, ""), (2, -1, 2500, "video.mp4", 320, 180, ""),
         (3, 3, 4000, "notes.txt", 0, 0, ""), (3, 3, 3900, "panorama, the lake path from the north side.png", 0, 0, "The full size picture"), (3, 3, 3800, "survey.zip", 0, 0, ""), (3, -1, 3700, "notes.txt", 0, 0, ""),
+        (4, 4, 10990, "photo.png", 1920, 1200, "The way there"), (4, 4, 10990, "photo.jpg", 512, 512, ""), (4, 4, 10990, "video.mp4", 320, 180, ""),
+        (4, -1, 10980, "notes.txt", 0, 0, "The list"), (4, -1, 10980, "survey.zip", 0, 0, "And the maps"), (4, -1, 10970, "photo.jpg", 512, 512, ""), (4, -1, 10970, "photo.png", 1920, 1200, ""),
     ]
     private static let portrait: Int64 = 8900, thumbsUp: Int64 = 8901, emoji: Int64 = 8902
     private static let extras: [(id: Int64, file: String)] = [(portrait, "photo.jpg"), (thumbsUp, "thumbsup.tgs"), (emoji, "diamond.tgs"), (emoji + 1, "sticker.tgs"), (emoji + 2, "emoji.webm")]
@@ -176,7 +178,8 @@ enum ClientSample {
             for index in attachments.indices where attachments[index].talk == talk.peer {
                 id += 1
                 let item = attachments[index], author = item.author < 0 ? own.peer.id : people[item.author].peer.id
-                stored.append(StoreMessage(id: MessageId(peerId: peer, namespace: Namespaces.Message.Cloud, id: id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil,
+                let isAlbum = attachments.filter { $0.talk == item.talk && $0.author == item.author && $0.minutes == item.minutes }.count > 1
+                stored.append(StoreMessage(id: MessageId(peerId: peer, namespace: Namespaces.Message.Cloud, id: id), customStableId: nil, globallyUniqueId: nil, groupingKey: isAlbum ? Int64(item.minutes) : nil, threadId: nil,
                                            timestamp: now - item.minutes * 60, flags: item.author < 0 ? [] : [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: author, text: item.text,
                                            attributes: [], media: [attachment(index)]))
             }

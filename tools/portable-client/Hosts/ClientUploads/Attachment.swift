@@ -21,6 +21,13 @@ public struct Attachment {
                                  mimeType: Self.mimeType(name), size: bytes, attributes: [.FileName(fileName: name)], alternativeRepresentations: [])
     }
 
+    enum Album { case photos, files }
+
+    var album: Album? {
+        let type = Self.mimeType(name)
+        return photo != nil ? .photos : type.hasPrefix("audio/") || ["image/gif", "image/webp"].contains(type) ? nil : .files
+    }
+
     static func mimeType(_ name: String) -> String { types[URL(fileURLWithPath: name).pathExtension.lowercased()] ?? "application/octet-stream" }
 
     private static let types = [

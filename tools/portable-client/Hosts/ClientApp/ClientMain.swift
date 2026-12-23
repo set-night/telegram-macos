@@ -264,13 +264,13 @@ final class ClientMain {
 
     private func obstacle(_ caption: String, _ peerId: PeerId) -> String? {
         let files = attachments.items(peerId).compactMap(\.ready)
-        let forwards = drafts[peerId]?.forward.count ?? 0
+        let forwards = drafts[peerId]?.forward.isEmpty == false ? 1 : 0
         if files.isEmpty {
             guard header.isSlow else { return nil }
             if ClientMarkup.messages(caption, []).count > 1 { return labels.text("SlowMode.TooLong.Error") }
-            return forwards > (caption.isEmpty ? 1 : 0) ? labels.text("SlowMode.ForwardComment.Error") : nil
+            return forwards > 0 && !caption.isEmpty ? labels.text("SlowMode.ForwardComment.Error") : nil
         }
-        if header.isSlow, files.count + forwards > 1 { return labels.text("SlowMode.Multiple.Error") }
+        if header.isSlow, Attachments.albums(files).count + forwards > 1 { return labels.text("SlowMode.Multiple.Error") }
         if caption.utf16.count > Int(limits.maxCaptionLength) { return labels.text("Premium.Limit.Locked.Caption.Info", String(limits.maxCaptionLength)).replacingOccurrences(of: "**", with: "") }
         if header.photosBanned, files.contains(where: { $0.photo != nil }) { return labels.text("Channel.Persmission.Denied.SendPhoto.DefaultRestrictedText") }
         if header.filesBanned, files.contains(where: { $0.photo == nil }) { return labels.text("Channel.Persmission.Denied.SendFile.DefaultRestrictedText") }
@@ -423,10 +423,10 @@ extension ClientMain: ClientHistoryDelegate {
         }
     }
 
-    func history(_ history: ClientHistory, menu message: Message) {
+    func history(_ history: ClientHistory, menu message: Message, album: [MessageId]) {
         let peer = message.peers[message.id.peerId], facts = messageFacts(message, peer)
         let supported: Set<String> = ["reply", "copyLayout", "copyLink", "edit", "pin", "forward", "delete", "saveFile", "saveImage"]
-        app.choose(menus.items("chat.message.menu", facts, supported: supported)) { [weak self] in self?.perform(ClientMenus.name($0), message) }
+        app.choose(menus.items("chat.message.menu", facts, supported: supported)) { [weak self] in self?.perform(ClientMenus.name($0), message, album) }
     }
 
     private func messageFacts(_ message: Message, _ peer: Peer?) -> [String: Value] {
@@ -462,7 +462,7 @@ extension ClientMain: ClientHistoryDelegate {
         let _ = engine.messages.deleteMessagesInteractively(messageIds: [message.id], type: type).start(completed: { [attachments] in attachments.forget(message.media) })
     }
 
-    private func perform(_ action: String, _ message: Message) {
+    private func perform(_ action: String, _ message: Message, _ album: [MessageId]) {
         let id = message.id
         switch action {
         case "reply":
@@ -485,8 +485,9 @@ extension ClientMain: ClientHistoryDelegate {
             let _ = (engine.messages.requestUpdatePinnedMessage(peerId: id.peerId, update: update) |> deliverOnMainQueue).start(error: { [weak self] _ in self?.failed() })
         case "saveFile", "saveImage": if let source = media.item(message).flatMap(media.source) { saver.saveAs(source) }
         case "forward":
-            forwarding = [id]
-            app.show(["forwarding": .string(labels.preview(message).replacingOccurrences(of: "\n", with: " "))])
+            forwarding = album
+            let several = album.count > 1 ? app.strings.formatted("Chat.Accessory.Forward", [.int(album.count)]) : nil
+            app.show(["forwarding": .string((several ?? labels.preview(message)).replacingOccurrences(of: "\n", with: " "))])
         case "delete":
             let peer = message.peers[id.peerId], shared = revocable(message, peer), channel = peer is TelegramChannel
             let dialog = ClientDialog(text: app.strings.formatted("Chat.Confirm.DeleteMessages1", [1]) ?? "", ok: labels.text("Message.Context.Delete"), cancel: labels.text("Alert.Cancel"),

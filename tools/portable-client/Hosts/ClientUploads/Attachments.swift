@@ -115,10 +115,24 @@ public final class Attachments {
     }
 
     public static func messages(_ attachments: [Attachment], caption: String, entities: [MessageTextEntity] = [], reply: EngineMessageReplySubject?) -> [EnqueueMessage] {
-        attachments.enumerated().map { index, made in
-            let attributes = index == 0 && !entities.isEmpty ? [TextEntitiesMessageAttribute(entities: entities)] : []
-            return .message(text: index == 0 ? caption : "", attributes: attributes, inlineStickers: [:], mediaReference: .standalone(media: made.media), threadId: nil, replyToMessageId: index == 0 ? reply : nil, replyToStoryId: nil, localGroupingKey: nil,
-                            correlationId: nil, bubbleUpEmojiOrStickersets: [])
+        let captioned = attachments.first { $0.photo != nil }?.id ?? attachments.last?.id
+        return albums(attachments).enumerated().flatMap { index, album -> [EnqueueMessage] in
+            let key = album.count > 1 ? Int64.random(in: 1 ... .max) : nil
+            return album.map { made -> EnqueueMessage in
+                let attributes = made.id == captioned && !entities.isEmpty ? [TextEntitiesMessageAttribute(entities: entities)] : []
+                return .message(text: made.id == captioned ? caption : "", attributes: attributes, inlineStickers: [:], mediaReference: .standalone(media: made.media), threadId: nil, replyToMessageId: index == 0 ? reply : nil, replyToStoryId: nil,
+                                localGroupingKey: key, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+            }
+        }
+    }
+
+    public static func albums(_ attachments: [Attachment]) -> [[Attachment]] {
+        attachments.reduce(into: []) { albums, made in
+            if let last = albums.last, last.count < 10, let album = made.album, last[0].album == album {
+                albums[albums.count - 1].append(made)
+            } else {
+                albums.append([made])
+            }
         }
     }
 }

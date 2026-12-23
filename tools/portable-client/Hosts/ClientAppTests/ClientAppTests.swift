@@ -295,7 +295,7 @@ final class ClientAppTests: XCTestCase {
         let peer = try XCTUnwrap(main.history?.peerId), id = MessageId(peerId: peer, namespace: Namespaces.Message.Cloud, id: number)
         wait(window) { main.history?.message(id) != nil }
         let history = try XCTUnwrap(main.history)
-        main.history(history, menu: try XCTUnwrap(history.message(id)))
+        main.history(history, menu: try XCTUnwrap(history.message(id)), album: [id])
         wait(window) { window.value("menu") != .null }
         let index = try XCTUnwrap(window.value("menu").asList?.firstIndex { $0.fields?["title"]?.asString == main.labels.text(action) }, action)
         _ = window.emitted?("menuPick", [.int(index)])
@@ -402,6 +402,113 @@ final class ClientAppTests: XCTestCase {
         wait(window) { marks().isEmpty }
         XCTAssertTrue(marks().isEmpty)
         XCTAssertEqual([0, 0.5, 1].map(ClientHistory.glow), [0, 0.32, 0])
+        withExtendedLifetime(app) {}
+    }
+
+    private func center(_ name: String, in screen: Screen, line: UInt = #line) throws -> CGPoint {
+        var found: Element?
+        screen.root.forEachDescendant { if found == nil, Self.names($0).contains(where: { $0.contains(name) }) { found = $0 } }
+        let element = try XCTUnwrap(found, name, line: line)
+        var pose = Painter.pose(element), parent = element.parent
+        while let outer = parent {
+            if outer.kind.isScroll { pose = pose.then(.translation(-Double(outer.scrollOffset.x), -Double(outer.scrollOffset.y))) }
+            if !outer.kind.isTransparent { pose = pose.then(Painter.pose(outer)) }
+            parent = outer.parent
+        }
+        return pose.apply(CGPoint(x: element.frame.width / 2, y: element.frame.height / 2))
+    }
+
+    private static func names(_ element: Element) -> [String] {
+        let texts = element.style.spans.asList?.compactMap { $0.fields?["text"]?.asString } ?? []
+        return element.style.image.isEmpty ? texts : texts + [element.style.image]
+    }
+
+    private func image(_ message: Message?) -> String {
+        (message?.media.first as? TelegramMediaImage).map { ClientMedia.prefix + "photo \($0.imageId.namespace) \($0.imageId.id)" } ?? ""
+    }
+
+    func testAnAlbumIsOneRowWithAMenuForEveryPart() throws {
+        let (app, window, main, chats) = try opened()
+        func id(_ number: Int32) -> MessageId { MessageId(peerId: chats[5], namespace: Namespaces.Message.Cloud, id: number) }
+        main.open(chats[5], message: id(344))
+        let history = try XCTUnwrap(main.history)
+        wait(window) { !history.isLoading && history.screen.value("ix").fields?.isEmpty == false }
+        let albums = history.rows.filter { $0.messages.count > 1 }
+        XCTAssertEqual(albums.map(\.messages), [[id(342), id(343), id(344)], [id(345), id(346)], [id(347), id(348)]])
+        XCTAssertEqual(history.screen.value("ix").fields?.map(\.key), [String(albums[0].key)])
+        XCTAssertEqual(albums[1].files.count, 2)
+
+        history.showLatest()
+        for _ in 0 ..< 5 { wait(window) { true } }
+        func pick(_ action: String, _ spot: CGPoint) throws {
+            window.show(["menu": .null])
+            wait(window) { window.value("menu") == .null }
+            history.screen.down(spot, button: 1, clicks: 1, modifiers: 0)
+            wait(window) { window.value("menu") != .null }
+            let index = try XCTUnwrap(window.value("menu").asList?.firstIndex { $0.fields?["title"]?.asString == main.labels.text(action) }, action)
+            _ = window.emitted?("menuPick", [.int(index)])
+        }
+        let left = image(history.message(id(347))), right = image(history.message(id(348)))
+        XCTAssertLessThan(try center(left, in: history.screen).x, try center(right, in: history.screen).x)
+        for (part, number) in [(right, 348), ("And the maps", 346), ("The list", 345), ("survey.zip", 346)] as [(String, Int32)] {
+            try pick("Message.Context.Reply1", try center(part, in: history.screen))
+            XCTAssertEqual(main.drafts[chats[5]]?.reply?.id, id(number))
+            for _ in 0 ..< 5 { wait(window) { true } }
+        }
+
+        try pick("Message.Context.Forward", try center(right, in: history.screen))
+        main.open(chats[4])
+        XCTAssertEqual(main.drafts[chats[4]]?.forward, [id(348)])
+        main.open(chats[5])
+        let again = try XCTUnwrap(main.history)
+        wait(window) { !again.isLoading && again.rows.count > 3 }
+        for _ in 0 ..< 5 { wait(window) { true } }
+        again.screen.down(CGPoint(x: 20, y: try center(right, in: again.screen).y), button: 1, clicks: 1, modifiers: 0)
+        wait(window) { window.value("menu") != .null }
+        let index = try XCTUnwrap(window.value("menu").asList?.firstIndex { $0.fields?["title"]?.asString == main.labels.text("Message.Context.Forward") })
+        _ = window.emitted?("menuPick", [.int(index)])
+        wait(window) { window.value("forwarding").asString?.isEmpty == false }
+        XCTAssertEqual(window.value("forwarding").asString, "Forward 2 Messages")
+        main.open(chats[4])
+        XCTAssertEqual(main.drafts[chats[4]]?.forward, [id(347), id(348)])
+
+        let other = try XCTUnwrap(main.history)
+        wait(window) { !other.isLoading && other.count > 1 }
+        var header = ClientChatHeader()
+        (header.isSlow, header.attachable) = (true, true)
+        main.history(other, header: header)
+        window.frame(Self.size, scale: 1, time: clock + 1)
+        _ = main.handle("send", ["with a comment"])
+        wait(window) { window.value("dialog") != .null }
+        XCTAssertEqual(window.value("dialog").fields?["text"]?.asString, main.labels.text("SlowMode.ForwardComment.Error"))
+        app.show(["dialog": .null])
+        main.history(other, header: header)
+        window.frame(Self.size, scale: 1, time: clock + 2)
+        _ = main.handle("send", [""])
+        wait(window) { other.rows.last?.messages.count == 2 }
+        XCTAssertEqual(other.rows.last?.messages.count, 2)
+        withExtendedLifetime(app) {}
+    }
+
+    func testANarrowChatKeepsThePicturesInside() throws {
+        let (app, window, main, chats) = try opened(), id = MessageId(peerId: chats[0], namespace: Namespaces.Message.Cloud, id: 307)
+        main.open(chats[0], message: id)
+        wait(window) { main.history?.message(id) != nil && main.history?.bubble.width ?? 0 > 0 }
+        let history = try XCTUnwrap(main.history), message = try XCTUnwrap(history.message(id)), wide = history.bubble
+        let narrow = ClientBubble(screen: wide.screen, labels: wide.labels, account: wide.account, width: 260, media: wide.media, avatars: wide.avatars)
+        func photo(_ number: Int64, _ width: Int32, _ height: Int32, _ text: String) -> MessageHistoryEntry {
+            let size = TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: width, height: height), resource: LocalFileMediaResource(fileId: number), progressiveSizes: [], immediateThumbnailData: nil)
+            let image = TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: number), representations: [size], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+            return MessageHistoryEntry(message: message.withUpdatedText(text).withUpdatedMedia([image]), isRead: true, location: nil, monthLocation: nil, attributes: .init(authorIsContact: false))
+        }
+        func frames(_ bubble: ClientBubble, _ entries: MessageHistoryEntry...) -> [CGRect] { bubble.row(entries, previous: nil, next: nil).parts.map(\.frame) }
+        XCTAssertEqual(frames(wide, photo(1, 1080, 2400, "Up")).map(\.size), [CGSize(width: 135, height: 300)])
+        XCTAssertEqual(frames(wide, photo(1, 512, 512, "Up"), photo(2, 512, 512, "")).map(\.size), [CGSize(width: 148, height: 148), CGSize(width: 148, height: 148)])
+        XCTAssertEqual(frames(narrow, photo(1, 1920, 1200, "Up")).map(\.size), [CGSize(width: 172, height: 108)])
+        let three = frames(narrow, photo(1, 1920, 1200, "Up"), photo(2, 512, 512, ""), photo(3, 512, 512, ""))
+        XCTAssertEqual(three.count, 3)
+        XCTAssertTrue(three.allSatisfy { $0.minX >= 0 && $0.maxX <= 260 && !$0.isEmpty })
+        XCTAssertLessThanOrEqual((three.map(\.maxX).max() ?? 0) - (three.map(\.minX).min() ?? 0), 172)
         withExtendedLifetime(app) {}
     }
 

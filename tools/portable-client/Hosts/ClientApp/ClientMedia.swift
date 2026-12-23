@@ -27,6 +27,7 @@ struct ClientItem {
     var performer = ""
     var waveform: Data?
     var row = ""
+    var group = ""
     var isConsumed = true
     var isUploading = false
 
@@ -88,6 +89,7 @@ final class ClientMedia {
     func item(_ message: Message) -> ClientItem? {
         guard var item = message.media.lazy.compactMap({ self.item($0, message) }).first ?? lone(message) else { return nil }
         (item.message, item.row) = (message.id, String(message.stableId))
+        item.group = message.groupInfo.map { "album \($0.stableId)" } ?? item.row
         item.isUploading = item.original?.resource is LocalFileMediaResource && message.flags.contains(.Unsent) && !message.flags.contains(.Failed)
         item.isGuarded = isProtected(message) || message.containsSecretMedia
         item.isConsumed = message.attributes.lazy.compactMap { $0 as? ConsumableContentMessageAttribute }.first?.consumed ?? true

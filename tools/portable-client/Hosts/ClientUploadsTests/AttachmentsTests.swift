@@ -219,14 +219,17 @@ final class AttachmentsTests: XCTestCase {
         let reply = MessageId(peerId: chat, namespace: Namespaces.Message.Cloud, id: 12)
         let quote = EngineMessageReplyQuote(text: "lake", offset: 3, entities: [], media: nil), bold = MessageTextEntity(range: 0 ..< 4, type: .Bold)
         let messages = Attachments.messages(try XCTUnwrap(attachments.take(chat)), caption: "Look", entities: [bold], reply: EngineMessageReplySubject(messageId: reply, quote: quote, innerSubject: nil))
-        var texts: [String] = [], entities: [[MessageTextEntity]] = [], replies: [EngineMessageReplySubject?] = [], media: [Media] = []
+        var texts: [String] = [], entities: [[MessageTextEntity]] = [], replies: [EngineMessageReplySubject?] = [], media: [Media] = [], groups: [Int64?] = []
         for case let .message(text, attributes, _, reference, _, subject, _, group, _, _) in messages {
             texts.append(text)
             entities.append(attributes.flatMap { ($0 as? TextEntitiesMessageAttribute)?.entities ?? [] })
             replies.append(subject)
             media += (reference?.media).map { [$0] } ?? []
-            XCTAssertNil(group)
+            groups.append(group)
         }
+        XCTAssertNil(groups[0])
+        XCTAssertNotNil(groups[1])
+        XCTAssertEqual(groups[1], groups[2])
         XCTAssertEqual(texts, ["Look", "", ""])
         XCTAssertEqual(entities, [[bold], [], []])
         XCTAssertEqual(replies.map { $0?.messageId }, [reply, nil, nil])
@@ -236,6 +239,31 @@ final class AttachmentsTests: XCTestCase {
         XCTAssertEqual(files.map(\.fileName), ["Отчёт.PDF", "data"])
         XCTAssertEqual(files.map(\.mimeType), ["application/pdf", "application/octet-stream"])
         XCTAssertEqual(files.map(\.size), [3, 1])
+    }
+
+    func testNeighboursOfOneKindBecomeAlbums() throws {
+        let names = ["a.txt", "b.zip", "wave.gif", "c.txt", "one.mp3", "two.mp3", "sticker.webp"]
+        attachments.add(try (0 ..< 12).map { try file("lake\($0).jpg", "picture") } + names.map { try file($0, "1") }, to: chat, asPhotos: true)
+        settled(19)
+        let taken = try XCTUnwrap(attachments.take(chat)), reply = EngineMessageReplySubject(messageId: MessageId(peerId: chat, namespace: Namespaces.Message.Cloud, id: 12), quote: nil, innerSubject: nil)
+        XCTAssertEqual(Attachments.albums(taken).map(\.count), [10, 2, 2, 1, 1, 1, 1, 1])
+        func sent(_ indexes: Int...) -> (texts: [String], groups: [Int64?], replies: [Bool]) {
+            var texts: [String] = [], groups: [Int64?] = [], replies: [Bool] = []
+            for case let .message(text, _, _, _, _, subject, _, group, _, _) in Attachments.messages(indexes.map { taken[$0] }, caption: "Look", reply: reply) {
+                texts.append(text)
+                groups.append(group)
+                replies.append(subject != nil)
+            }
+            return (texts, groups, replies)
+        }
+        let files = sent(12, 13, 14, 15, 18), mixed = sent(12, 0, 13), photos = sent(0, 1, 12)
+        XCTAssertEqual(files.texts, ["", "", "", "", "Look"])
+        XCTAssertEqual(files.groups.map { $0 == nil }, [false, false, true, true, true])
+        XCTAssertEqual(files.groups[0], files.groups[1])
+        XCTAssertEqual(mixed.texts, ["", "Look", ""])
+        XCTAssertEqual(mixed.groups, [nil, nil, nil])
+        XCTAssertEqual(photos.texts, ["Look", "", ""])
+        XCTAssertEqual(photos.replies, [true, true, false])
     }
 
     func testUploadSharesStayFullUntilTheMessageIsSent() {
