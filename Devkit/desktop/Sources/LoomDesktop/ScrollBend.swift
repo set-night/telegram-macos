@@ -35,7 +35,7 @@ struct ScrollBend {
         return nil
         #else
         let t = canvas.t
-        guard size.width.isFinite, size.height.isFinite,
+        guard !canvas.slants, size.width.isFinite, size.height.isFinite,
               size.width >= Self.band, size.height >= Self.band,
               t.isStraight, t.b == 0, t.c == 0,
               t.a.isFinite, t.d.isFinite, t.tx.isFinite, t.ty.isFinite,

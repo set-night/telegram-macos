@@ -45,6 +45,15 @@ final class MatrixTests: XCTestCase {
         XCTAssertEqual(local(try screen(".transform(matrix: [0.5, 0, 0, 0.5, 0, 0]).anchor(.topLeading)"), 10, 20), CGPoint(x: 20, y: 40))
     }
 
+    func testTheMatrixAppliesBeforeATurnInSpace() throws {
+        let matrix = ".transform(matrix: [1, 0, 0, 1, 10, 0])"
+        let turned = try XCTUnwrap(local(try screen(matrix + ".rotation3D(60, perspective: 0)"), 60, 40))
+        XCTAssertEqual(turned.x, 60, accuracy: 1e-9)
+        XCTAssertEqual(turned.y, 40, accuracy: 1e-9)
+        XCTAssertNil(local(try screen(matrix + ".rotation3D(180).backface(false)"), 50, 50))
+        XCTAssertNotNil(local(try screen(".transform(matrix: [-1, 0, 0, 1, 0, 0]).backface(false)"), 50, 50))
+    }
+
     func testAPaddedImageUsesTheAnchorOfItsPicture() throws {
         func pose(_ modifiers: String) throws -> Affine {
             let document = try LoomCompiler.compile("ZStack(alignment: .topLeading) { Image(\"face\").frame(width: 80, height: 60).padding(leading: 30, top: 10)\(modifiers).id(\"box\") }.fillWidth().fillHeight()")

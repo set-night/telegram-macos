@@ -83,7 +83,10 @@ struct Turn: Blended {
         return out
     }
 
-    var facesAway: Bool { !spin.isZero && spin.transform.facesAway }
+    var facesAway: Bool {
+        guard let matrix else { return !spin.isZero && spin.transform.facesAway }
+        return matrix.concatenating(spin.transform).facesAway
+    }
 
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
@@ -93,7 +96,7 @@ struct Turn: Blended {
         var pose = Affine.translation(-w, -h)
         if let matrix {
             let left = Double(inset.leading), top = Double(inset.top)
-            pose = Affine.translation(-left, -top).then(matrix.flat(CGSize(width: width, height: height), anchor: anchor)).then(.translation(left, top)).then(pose)
+            pose = Affine.translation(-left, -top).then(matrix.pose(CGSize(width: width, height: height), anchor: anchor)).then(.translation(left, top)).then(pose)
         }
         if !spin.isZero { pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))))) }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)

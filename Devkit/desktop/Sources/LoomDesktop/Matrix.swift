@@ -20,6 +20,15 @@ extension LoomTransform3D: Blended {
                                m31: mix(\.m31), m32: mix(\.m32), m33: mix(\.m33), m34: mix(\.m34), m41: mix(\.m41), m42: mix(\.m42), m43: mix(\.m43), m44: mix(\.m44))
     }
 
+    var isFlat: Bool { m14 == 0 && m24 == 0 && m44 > 0 }
+
+    func pose(_ size: CGSize, anchor: CGPoint) -> Affine {
+        guard isFlat else { return flat(size, anchor: anchor) }
+        let x = Double(size.width * anchor.x), y = Double(size.height * anchor.y), k = Double(m44)
+        let own = Affine(a: Double(m11) / k, b: Double(m12) / k, c: Double(m21) / k, d: Double(m22) / k, tx: Double(m41) / k, ty: Double(m42) / k)
+        return Affine.translation(-x, -y).then(own).then(.translation(x, y))
+    }
+
     func flat(_ size: CGSize, anchor: CGPoint, turns: Bool = true) -> Affine {
         let w = Double(size.width), h = Double(size.height), ax = w * Double(anchor.x), ay = h * Double(anchor.y)
         guard w > 0, h > 0 else { return .translation(Double(m41), Double(m42)) }
