@@ -168,13 +168,14 @@ final class Renderer {
     var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:]
     var presentationRoutesChanged = false
     private var activePresentation: LoomPresentationHost?
-    var raised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRaisedRoutes() } }
+    var raisedContent = LoomRaisedContent<CALayer>() { didSet { noteRaisedRoutes() } }
+    var raised: [ObjectIdentifier: LoomRaisedAnchor<CALayer>] { raisedContent.above }
+    var lowered: [ObjectIdentifier: LoomRaisedAnchor<CALayer>] { raisedContent.below }
+    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor<CALayer>] { raisedContent.overMedia }
     var raisedHost: (() -> CALayer?)?
     var raisedClipsToRoot = true
-    var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:]
     var loweredHost: (() -> CALayer?)?
     var raisedScrollHost: ((Element) -> CALayer?)?
-    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRaisedRoutes() } }
     var scrollRaisedHost: ((Element) -> CALayer?)?
     var overMedia = LoomOverMediaMarks() { didSet { noteRaisedRoutes() } }
     private var routesRaised = false

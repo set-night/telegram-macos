@@ -205,7 +205,7 @@ extension LoomView {
         for container in mediaContainers.values {
             guard let raised = container.document.raised else { continue }
             let scroll = raised.scroll
-            let live = scroll.map { s in renderer.scrollRaised.values.contains { $0.scroll === s } } ?? false
+            let live = scroll.map(renderer.raisedContent.covers) ?? false
             if live, let scroll, let layer = scroll.renderObject as? ScrollLayer, layer.superlayer != nil {
                 container.place(frame: mediaContainerFrame(scroll), content: layer.content)
                 applyContainerScale(container, scroll: scroll)
