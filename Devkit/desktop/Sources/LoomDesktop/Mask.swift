@@ -134,7 +134,12 @@ extension Painter {
             if let plate = plate(content) { return .round(plate.rect, plate.radii) }
             let pictures = pictures(content)
             guard pictures > 0 else { return .nothing }
-            return shape(single: pictures == 1) { self.draw(content, self.look(content), $0, visible) }
+            return shape(single: pictures == 1) { canvas in
+                let inCopy = self.drawsCopy
+                self.drawsCopy = true
+                self.draw(content, self.look(content), canvas, visible)
+                self.drawsCopy = inCopy
+            }
         case "shimmer", "pending", "thinking": return .nothing
         default: break
         }

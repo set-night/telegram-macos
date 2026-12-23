@@ -29,11 +29,12 @@ struct Replicas {
 
 extension Painter {
     func replicate(_ copies: Replicas, _ e: Element, _ canvas: Canvas, _ body: (Canvas) -> Void) {
-        let outer = lag
+        let outer = lag, inCopy = drawsCopy
         copies.forEach(in: e.frame.size, on: canvas) { canvas, delay in
             lag = outer + delay
             body(canvas)
+            drawsCopy = true
         }
-        lag = outer
+        (lag, drawsCopy) = (outer, inCopy)
     }
 }

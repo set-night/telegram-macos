@@ -310,6 +310,21 @@ final class AnimatedUpdateTests: XCTestCase {
         }
     }
 
+    func testCopiesOfAListMoveOnlyOnce() throws {
+        for copies in ["", ".replicate(count: 3, x: 40)"] {
+            let source = Self.list("on above() { withAnimation(1) { items = [901, 902] + items } }", true).replacingOccurrences(of: "\n    }\n}.fillWidth().fillHeight()", with: "\n    }\(copies)\n}.fillWidth().fillHeight()")
+            XCTAssertEqual(source.contains("replicate"), !copies.isEmpty)
+            let probe = try Probe(source, Self.items(0..<40))
+            probe.scroll(to: 410)
+            let before = probe.tops(1)
+            probe.run("above")
+            for time in [1, 1.5, 2.1] {
+                let shown = probe.tops(time)
+                for row in 11..<14 { XCTAssertEqual(try XCTUnwrap(shown["row-\(row)"]), try XCTUnwrap(before["row-\(row)"]), accuracy: 1e-6, "\(copies) \(row) \(time)") }
+            }
+        }
+    }
+
     func testClicksAndAccessibilityUseTheFinalPlaceAtOnce() throws {
         let probe = try Probe("""
         state on = false

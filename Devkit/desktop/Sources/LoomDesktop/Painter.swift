@@ -22,6 +22,7 @@ final class Painter {
     }
     private(set) var active = false
     var lag = 0.0
+    var drawsCopy = false
     private var dustTime = 0.0
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
@@ -233,7 +234,7 @@ final class Painter {
         }
         for pin in pins(in: e) {
             pinned[ObjectIdentifier(pin.row)] = pin.dy
-            draw(pin.row, look(pin.row), pin.canvas(canvas), visible)
+            draw(pin.row, self.look(pin.row), pin.canvas(canvas), visible)
         }
     }
 
@@ -265,10 +266,10 @@ final class Painter {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, look, canvas, visible) }
         var c = canvas
-        if look.matched { arrive(e, in: canvas) }
+        if look.matched, !drawsCopy { arrive(e, in: canvas) }
         let shift = animations.shift
         defer { animations.shift = shift }
-        if animations.update != nil { animations.shift.y += unpinned(e) }
+        if drawsCopy { animations.shift = .zero } else if animations.update != nil { animations.shift.y += unpinned(e) }
         let shown = animated(e), swipe = swipes.swipe(e)
         if animations.shift != .zero, animations.update?.holdsRows(e) != true { animations.shift = .zero }
         if shown != nil { displaced += 1 }
@@ -302,7 +303,7 @@ final class Painter {
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         if look.matched {
             look.moving = shown?.radii.clamped(frame.size)
-            matches?.show(e, at: LoomMatchedPlace(c.t.then(intoScreen), frame.size, look.radii(e, frame.size), opacity: beside.alpha))
+            if !drawsCopy { matches?.show(e, at: LoomMatchedPlace(c.t.then(intoScreen), frame.size, look.radii(e, frame.size), opacity: beside.alpha)) }
         }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = e.children.isEmpty
