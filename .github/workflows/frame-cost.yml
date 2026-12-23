@@ -1,0 +1,46 @@
+name: Debug order
+on:
+  push:
+    branches:
+    - ci/loom-linux-frame-cost*
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config
+    - uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          Devkit/gpui/target
+        key: frame-cost2-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+        restore-keys: frame-cost2-
+    - run: |
+        cd Devkit/gpui && cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-soname,libloom_gpui.so"
+    - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+    - uses: swift-actions/setup-swift@v3
+      with:
+        swift-version: 6.2.3
+    - env:
+        LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+        LD_LIBRARY_PATH: ${{ github.workspace }}/Devkit/gpui/target/release
+        OUT: ${{ github.workspace }}/shots
+      run: |
+        perl -pi -e 's/let height = height \?\? min\(rect\.width, rect\.height \* 1\.25\)/let height: Double = height ?? Double(min(rect.width, rect.height * 1.25))/' Devkit/desktop/Sources/LoomDesktop/Painter.swift
+        mkdir -p shots; cp .github/DebugOrderTests.swift Devkit/desktop/Tests/LoomDesktopTests/
+        cd Devkit/desktop && swift test --filter DebugOrderTests
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: debug-shots
+        path: shots
+        retention-days: 1
