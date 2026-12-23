@@ -18,6 +18,8 @@ use unicode_bidi::{BidiInfo, ParagraphInfo};
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
 
+pub mod turned;
+
 #[derive(Clone, PartialEq)]
 struct Style {
     font: Font,
