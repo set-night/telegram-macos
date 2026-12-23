@@ -46,7 +46,7 @@ final class Reorder {
     private var slides: [ObjectIdentifier: Slide] = [:]
 
     init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, at p: CGPoint) {
-        guard let container = row.layoutChildren.first?.layoutParent, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index),
+        guard loop.pinnedHeader?.row !== row, let container = row.layoutChildren.first?.layoutParent, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index),
               let back = Painter.content(container).inverse else { return nil }
         (self.loop, self.row, self.container, self.session, self.range) = (loop, row, container, session, range)
         (from, hole, pointer, down) = (index, index, p, p)
