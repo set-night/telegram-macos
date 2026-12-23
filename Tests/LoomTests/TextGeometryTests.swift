@@ -26,6 +26,18 @@ final class TextGeometryTests: XCTestCase {
         XCTAssertNil(spec.rect)
     }
 
+    func testClustersKeepTheirPlacesOnThePath() throws {
+        func cluster(_ line: Int, _ location: Int, _ x: CGFloat, _ start: CGFloat) -> LoomTextPathCluster {
+            LoomTextPathCluster(line: line, location: location, x: x, advance: 10, lineStart: start)
+        }
+        let rightToLeft = [cluster(1, 6, 0, 20), cluster(0, 0, 10, 0), cluster(0, 2, 0, 0)]
+        XCTAssertEqual(LoomTextPathCluster.distances(rightToLeft, tracking: 0), [25, 15, 5])
+        XCTAssertEqual(LoomTextPathCluster.distances(rightToLeft, tracking: 2), [30, 18, 6])
+        let spec = try XCTUnwrap(LoomTextPathSpec(.record(["repeat": .int(2), "offset": .double(7)])))
+        XCTAssertEqual(spec.distance(5, copy: 0, travelled: 3, length: 100), 15)
+        XCTAssertEqual(spec.distance(5, copy: 1, travelled: 3, length: 100), 65)
+    }
+
     func testStreamedTextKeepsWholeWords() {
         XCTAssertEqual(LoomStreamedText.sharedPrefix("one two", "one two three"), 7)
         XCTAssertEqual(LoomStreamedText.sharedPrefix("one two", "one ten"), 4)
