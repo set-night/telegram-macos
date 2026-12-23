@@ -157,6 +157,11 @@ extension Canvas {
     private func shape(_ c: VectorContent, _ n: VectorNode, _ current: Ink, _ tint: Ink?) {
         func paint(_ paint: VectorPaint, _ opacity: Float) -> (ink: Ink, gradient: Bool)? {
             let k = Double(opacity) * alpha
+            if let stencil, !paint.isNone {
+                var weight = 1.0
+                if case let .color(v) = paint { weight = Double(v & 0xff) / 255 }
+                return (stencil.pour(weight * k, over: c.box(n).map(t.bounds)), true)
+            }
             switch paint {
             case .none: return nil
             case let .color(v): return ((tint.map { $0.faded(Double(v & 0xff) / 255) } ?? Ink(rgba: v)).faded(k), false)
@@ -209,6 +214,6 @@ extension Canvas {
             let a = from + Double(i) * step, b = a + step
             cubic(cx + cos(a) * radius - sin(a) * k, cy + sin(a) * radius + cos(a) * k, cx + cos(b) * radius + sin(b) * k, cy + sin(b) * radius - cos(b) * k, cx + cos(b) * radius, cy + sin(b) * radius)
         }
-        loom_path_stroke(ink.faded(alpha).packed, Float(width * t.magnitude), round ? 1 : 0, 1)
+        loom_path_stroke((stencil?.tint(ink) ?? ink).faded(alpha).packed, Float(width * t.magnitude), round ? 1 : 0, 1)
     }
 }
