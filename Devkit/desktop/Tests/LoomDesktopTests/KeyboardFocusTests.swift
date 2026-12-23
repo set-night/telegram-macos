@@ -1,0 +1,189 @@
+@testable import LoomDesktop
+import LoomCompiler
+import LoomCore
+import XCTest
+
+final class KeyboardFocusTests: XCTestCase {
+    private let size = CGSize(width: 200, height: 100)
+    private var events: [String] = []
+
+    private func open(_ source: String) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        screen.emitted = { name, args in
+            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        return screen
+    }
+
+    private func press(_ screen: Screen, _ keys: String...) -> [String] {
+        events = []
+        for key in keys {
+            let parts = key.split(separator: "+").map(String.init)
+            let modifiers: UInt32 = parts.count > 1 ? 1 : 0
+            if screen.editing || !screen.takes(parts[parts.count - 1], modifiers: modifiers) { screen.key(parts[parts.count - 1], modifiers: modifiers) }
+            screen.frame(size, scale: 1, time: 0)
+        }
+        return events
+    }
+
+    private func focusedID(_ screen: Screen) -> String? { screen.focused?.style.id }
+
+    func testTabVisitsControlsAndFieldsInDocumentOrder() throws {
+        let screen = try open("""
+        state on = false
+        VStack(spacing: 0) {
+            Button("One") { }.id("button")
+            Text("Plain").id("plain")
+            TextField("Name").id("field")
+            HStack { Text("Row").onTap { }.id("inner") }.onTap { }.id("row")
+            Text("Off").onTap { }.disabled(true).id("off")
+            Text("Skipped").onTap { }.focusable(false).id("skipped")
+            Text("Hidden").onTap { }.hidden(true).id("hidden")
+            Toggle(isOn: $on).id("toggle")
+        }
+        """)
+        var visited: [String?] = []
+        for _ in 0..<5 {
+            _ = press(screen, "tab")
+            visited.append(screen.editing ? "field" : focusedID(screen))
+        }
+        XCTAssertEqual(visited, ["button", "field", "row", "toggle", "button"])
+        _ = press(screen, "shift+tab")
+        XCTAssertEqual(focusedID(screen), "toggle")
+        _ = press(screen, "shift+tab", "shift+tab")
+        XCTAssertTrue(screen.editing)
+        XCTAssertNil(screen.focused)
+    }
+
+    func testSpaceAndReturnActivateTheFocusedControl() throws {
+        let screen = try open("""
+        state on = false
+        VStack(spacing: 0) {
+            Button("Save") { emit("save") }
+            Toggle(isOn: $on).onChange { emit("switch", newValue) }
+            Rect().frame(width: 40, height: 20).onTap { emit("tap", x, y, count(modifiers)) }
+        }
+        on key(name) { emit("key", name) }
+        """)
+        XCTAssertEqual(press(screen, "space"), ["key space"])
+        XCTAssertEqual(press(screen, "tab", "space", "enter"), ["save", "save"])
+        XCTAssertEqual(press(screen, "tab", "space", "space"), ["switch true", "switch false"])
+        XCTAssertEqual(press(screen, "tab", "enter"), ["tap 20 10 0"])
+        XCTAssertEqual(press(screen, "escape"), [])
+        XCTAssertNil(screen.focused)
+        XCTAssertEqual(press(screen, "escape", "enter"), ["key escape", "key return"])
+    }
+
+    func testBusyAndDisabledControlsIgnoreTheKeyboard() throws {
+        for modifier in ["busy", "disabled"] {
+            let screen = try open("""
+            state off = false
+            Button("Save") { emit("save") }.\(modifier)(off)
+            """)
+            XCTAssertEqual(press(screen, "tab", "space"), ["save"])
+            screen.change(0) { $0.set("off", .bool(true)) }
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertEqual(press(screen, "space", "enter"), [], modifier)
+        }
+    }
+
+    func testArrowsMoveTheFocusedSlider() throws {
+        let screen = try open("""
+        state volume = 50
+        state size = 1
+        VStack(spacing: 0) {
+            Slider(value: $volume, min: 0, max: 100).onChange { emit("volume", newValue) }
+            StepSlider(value: size, steps: ["S", "M", "L"]).onChange { size = newValue; emit("size", newValue) }
+        }
+        on key(name) { emit("key", name) }
+        """)
+        XCTAssertEqual(press(screen, "tab", "right", "left", "left", "up"), ["volume 55", "volume 50", "volume 45", "key up"])
+        XCTAssertEqual(press(screen, "tab", "right", "right", "left"), ["size 2", "size 1"])
+    }
+
+    func testTheFocusRingFollowsTheControlAndStaysInItsScrollView() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) {
+            Rect().frame(width: 100, height: 40).cornerRadius(6).onTap { }.id("first")
+            Rect().frame(width: 100, height: 400)
+            Rect().frame(width: 100, height: 40).onTap { }.id("last")
+        } }.frame(width: 200, height: 100)
+        """)
+        XCTAssertNil(screen.focusRing)
+        _ = press(screen, "tab")
+        let first = try XCTUnwrap(screen.focusRing)
+        XCTAssertEqual(first.frame.height, 46)
+        XCTAssertEqual(first.frame.width, 106)
+        XCTAssertEqual(first.radius, 9)
+        _ = press(screen, "tab")
+        XCTAssertEqual(focusedID(screen), "last")
+        XCTAssertEqual(try XCTUnwrap(screen.focusRing).frame.maxY, 103)
+        screen.scroll(CGPoint(x: 50, y: 50), dx: 0, dy: 300, precise: false)
+        XCTAssertNil(screen.focusRing)
+        XCTAssertEqual(focusedID(screen), "last")
+    }
+
+    func testAClickAndARemovedControlEndTheFocus() throws {
+        let screen = try open("""
+        state shown = true
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 50).onTap { }
+            if shown { Rect().frame(width: 200, height: 50).onTap { }.id("gone") }
+        }
+        """)
+        _ = press(screen, "tab")
+        XCTAssertNotNil(screen.focused)
+        screen.down(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
+        screen.up(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(screen.focused)
+        _ = press(screen, "tab", "tab")
+        XCTAssertEqual(focusedID(screen), "gone")
+        screen.change(0) { $0.set("shown", .bool(false)) }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertNil(screen.focused)
+    }
+
+    func testTabStaysOnTheSelectedPage() throws {
+        let screen = try open("""
+        state page = 0
+        Pager(selection: $page) {
+            Rect().fillWidth().fillHeight().onTap { }.id("first")
+            Rect().fillWidth().fillHeight().onTap { }.id("second")
+        }.frame(width: 200, height: 100)
+        """)
+        _ = press(screen, "tab", "tab")
+        XCTAssertEqual(focusedID(screen), "first")
+        screen.change(0) { $0.set("page", .int(1)) }
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertNil(screen.focused)
+        _ = press(screen, "tab")
+        XCTAssertEqual(focusedID(screen), "second")
+    }
+
+    func testSpaceScrollsAPageWithoutAFocusedControl() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 40).id("top"); Rect().frame(width: 100, height: 600) } }.frame(width: 200, height: 100)
+        """)
+        func offset() -> CGFloat {
+            var found: CGFloat = -1
+            screen.change(0) { runtime in
+                if runtime.root.kind == .scroll { found = runtime.root.scrollOffset.y }
+                runtime.root.forEachDescendant { if $0.kind == .scroll { found = $0.scrollOffset.y } }
+            }
+            return found
+        }
+        _ = press(screen, "space")
+        XCTAssertEqual(offset(), 90)
+        _ = press(screen, "shift+space")
+        XCTAssertEqual(offset(), 0)
+    }
+
+    func testAScreenReaderSeesTheFocusedControl() throws {
+        let screen = try open("VStack { Button(\"One\") { }; Button(\"Two\") { } }")
+        _ = press(screen, "tab", "tab")
+        XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Two"])
+    }
+}
