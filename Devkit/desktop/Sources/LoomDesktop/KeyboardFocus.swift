@@ -97,7 +97,8 @@ extension Screen {
         } else if name == "space" || name == "enter" {
             guard KeyboardFocus.presses(e) else { return true }
             let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
-            activate(e, center, window(e).apply(center), 0)
+            pressedAt = window(e).apply(center)
+            activate(e, center, pressedAt, 0)
         } else if !e.style.disabled {
             step(e, to: currentValue(e.style) + KeyboardFocus.change(name, e))
         }
