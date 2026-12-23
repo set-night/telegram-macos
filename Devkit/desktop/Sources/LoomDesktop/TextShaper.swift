@@ -42,7 +42,7 @@ final class HostTextShaper: LoomTextShaper {
     func index(_ cut: Cut) -> Int {
         if let index = indices[cut] { return index }
         let face = cut.face
-        let made = loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut))
+        let made = Self.lined(loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut)), face)
         #if canImport(AppKit)
         let font = LoomFont.systemFont(ofSize: CGFloat(face.size))
         #else
@@ -53,6 +53,18 @@ final class HostTextShaper: LoomTextShaper {
         metrics.append(Metrics(ascent: Double(made.ascent), descent: Double(made.descent), font: font))
         indices[cut] = cuts.count - 1
         return cuts.count - 1
+    }
+
+    private static func lined(_ made: LoomTextFace, _ face: Face) -> LoomTextFace {
+        #if os(macOS)
+        return made
+        #else
+        guard face.family == Palette.system else { return made }
+        var made = made
+        made.ascent = Float(face.size * 1950 / 2048)
+        made.descent = Float(face.size * 494 / 2048)
+        return made
+        #endif
     }
 
     func metrics(_ face: Face) -> Metrics { metrics[index(Cut(face: face, italic: false))] }
