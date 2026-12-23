@@ -32,6 +32,8 @@ final class Look {
     let opacity: Double
     let padding: Insets
     let surface: Surface
+    let copies: Replicas?
+    let masks: Bool
     private let posed: Bool
     private let rounded: Bool
     private var corners: (size: CGSize, radii: Radii)?
@@ -52,6 +54,8 @@ final class Look {
         opacity = Double(s.opacity)
         padding = s.padding
         surface = Self.surface(e, palette)
+        copies = Replicas(s.replicate)
+        masks = s.mask.asString == "content"
         posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0
         rounded = s.cornerRadius != 0 || s.corners != .null
     }
