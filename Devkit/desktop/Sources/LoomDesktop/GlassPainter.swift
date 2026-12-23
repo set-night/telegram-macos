@@ -141,6 +141,7 @@ extension Painter {
                 let inner = pressState(child).map { Self.swell($0.scale, frame.size).then(resting) } ?? resting
                 walk(child, inner, factor)
             }
+            for pin in pins(in: e) { collect(pin.row, t.moved(0, Double(pin.dy)), factor) }
         }
         func walk(_ e: Element, _ t: Affine, _ factor: Double) {
             guard e.kind.isScroll else { return collect(e, t, factor) }
