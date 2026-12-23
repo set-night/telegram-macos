@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-import Metal
 import LoomSIMD
 
 struct GlyphGPU {
@@ -200,26 +199,15 @@ final class GlyphCodes3D {
     }
 }
 
-final class GlyphAtlas3D {
+extension GlyphAtlas3D {
     static let slot = SIMD2<Int>(40, 64)
     static let first: UInt8 = 33
     static let count = 94
     static let weights = 3
     static let ascii: [UInt32] = (0..<UInt32(count)).map { UInt32(first) + $0 }
-    let texture: MTLTexture
-    let sampler: MTLSamplerState
-    let scalars: [UInt32]
 
     static func bytes(glyphs: Int) -> Int {
-        let w = slot.x, h = slot.y
-        var total = 0, lw = w, lh = h
-        while true {
-            total += lw * lh
-            if lw == 1 && lh == 1 { break }
-            lw = max(1, lw / 2)
-            lh = max(1, lh / 2)
-        }
-        return total * glyphs * weights
+        GlyphLevels3D.sizes(width: slot.x, height: slot.y).reduce(0) { $0 + $1.width * $1.height } * glyphs * weights
     }
 
     static func face(size: CGFloat, weight: Int) -> GlyphFace3D {
@@ -244,68 +232,6 @@ final class GlyphAtlas3D {
         }
         return slices
     }
-
-    convenience init?(device: MTLDevice) {
-        self.init(device: device, scalars: Self.ascii)
-    }
-
-    init?(device: MTLDevice, scalars: [UInt32]) {
-        guard !scalars.isEmpty, scalars.count <= Self.count + LoomGlyphScalars.maxPerScene else { return nil }
-        self.scalars = scalars
-        let glyphCount = scalars.count
-        let w = Self.slot.x, h = Self.slot.y
-        let levels = Int(log2(Double(max(w, h)))) + 1
-        let d = MTLTextureDescriptor()
-        d.textureType = .type2DArray
-        d.pixelFormat = .r8Unorm
-        d.width = w
-        d.height = h
-        d.arrayLength = glyphCount * Self.weights
-        d.mipmapLevelCount = levels
-        d.usage = .shaderRead
-        d.storageMode = .managed
-        guard let texture = device.makeTexture(descriptor: d) else { return nil }
-        let s = MTLSamplerDescriptor()
-        s.minFilter = .linear
-        s.magFilter = .linear
-        s.mipFilter = .linear
-        s.maxAnisotropy = 4
-        s.sAddressMode = .clampToEdge
-        s.tAddressMode = .clampToEdge
-        guard let sampler = device.makeSamplerState(descriptor: s) else { return nil }
-        guard let slices = Self.draw(scalars) else { return nil }
-        for (slice, drawn) in slices.enumerated() {
-            var pixels = drawn
-            var lw = w, lh = h
-            for level in 0..<levels {
-                texture.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: level, slice: slice, withBytes: pixels, bytesPerRow: lw, bytesPerImage: lw * lh)
-                guard level + 1 < levels else { break }
-                let nw = max(1, lw / 2), nh = max(1, lh / 2)
-                var next = [UInt8](repeating: 0, count: nw * nh)
-                for y in 0..<nh {
-                    for x in 0..<nw {
-                        let x0 = min(lw - 1, x * 2), x1 = min(lw - 1, x * 2 + 1), y0 = min(lh - 1, y * 2), y1 = min(lh - 1, y * 2 + 1)
-                        let sum = Int(pixels[y0 * lw + x0]) + Int(pixels[y0 * lw + x1]) + Int(pixels[y1 * lw + x0]) + Int(pixels[y1 * lw + x1])
-                        next[y * nw + x] = UInt8((sum + 2) / 4)
-                    }
-                }
-                pixels = next
-                lw = nw
-                lh = nh
-            }
-        }
-        self.texture = texture
-        self.sampler = sampler
-    }
-}
-
-struct GrassCard {
-    var x: Float
-    var y: Float
-    var z: Float
-    var height: Float
-    var color: UInt32
-    var glyph: UInt32
 }
 
 final class GlyphGrass3D {
@@ -323,7 +249,7 @@ final class GlyphGrass3D {
     let live: LiveGlyphs3D
     let liveCodes: SIMD4<UInt32>
     let glyphCount: Int
-    private var buffer: MTLBuffer?
+    let upload = GrassUpload3D()
 
     static func cardBudget(_ trust: LoomTrust) -> Int {
         switch trust {
@@ -414,72 +340,6 @@ final class GlyphGrass3D {
         lo = F3(-width / 2 - height, 0, -depth / 2 - height)
         hi = F3(width / 2 + height, height * 1.4, depth / 2 + height)
     }
-
-    func gpu(_ device: MTLDevice) -> MTLBuffer? {
-        if let buffer { return buffer }
-        guard !cards.isEmpty else { return nil }
-        buffer = device.makeBuffer(bytes: cards, length: cards.count * MemoryLayout<GrassCard>.stride, options: .storageModeShared)
-        return buffer
-    }
-}
-
-final class DustPuffs3D {
-    struct Particle {
-        var origin: F3
-        var velocity: F3
-        var born: Double
-        var life: Float
-        var size: Float
-        var glyph: UInt8
-        var color: UInt32
-    }
-
-    static let capacity = 384
-    static let perPuff = 6
-    static let glyphs = Array(".:'o*~".utf8)
-    private(set) var particles: [Particle] = []
-    private var next = 0
-    private var spawned: UInt32 = 0
-    private(set) var lastDeath: Double = -1
-
-    func spawn(at point: F3, color: UInt32, time: Double) {
-        for k in 0..<Self.perPuff {
-            spawned &+= 1
-            var h = spawned &* 0x9E37_79B9
-            h ^= h >> 15; h = h &* 0x2C1B_3C6D; h ^= h >> 12
-            func unit(_ shift: UInt32) -> Float { Float((h >> shift) & 0xFF) / 255 }
-            let angle = (Float(k) + unit(0) * 0.8) * (2 * .pi / Float(Self.perPuff))
-            let speed = 0.35 + unit(8) * 0.35
-            let p = Particle(origin: point + F3(cos(angle), 0, sin(angle)) * 0.06,
-                             velocity: F3(cos(angle) * speed, 0.45 + unit(16) * 0.35, sin(angle) * speed),
-                             born: time, life: 0.45 + unit(24) * 0.3, size: 0.13 + unit(4) * 0.08,
-                             glyph: Self.glyphs[Int(h % UInt32(Self.glyphs.count))], color: color)
-            if particles.count < Self.capacity {
-                particles.append(p)
-            } else {
-                particles[next] = p
-                next = (next + 1) % Self.capacity
-            }
-            lastDeath = max(lastDeath, time + Double(p.life))
-        }
-    }
-
-    func alive(at time: Double) -> Bool { !particles.isEmpty && time < lastDeath }
-
-    func cards(at time: Double, into out: inout [GrassCard]) {
-        out.removeAll(keepingCapacity: true)
-        guard alive(at: time) else { return }
-        for p in particles {
-            let t = Float(time - p.born)
-            guard t >= 0, t < p.life else { continue }
-            let k = t / p.life
-            let size = p.size * (1 - k * k)
-            guard size > 0.015 else { continue }
-            let spread = (1 - exp(-3 * t)) / 3
-            let pos = p.origin + F3(p.velocity.x * spread, p.velocity.y * t - 0.9 * t * t, p.velocity.z * spread)
-            out.append(GrassCard(x: pos.x, y: max(p.origin.y, pos.y) - size * 0.3, z: pos.z, height: size, color: p.color, glyph: UInt32(p.glyph)))
-        }
-    }
 }
 
 struct SwaySpec3D: Equatable {
@@ -544,33 +404,4 @@ struct SwayState3D {
 struct GrassLiveGPU {
     var rates = F4.zero
     var codes = SIMD4<UInt32>(repeating: 0)
-}
-
-struct MeshFilter3D: Equatable {
-    var hide: [String] = []
-    var show: [String] = []
-
-    static let maxPatterns = 64
-
-    init?(_ value: Value?) {
-        guard case let .record(r)? = value else { return nil }
-        func patterns(_ v: Value?) -> [String] {
-            (v?.asList ?? (v.flatMap { $0.asString }.map { [Value.string($0)] } ?? [])).compactMap { $0.asString?.lowercased() }.filter { !$0.isEmpty }.prefix(Self.maxPatterns).map { String($0.prefix(200)) }
-        }
-        hide = patterns(r["hide"])
-        show = patterns(r["show"])
-        if hide.isEmpty && show.isEmpty { return nil }
-    }
-
-    static func matches(_ pattern: String, _ name: String) -> Bool {
-        if pattern == "*" { return true }
-        if pattern.hasSuffix(".*") { return name.hasPrefix(String(pattern.dropLast())) || name == String(pattern.dropLast(2)) }
-        return name == pattern
-    }
-
-    func hides(_ name: String) -> Bool {
-        let key = name.lowercased()
-        guard hide.contains(where: { Self.matches($0, key) }) else { return false }
-        return !show.contains(where: { Self.matches($0, key) })
-    }
 }
