@@ -21,6 +21,14 @@ public extension NSColor {
     }
 }
 
+extension CGColor {
+    static func loomWhite(_ white: CGFloat, alpha: CGFloat = 1) -> CGColor { NSColor(white: white, alpha: alpha).cgColor }
+
+    static func loomDeviceRGB(_ rgb: UInt32, alpha: CGFloat = 1) -> CGColor {
+        NSColor(deviceRed: CGFloat((rgb >> 16) & 0xff) / 255, green: CGFloat((rgb >> 8) & 0xff) / 255, blue: CGFloat(rgb & 0xff) / 255, alpha: alpha).cgColor
+    }
+}
+
 extension NSColor {
     public var loomSRGBHex: String {
         loomSRGBHex(uppercase: true)
