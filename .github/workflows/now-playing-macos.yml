@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   now-playing:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -23,7 +23,9 @@ jobs:
           git -C "$staged" config remote.telegram.promisor true
           git -C "$staged" config remote.telegram.partialclonefilter blob:none
           git -C "$staged" fetch --no-tags --depth=1 --filter=blob:none telegram "$base"
-          printf '%s\n' /packages/PlatformServices/ \
+          printf '%s\n' /packages/PlatformServices/ /packages/BoundedInflate/ \
+            /packages/PlatformMac/Sources/PlatformColorMac/ /packages/PlatformMac/Sources/PlatformRasterMac/ \
+            /packages/PlatformMac/Sources/PlatformMac/MacImage.swift \
             /packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift \
             /packages/PlatformMac/Tests/PlatformMacTests/MacMediaControlsTests.swift |
             git -C "$staged" sparse-checkout set --no-cone --stdin
@@ -32,6 +34,8 @@ jobs:
           cp "$staged/packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift" "$RUNNER_TEMP/original-controls.swift"
           git -C "$staged" apply --check "$PWD/adapter.patch"
           git -C "$staged" apply "$PWD/adapter.patch"
+          git -C "$staged" apply --check "$PWD/artwork.patch"
+          git -C "$staged" apply "$PWD/artwork.patch"
           cp "$staged/packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift" "$RUNNER_TEMP/candidate-controls.swift"
           python3 -B stage.py "$staged/packages/PlatformMac"
           sw_vers
@@ -49,6 +53,7 @@ jobs:
           fi
           grep -q "testIdenticalMetadataCanRepresentDifferentTracks.*failed" "$RUNNER_TEMP/red.log"
           grep -q "testAudioKeepsItsArtistAndArtwork.*passed" "$RUNNER_TEMP/red.log"
+          grep -q "testNativeArtworkUsesPixelSizeAndOmitsUnavailableImages.*passed" "$RUNNER_TEMP/red.log"
           cp "$RUNNER_TEMP/candidate-controls.swift" "$adapter"
           xcrun swift test --package-path "$stage" --jobs 2 --filter MacMediaControlsTests 2>&1 | tee "$RUNNER_TEMP/green.log"
           grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/green.log"
