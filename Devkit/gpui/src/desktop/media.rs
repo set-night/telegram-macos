@@ -379,6 +379,7 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
         retired.extend(std::mem::take(&mut s.retired));
     });
     retired.extend(pixels::sweep());
+    retired.extend(super::text::emoji::sweep());
     for image in retired {
         cx.drop_image(image, Some(window));
     }
