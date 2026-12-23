@@ -1,0 +1,70 @@
+name: PlatformWindows 1441 and 1802
+
+on:
+  push:
+    branches: [ci/platformwindows-1441-1802]
+
+permissions: {}
+
+jobs:
+  compare:
+    if: github.repository == 'set-night/telegram-macos' && github.ref == 'refs/heads/ci/platformwindows-1441-1802'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      NO_COLOR: '1'
+    steps:
+      - name: Check the runner image and preinstalled Swift
+        id: image
+        shell: pwsh
+        run: |
+          Write-Host "Image $env:ImageOS $env:ImageVersion"
+          python --version
+          if ($LASTEXITCODE -ne 0) { throw 'Python is missing' }
+          $ready = 'false'
+          if (Get-Command swift -ErrorAction SilentlyContinue) {
+            $version = swift --version 2>&1 | Out-String
+            Write-Host $version
+            if ($LASTEXITCODE -eq 0 -and $version -match 'Swift version 6\.4\.4(?![.\d])' -and $version -match 'x86_64-.*windows-msvc') {
+              $ready = 'true'
+            }
+          }
+          "ready=$ready" >> $env:GITHUB_OUTPUT
+          exit 0
+      - name: Install Swift 6.4.4 when needed
+        if: steps.image.outputs.ready != 'true'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Fetch the exact service commit and pinned PlatformServices tree
+        shell: bash
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          base=f5dd0cf6fd07926f9360150c1e4d8e489cb85051
+          git init -q job
+          git -C job config gc.auto 0
+          git -C job config core.autocrlf false
+          git -C job fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/set-night/telegram-macos.git "$GITHUB_SHA"
+          test "$(git -C job rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git -C job checkout -q FETCH_HEAD -- check
+          git init -q src
+          git -C src config gc.auto 0
+          cd src
+          git config core.autocrlf false
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch --filter=blob:none --no-tags --no-recurse-submodules --depth=1 origin "$base"
+          test "$(git rev-parse FETCH_HEAD)" = "$base"
+          test "$(git rev-parse "$base:packages/PlatformServices")" = 7114a82b8c1061f7d2f3a848fb5ba53640b2b96f
+          git checkout -q "$base" -- tools/test-linux-parsers packages/PlatformServices/Package.swift \
+            packages/PlatformServices/Sources/{PlatformServices,PlatformWindows} \
+            packages/PlatformServices/Tests/PlatformWindowsTests/Windows{Appearance,Application,WindowWatch}Tests.swift
+          git diff --exit-code --quiet
+      - name: Check all 32 cases on the base, each fix alone and both together
+        working-directory: src
+        shell: pwsh
+        run: python -I -B -X utf8 ../job/check/compare.py

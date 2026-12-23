@@ -1,0 +1,57 @@
+--- a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
++++ b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
+@@ -2,11 +2,14 @@
+ import PlatformServices
+ @testable import PlatformWindows
+ import XCTest
++#if os(Windows)
++import WinSDK
++#endif
+ 
+ final class WindowsApplicationTests: XCTestCase {
+     private final class Window: PlatformNamedWindow {
+         let name = "chat"
+-        let watch = WindowsWindowWatch(.init(foreground: true, shown: true))
++        var watch = WindowsWindowWatch(.init(foreground: true, shown: true))
+     }
+     private final class StatusItem: PlatformStatusItem {
+         func remove() {}
+@@ -132,6 +135,38 @@
+         WindowsApplication(host: host, center: NotificationCenter()).run()
+     }
+ 
++    #if os(Windows)
++    func testNativeClosingOuterModalLeavesTheNextEventQueued() throws {
++        let name = Array("STATIC".utf16) + [0]
++        let handle = try XCTUnwrap(CreateWindowExW(DWORD(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE), name, nil,
++                                                  WS_POPUP | DWORD(WS_MINIMIZEBOX), -32000, -32000, 50, 50,
++                                                  nil, nil, nil, nil))
++        defer { if IsWindow(handle) { DestroyWindow(handle) } }
++        let host = Host(), outer = Window(), inner = Window()
++        outer.watch = try XCTUnwrap(WindowsWindowWatch(window: handle))
++        host.windows = [outer, inner]
++        var closes = 0
++        let token = outer.watch.observe([.close]) { _ in
++            XCTAssertTrue(host.windows.contains { $0 === outer })
++            closes += 1
++        }
++        defer { token.cancel() }
++        host.loop = { host, app in
++            host.events = [
++                { XCTAssertEqual(app.runModal(for: inner), 2) },
++                { XCTAssertTrue(DestroyWindow(handle)); XCTAssertEqual(closes, 1) },
++                { app.stopModal(code: 2) },
++                { app.stopModal(code: 7) }
++            ]
++            XCTAssertEqual(app.runModal(for: outer), -1001)
++            XCTAssertEqual(host.events.count, 1)
++            XCTAssertEqual(app.runModal(for: inner), 7)
++            XCTAssertEqual(closes, 1)
++        }
++        WindowsApplication(host: host, center: NotificationCenter()).run()
++    }
++    #endif
++
+     func testClosingOuterModalLeavesTheNextEventQueued() {
+         let host = Host(), outer = Window(), inner = Window()
+         host.windows = [outer, inner]

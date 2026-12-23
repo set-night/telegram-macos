@@ -1,0 +1,86 @@
+diff --git a/packages/PlatformServices/Sources/PlatformWindows/WindowsAppearance.swift b/packages/PlatformServices/Sources/PlatformWindows/WindowsAppearance.swift
+index 8dd33fe986aca0431a318b7ce374855dabb4625f..844afab687cc053f716600c360ffc3b7fee0a6de 100644
+--- a/packages/PlatformServices/Sources/PlatformWindows/WindowsAppearance.swift
++++ b/packages/PlatformServices/Sources/PlatformWindows/WindowsAppearance.swift
+@@ -118,6 +118,7 @@ public final class WindowsAppearanceCenter {
+     private var state: WindowsAppearanceState
+     private var observers: [UInt64: Observer] = [:]
+     private var lastID: UInt64 = 0
++    private var refreshID: UInt64 = 0
+     private var observation: PlatformObservation?
+ 
+     public init(
+@@ -162,10 +163,14 @@ public final class WindowsAppearanceCenter {
+     }
+ 
+     public func refresh() {
++        let id = lock.withLock {
++            refreshID &+= 1
++            return refreshID
++        }
+         let next = WindowsAppearanceState(source.currentSettings())
+         let ids: [UInt64] = lock.withLock {
+             let previous = state
+-            guard next != previous else { return [] }
++            guard id == refreshID, next != previous else { return [] }
+             state = next
+             let notifyAppearance = next.appearanceDiffers(from: previous)
+             let notifyDisplay = next.displayOptionsDiffer(from: previous)
+diff --git a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsAppearanceTests.swift b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsAppearanceTests.swift
+index 83e22c3f661a211a48da00365e1bdc52991f6f33..c66e043dd0b9f2642ee985dc46b529c6aabaf9bf 100644
+--- a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsAppearanceTests.swift
++++ b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsAppearanceTests.swift
+@@ -4,6 +4,7 @@ import PlatformServices
+ 
+ private final class FakeWindowsSettingsSource: WindowsSettingsSource {
+     var snapshot: WindowsSystemSettingsSnapshot
++    var afterRead: (() -> Void)?
+     private var handler: (() -> Void)?
+     private(set) var cancelledCount = 0
+ 
+@@ -12,7 +13,11 @@ private final class FakeWindowsSettingsSource: WindowsSettingsSource {
+     }
+ 
+     func currentSettings() -> WindowsSystemSettingsSnapshot {
+-        snapshot
++        let current = snapshot
++        let action = afterRead
++        afterRead = nil
++        action?()
++        return current
+     }
+ 
+     func observeChanges(_ handler: @escaping () -> Void) -> PlatformObservation {
+@@ -137,6 +142,32 @@ final class WindowsAppearanceTests: XCTestCase {
+         XCTAssertEqual(displayCalls, 2)
+     }
+ 
++    func testOverlappingRefreshKeepsTheLatestSettings() {
++        let source = FakeWindowsSettingsSource()
++        let center = WindowsAppearanceCenter(source: source, deliver: { $0() })
++        var appearance = 0
++        var display = 0
++        let theme = center.observeAppearance { appearance += 1 }
++        let options = center.observeDisplayOptions { display += 1 }
++        defer {
++            theme.cancel()
++            options.cancel()
++        }
++
++        for _ in 0..<2 {
++            source.afterRead = {
++                source.snapshot = WindowsSystemSettingsSnapshot(appsUseLightTheme: 0, clientAreaAnimation: false)
++                source.emitChange()
++            }
++            source.snapshot = WindowsSystemSettingsSnapshot(appsUseLightTheme: 1)
++            source.emitChange()
++            XCTAssertEqual(center.effectiveAppearance, .dark)
++            XCTAssertTrue(center.reduceMotion)
++            XCTAssertEqual(appearance, 1)
++            XCTAssertEqual(display, 1)
++        }
++    }
++
+     func testDeinitCancelsSourceObservation() {
+         let source = FakeWindowsSettingsSource()
+         var center: WindowsAppearanceCenter? = WindowsAppearanceCenter(source: source, deliver: { $0() })

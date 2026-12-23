@@ -1,0 +1,98 @@
+diff --git a/packages/PlatformServices/Sources/PlatformWindows/WindowsApplication.swift b/packages/PlatformServices/Sources/PlatformWindows/WindowsApplication.swift
+index 5a1c6bf11bbfa953fceb59705526a1a69e7890e5..bd735d35d70a3b98bbd49b8464ed3ef3c866f3b0 100644
+--- a/packages/PlatformServices/Sources/PlatformWindows/WindowsApplication.swift
++++ b/packages/PlatformServices/Sources/PlatformWindows/WindowsApplication.swift
+@@ -39,7 +39,7 @@ public final class WindowsApplication: PlatformApplication {
+     private let host: WindowsApplicationHost
+     private let center: NotificationCenter
+     private var terminating = false
+-    private var modalResults: [Int?] = []
++    private var finishModal: ((Int) -> Void)?
+     private var attentionRequests = 0
+     public private(set) var isRunning = false
+     public private(set) var isActive = false
+@@ -114,20 +114,19 @@ public final class WindowsApplication: PlatformApplication {
+ 
+     @discardableResult public func runModal(for window: AnyObject) -> Int {
+         guard isRunning, !terminating, host.windows.contains(where: { $0 === window }) else { return -1 }
+-        let index = modalResults.count
+-        modalResults.append(nil)
+-        defer { modalResults.removeLast() }
+-        while !terminating, modalResults[index] == nil {
++        var result: Int?
++        func finish(_ code: Int) { if result == nil { result = code } }
++        let previous = finishModal
++        finishModal = finish
++        let closing = observeWindow(window, [.close]) { _ in finish(-1001) }
++        defer { closing.cancel(); finishModal = previous }
++        while !terminating, result == nil {
+             guard host.dispatchModalEvent(for: window), host.windows.contains(where: { $0 === window }) else { break }
+         }
+-        return modalResults[index] ?? -1001
+-    }
+-
+-    public func stopModal(code: Int?) {
+-        guard let index = modalResults.indices.last, modalResults[index] == nil else { return }
+-        modalResults[index] = code ?? -1000
++        return result ?? -1001
+     }
+ 
++    public func stopModal(code: Int?) { if !terminating { finishModal?(code ?? -1000) } }
+     public func abortModal() { stopModal(code: -1001) }
+ 
+     public var isVisible: Bool {
+diff --git a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
+index 4c2b9f3f9a0ca736a0312a60f5a5b7b0f5f37e14..01526e4e5102be5ff678f23b89ffd984d7949956 100644
+--- a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
++++ b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
+@@ -132,6 +132,41 @@ final class WindowsApplicationTests: XCTestCase {
+         WindowsApplication(host: host, center: NotificationCenter()).run()
+     }
+ 
++    func testClosingOuterModalLeavesTheNextEventQueued() {
++        let host = Host(), outer = Window(), inner = Window()
++        host.windows = [outer, inner]
++        host.loop = { host, app in
++            host.events = [
++                { XCTAssertEqual(app.runModal(for: inner), 2) },
++                { outer.watch.close() },
++                { app.stopModal(code: 2) },
++                { app.stopModal(code: 7) }
++            ]
++            XCTAssertEqual(app.runModal(for: outer), -1001)
++            XCTAssertTrue(host.windows.contains { $0 === outer })
++            XCTAssertEqual(host.events.count, 1)
++            XCTAssertEqual(app.runModal(for: inner), 7)
++        }
++        WindowsApplication(host: host, center: NotificationCenter()).run()
++    }
++
++    func testFirstModalResponseWinsWhenClosingAndAnsweringInOneEvent() {
++        for answered in [false, true] {
++            let host = Host(), window = Window()
++            host.windows = [window]
++            host.loop = { host, app in
++                host.events = [{
++                    if answered { app.stopModal(code: 9) }
++                    window.watch.close()
++                    window.watch.close()
++                    app.stopModal(code: 4)
++                }]
++                XCTAssertEqual(app.runModal(for: window), answered ? 9 : -1001)
++            }
++            WindowsApplication(host: host, center: NotificationCenter()).run()
++        }
++    }
++
+     func testClosedWindowAndEndedLoopFinishUnansweredModal() {
+         let host = Host(), outer = Window(), inner = Window()
+         host.windows = [outer, inner]
+@@ -154,7 +189,7 @@ final class WindowsApplicationTests: XCTestCase {
+             host.windows = [outer, inner]
+             host.loop = { host, app in
+                 host.events = [{
+-                    host.events = [{ quit(app) }]
++                    host.events = [{ quit(app); app.stopModal(code: 3) }]
+                     XCTAssertEqual(app.runModal(for: inner), -1001)
+                 }]
+                 XCTAssertEqual(app.runModal(for: outer), -1001)
