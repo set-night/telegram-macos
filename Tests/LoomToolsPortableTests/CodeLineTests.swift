@@ -50,6 +50,16 @@ final class CodeLineTests: XCTestCase {
         XCTAssertTrue(lines.mayContainNonASCII)
     }
 
+    func testEditsInsideALineAreKnown() {
+        func stays(_ location: Int, _ length: Int, _ new: String = "x") -> Bool { LineOffsetIndex.staysInLine(NSRange(location: location, length: length), replacement: new, in: "ab\n👋") }
+        XCTAssertTrue(stays(0, 2))
+        XCTAssertTrue(stays(3, 2, ""))
+        XCTAssertFalse(stays(1, 2))
+        XCTAssertFalse(stays(0, 1, "\r"))
+        XCTAssertFalse(stays(4, 2))
+        XCTAssertFalse(stays(-1, 1))
+    }
+
     func testTheScannerFindsColorsAndPictures() {
         XCTAssertEqual(LoomCodeLineScanner.colorTokens(in: ##"Text("שלום 👋").color(.accent).fill( .card ) "#FF00aa" color: .text"##, limit: 9),
                        [.token("accent"), .token("card"), .hex("#FF00aa"), .token("text")])
