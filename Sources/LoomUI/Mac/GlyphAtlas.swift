@@ -180,6 +180,21 @@ extension LoomGlyphOutline where Path == CGPath {
 }
 
 extension LoomGlyphAtlasPlan where Line == CTLine, Path == CGPath {
+    static func key(_ spec: LoomGlyphAtlasSpec, font: LoomFont, scale: CGFloat) -> Int {
+        var key = Hasher()
+        key.combine(spec.glyphs)
+        key.combine(spec.outline)
+        key.combine(font.fontName)
+        key.combine(font.pointSize)
+        key.combine(spec.font.featureSet)
+        key.combine(scale)
+        return key.finalize()
+    }
+
+    init?(_ spec: LoomGlyphAtlasSpec, font: LoomFont, scale: CGFloat) {
+        if spec.outline { self.init(outlines: spec.glyphs, font: font, scale: scale) } else { self.init(glyphs: spec.glyphs, font: font, scale: scale) }
+    }
+
     init?(outlines glyphs: [String], font: LoomFont, scale: CGFloat) {
         self.init(outlines: glyphs, scale: scale) { LoomGlyphOutlineCell(glyph: $0, font: font, scale: $1) }
     }
