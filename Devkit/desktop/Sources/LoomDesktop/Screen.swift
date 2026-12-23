@@ -198,6 +198,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
+        made.matchedElements = painter.matches
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
@@ -220,7 +221,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
 
-    func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas = Canvas()) {
+    func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas = Canvas(), displaced: Bool = false) {
         if size != self.size || !shown { resized?(size) }
         self.size = size
         shown = true
@@ -231,17 +232,21 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             themeListeners.notify()
         }
         nested = [:]
+        painter.displaced = displaced ? 1 : 0
         painter.embed = embedded.map { find in { [weak self] name, element, canvas, rect, radii in
             guard let self, let child = find(name) else { return false }
             self.nested[name] = child
             child.parent = self
             child.hostElement = element
-            child.layoutOriginAtPaint = self.window(element).apply(.zero)
-            child.placement = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
+            let pose = self.window(element)
+            child.layoutOriginAtPaint = pose.apply(.zero)
+            let shown = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
+            let displaced = self.painter.displaced > 0, rest = displaced ? self.painter.look(element).inner(CGRect(origin: .zero, size: element.frame.size)) : rect
+            child.placement = displaced ? Affine.translation(Double(rest.minX), Double(rest.minY)).then(pose).then(self.placement) : shown
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
-                inner.t = child.placement
-                child.frame(rect.size, scale: scale, time: time, on: inner)
+                inner.t = shown
+                child.frame(rest.size, scale: scale, time: time, on: inner, displaced: displaced)
             }
             return true
         } }
