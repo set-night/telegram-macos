@@ -1,0 +1,48 @@
+name: Desktop check
+on:
+  push:
+    branches: ['ci/loom-mac-2111-cb3ba21f']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out the unmodified Loom 2111 parent
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=cb3ba21f7f4195ab260b570638f0483278d71e87
+          tree=45901d02da5d8f27863f759b810e6a48047921f7
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$expected"
+          git diff --exit-code "$expected" HEAD -- . ':(exclude).github/workflows'
+          git checkout --detach "$expected"
+          git log -1 --format='%H %T %s'
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          test "$(git write-tree)" = "$tree"
+          test -z "$(git status --porcelain)"
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+          swift --version
+      - name: Build every test
+        run: swift build --build-tests -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: Run the affected portable and macOS suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'cb3ba21f7f4195ab260b570638f0483278d71e87'
+          git diff --exit-code HEAD --
+          log="$RUNNER_TEMP/loom-2111.log"
+          swift test --skip-build --filter 'ContextInkPlanTests|NavigationPagesTests|ChartTextMemoTests|ChartTextCacheRuntimePlanTests|NavigationMotionTests|InteractionRulesTests|AllocatorReliefTests|HostedKeyframePlanTests|DemoToolReportTests|LoomContextInkTests|NavigationResumeTests|NavigationHeaderTests|NavigationStackTests|ChartRendererTests|LoomUITests[.]CacheTests' -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types 2>&1 | tee "$log"
+          grep -F "ContextInkPlanTests testAnElementTurnsAndScalesAroundItsAnchor]' passed" "$log"
+          grep -F "CacheTests testChartLabelsCountAsImagesAndLeaveWithAPurge]' passed" "$log"
+          for suite in ContextInkPlanTests NavigationPagesTests ChartTextMemoTests ChartTextCacheRuntimePlanTests NavigationMotionTests InteractionRulesTests AllocatorReliefTests HostedKeyframePlanTests DemoToolReportTests LoomContextInkTests NavigationResumeTests NavigationHeaderTests NavigationStackTests ChartRendererTests CacheTests; do
+            grep -F "Test Suite '$suite' passed" "$log"
+          done
+          git diff --exit-code HEAD --
