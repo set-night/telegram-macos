@@ -20,7 +20,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var laidOutGlass: GlassBackend?
     var pressingGlass: Element?
     var segmenting: Element?
-    var toggling: Element?
     var stepping: Element?
     weak var hoveredSegments: Element?
     private var theme: Palette
@@ -618,6 +617,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if held { pressedPoint = p }
         if !held { cancelGlass() }
         if held, dragGlass(p) { return loom_host_redraw() }
+        if held, dragToggle(to: p) { return hover(p) }
         if held, let e = drag {
             if e.kind == .chartPreview { slideChart(e, p) } else { slide(e, p) }
         }
@@ -653,6 +653,56 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.leftPress = hit(p) { $0 === e } == nil ? e : nil
         }
         hover(p)
+    }
+
+    private func liftToggle(at p: CGPoint) {
+        guard let t = hit(p, { $0.kind == .toggle && !$0.style.disabled })?.element else { return }
+        painter.toggleDrag = ToggleDrag(element: t, motion: LoomSwitchDrag(isOn: currentValue(t.style) != 0, at: p))
+        liftLens(t, true)
+        gesture = nil
+        cancelReorder()
+    }
+
+    private func dragToggle(to p: CGPoint) -> Bool {
+        guard var drag = painter.toggleDrag, let t = drag.element else { return false }
+        pressedPoint = p
+        drag.motion.move(to: p, mirrored: t.style.flipsForRightToLeft, unit: ToggleDrag.unit(t.frame.size))
+        painter.toggleDrag = drag
+        if drag.motion.isDragged { cancelLongPress() }
+        return true
+    }
+
+    private func dropToggle(at p: CGPoint, _ modifiers: UInt32) -> Bool {
+        guard let drag = painter.toggleDrag else { return false }
+        endToggle()
+        guard drag.motion.isDragged else { return false }
+        let pressed = painter.pressed
+        painter.pressed = nil
+        guard let e = pressed, let t = drag.element, painter.below(e, t), fieldIsVisible(t), !isBusy(t), !buttonPressCancelled, !e.style.tapOnPress,
+              e.kind != .button || !e.style.disabled, drag.motion.isOn != (currentValue(t.style) != 0), let local = window(e).inverse?.apply(p) else { return true }
+        activate(e, local, p, modifiers)
+        return true
+    }
+
+    func endToggle() {
+        guard let drag = painter.toggleDrag else { return }
+        painter.toggleDrag = nil
+        guard let t = drag.element else { return }
+        let travel = LoomSwitchDrag.travel * ToggleDrag.unit(t.frame.size)
+        if drag.motion.isDragged, travel > 0 { painter.lenses[ObjectIdentifier(t)]?.nudge(by: Double(drag.motion.offset / travel)) }
+        liftLens(t, false)
+        loom_host_redraw()
+    }
+
+    @discardableResult
+    private func cancelToggle() -> Bool {
+        guard painter.toggleDrag != nil else { return nested.values.contains { $0.cancelToggle() } }
+        endToggle()
+        painter.pressed = nil
+        cancelLongPress()
+        painter.presses.end(at: clock.now)
+        release(at: pressedPoint)
+        return true
     }
 
     var reorder: Reorder? { painter.reorder }
@@ -851,7 +901,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return loom_host_redraw()
         }
         guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
-        if button != 0, painter.reorder?.isHeld == true || painter.bar.isPressed { return }
+        if button != 0, painter.reorder?.isHeld == true || painter.bar.isPressed || painter.toggleDrag != nil { return }
         finishReorder()
         cancelGlass()
         pressedAt = p
@@ -919,7 +969,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return loom_host_redraw()
         }
         painter.pressed = e
-        liftToggle(e, p)
+        liftToggle(at: p)
         if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
         clearing = clears(e, at: local)
         if clearing { return }
@@ -1030,7 +1080,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         cancelLongPress()
         if button == 0 { release(at: p) }
-        if button == 0, releaseGlass(p) { return loom_host_redraw() }
+        if button == 0, releaseGlass(p) || dropToggle(at: p, modifiers) { return loom_host_redraw() }
         if let e = drag, e.kind == .colorPicker {
             drag = nil
             return change(e, .string(ColorPicker.of(e).hex))
@@ -2161,7 +2211,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func passEvent() { passed = true }
 
     func takes(_ name: String, modifiers: UInt32) -> Bool {
-        if name == "escape", cancelReorder() { return true }
+        if name == "escape", cancelToggle() || cancelReorder() { return true }
         if name == "escape", painter.menu == nil, closeSwipes() { return true }
         if let hoveredChild, hoveredChild.takes(name, modifiers: modifiers) { return true }
         guard let name = Self.documented[name] else { return false }
@@ -2173,7 +2223,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func key(_ name: String, modifiers: UInt32) {
         hideTooltips()
-        if name == "escape", cancelReorder() { return }
+        if name == "escape", cancelToggle() || cancelReorder() { return }
         let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)
         loom_host_redraw()
         if let action = painter.menu?.press(Self.documented[name]) {
