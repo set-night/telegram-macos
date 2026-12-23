@@ -636,7 +636,7 @@ public enum ChartMath {
     }
 
     private static func formatUsdAmount(_ converted: Double) -> String {
-        "~$" + String(format: converted > 1 ? "%.1f" : "%.3f", converted)
+        "~$" + String(format: abs(converted) > 1 ? "%.1f" : "%.3f", converted)
     }
 
     public static func verticalTicks(
@@ -824,11 +824,20 @@ public enum ChartMath {
         let anchor = x.count - 1
         guard firstVisibleIndex <= anchor else { return }
         var index = anchor - (anchor - firstVisibleIndex) / stride * stride
+        let minimumDistance = visibleSpan / maxLabels
+        let rightEdge = upper + bleed
         while index <= anchor {
             let value = x[index]
-            indices.append(index)
-            if value > upper + bleed { break }
-            index += stride
+            let next = index + stride
+            if let previous = indices.last, value - x[previous] < minimumDistance {
+                if value <= rightEdge, next > anchor || x[next] > rightEdge {
+                    indices[indices.count - 1] = index
+                }
+            } else {
+                indices.append(index)
+            }
+            if value > rightEdge { break }
+            index = next
         }
     }
 

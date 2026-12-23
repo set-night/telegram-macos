@@ -100,8 +100,8 @@ extension Renderer {
         layer.convert(layer.bounds, to: root)
     }
 
-    func zoomPreEligible(_ e: Element, layer l: LoomLayer, animated: Bool, created: Bool, still: Bool) -> Bool {
-        guard animated, !created, !still, zoomGroup == nil, e.layoutParent?.isLazyGrid == true,
+    func zoomPreEligible(_ e: Element, layer l: LoomLayer, animated: Bool, created: Bool) -> Bool {
+        guard animated, !created, zoomGroup == nil, e.isLazyGridCell,
               !e.children.isEmpty || l.sublayers?.isEmpty == false, l.pressTransform == nil, l.keyframes == nil else { return false }
         let style = e.style
         guard case .null = style.rotation3D, case .null = style.transform else { return false }
@@ -171,7 +171,7 @@ extension Renderer {
     static let keyframePaths: [String: String] = ["opacity": "opacity", "scale": "transform.scale", "rotation": "transform.rotation.z", "x": "transform.translation.x", "y": "transform.translation.y", "width": "bounds.size.width", "height": "bounds.size.height", "scaleX": "transform.scale.x", "scaleY": "transform.scale.y", "shadowOpacity": "shadowOpacity", "blur": LoomBlur.keyPath, "cornerRadius": "cornerRadius"]
     static let keyframeKeys: [String] = LoomKeyframes.tracks.map { "loom.kf." + $0 } + LoomKeyframes.colorTracks.map { "loom.kf." + $0 } + ["loom.kf.width.edge", "loom.kf.height.edge", "loom.kf.shadowPath", "loom.kf.cornerRadius", LoomKeyframeGeometry.matrixKey]
     static let keyframeKeySet = Set(keyframeKeys)
-    static let keyframeMaskName = LoomKeyframeMask.name
+    static let keyframeMaskName = LoomKeyframeMaskPlan.name
 
     static func circleRadii(_ widths: [Double]?, _ heights: [Double]?, bounds: CGRect) -> [NSNumber]? {
         guard widths != nil || heights != nil else { return nil }
@@ -326,7 +326,7 @@ extension Renderer {
             l.add(make("shadowPath", paths, track: k.values["width"] != nil ? "width" : (k.values["height"] != nil ? "height" : "cornerRadius")), forKey: "loom.kf.shadowPath")
         }
         if k.values.keys.contains(where: LoomKeyframes.maskTracks.contains) {
-            LoomKeyframeMask.apply(k, to: l, make: { make($0, $1, additive: $2, track: $3) })
+            LoomKeyframeMaskPlan(k, bounds: l.bounds).apply(to: l, make: { make($0, $1, additive: $2, track: $3) })
         }
         for (track, values) in k.colors {
             let colors = values.map { ColorRef($0).map { theme.color($0, default: "text") } ?? CGColor.clear }

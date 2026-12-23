@@ -1,5 +1,4 @@
 import AppKit
-import Metal
 import LoomSIMD
 import LoomCore
 import LoomUI
@@ -1748,6 +1747,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             w.setTransform(n.body, position: p, rotation: w.rotation(n.body))
             w.setLinearVelocity(n.body, .zero)
             w.setAngularVelocity(n.body, .zero)
+            ph.characters[n.body]?.vy = 0
             n.bodyPos = p
             n.bodyAwake = true
         case "g3d.gravity":

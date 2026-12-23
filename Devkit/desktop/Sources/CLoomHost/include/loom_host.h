@@ -54,6 +54,17 @@ void loom_clip_push(float x, float y, float w, float h);
 void loom_clip_pop(void);
 void loom_gradient(float angle);
 void loom_gradient_stop(float at, uint32_t color);
+#ifndef __ANDROID__
+typedef struct {
+    float cx, cy;
+    float a, b, c, d, tx, ty;
+    float width, height;
+    float tl, tr, br, bl;
+    float clip_tl, clip_tr, clip_br, clip_bl;
+    bool transformed;
+} LoomConic;
+bool loom_conic(float x, float y, float w, float h, LoomConic fill);
+#endif
 void loom_quad(float x, float y, float w, float h, float tl, float tr, float br, float bl, uint32_t color, float border, uint32_t border_color);
 void loom_shadow(float x, float y, float w, float h, float radius, float dx, float dy, float blur, float spread, bool inset, uint32_t color);
 void loom_path_begin(void);
@@ -90,6 +101,7 @@ uint32_t loom_image_width(uint32_t id);
 uint32_t loom_image_height(uint32_t id);
 double loom_image_duration(uint32_t id);
 bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity);
+bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity);
 
 bool loom_host_run(const char *_Nonnull title, float width, float height,
                    void (*_Nonnull frame)(float width, float height, float scale, double time),
@@ -120,6 +132,17 @@ void loom_access_action(const char *_Nonnull name);
 void loom_host_redraw(void);
 bool loom_host_active(void);
 void loom_host_wake(double seconds);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;
+bool loom_audio_start(void (*_Nonnull fill)(uint32_t frames), void (*_Nonnull lost)(void));
+void loom_audio_pause(void);
+bool loom_audio_playing(void);
+void loom_audio_push(LoomAudioSamples samples);
+static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
+    if (length > 0) { loom_audio_push((LoomAudioSamples){data, length}); }
+}
+#endif
+
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
 #ifdef _WIN32
@@ -206,6 +229,7 @@ void loom_portal_send(uint32_t id, const char *_Nonnull member, const char *_Non
 void loom_portal_create_session(uint32_t id, const char *_Nonnull token, uint32_t accuracy);
 void loom_portal_start_session(uint32_t id, const char *_Nonnull session, const char *_Nonnull token);
 void loom_portal_inhibit(uint32_t id, const char *_Nonnull token, const char *_Nonnull reason);
+void loom_portal_access_camera(uint32_t id, const char *_Nonnull token);
 void loom_portal_close(const char *_Nonnull handle);
 void loom_portal_close_session(const char *_Nonnull session);
 bool loom_portal_open_uri(const char *_Nonnull uri);
@@ -246,6 +270,7 @@ void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));
+void loom_host_on_scroll_cancel(void (*_Nonnull cancel)(void));
 void loom_host_on_paste(void (*_Nonnull paste)(void));
 void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);

@@ -373,7 +373,7 @@ public final class LayoutEngine {
         if let memo = e.measureMemo {
             memo.textFloor = .nan
             if e.storedStyle.maxWidth == .infinity, r.width < maxWidth, !e.textMeasureWidth.isNaN,
-               e.storedStyle.counter.isEmpty, measurer.textBrokeLines(e) == false {
+               LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
                 memo.textFloor = LayoutEngine.textWidthKey(r.width)
             }
         }
@@ -427,6 +427,7 @@ public final class LayoutEngine {
         let maxWidth = e.storedStyle.maxWidth, maxHeight = e.storedStyle.maxHeight, padding = e.storedStyle.padding
         var inner = p
         if let w = width, w.isFinite { inner.width = w }
+        if let w = e.storedStyle.minWidth, keepsMinimumWidth(e) { inner.width = max(inner.width, w) }
         if let w = maxWidth, w.isFinite { inner.width = min(inner.width, w) }
         if let h = height, h.isFinite { inner.height = h }
         if let h = maxHeight, h.isFinite { inner.height = min(inner.height, h) }
@@ -454,6 +455,15 @@ public final class LayoutEngine {
             range = .exact
         }
         return CGSize(width: max(0, w), height: max(0, h))
+    }
+
+    private func keepsMinimumWidth(_ e: Element) -> Bool {
+        guard e.storedStyle.maxWidth != .infinity else { return false }
+        switch e.layoutParentKind {
+        case .hstack?, .button?, .zstack?, .scroll?, .wrap?: return true
+        case .vstack?: return (e.storedStyle.alignSelfValue.map { Align($0, axis: 0) } ?? e.layoutParent?.alignment(axis: 0)) != .stretch
+        default: return false
+        }
     }
 
     private func svgSize(_ e: Element, _ inner: CGSize, width: CGFloat?, height: CGFloat?) -> CGSize {
@@ -489,7 +499,7 @@ public final class LayoutEngine {
         guard w == nil, h == nil, e.storedStyle.maxWidth == nil, e.storedStyle.maxHeight == nil, plain || e.storedStyle.layoutBox == nil else { return false }
         switch e.kind {
         case .text:
-            return plain || e.storedStyle.counter.isEmpty
+            return plain || canReuseTextWidth(e)
         case .image, .toggle, .spinner, .radialProgress, .infiniteProgress, .voiceBlob, .fireTimer, .timePicker, .codeField:
             return true
         case .zstack:
@@ -514,7 +524,11 @@ public final class LayoutEngine {
     }
 
     static func naturalText(_ e: Element) -> Bool {
-        e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && e.storedStyle.counter.isEmpty
+        e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && canReuseTextWidth(e)
+    }
+
+    private static func canReuseTextWidth(_ e: Element) -> Bool {
+        e.storedStyle.counter.isEmpty && e.storedStyle.firstLineIndent == 0
     }
 
     @inline(__always)
@@ -558,6 +572,7 @@ public final class LayoutEngine {
             }
         }
         let previousWidth = e.frame.width
+        let previousHeight = e.frame.height
         e.frame = frame
         let padding = e.storedStyle.padding
         let inner = CGSize(width: max(0, frame.width - padding.horizontal), height: max(0, frame.height - padding.vertical))
@@ -570,7 +585,7 @@ public final class LayoutEngine {
         } else {
             storedArrangeCount &+= 1
             var range = MeasureWidthRange.exact
-            _ = arrange(e, inner, place: true, range: &range, previousWidth: previousWidth)
+            _ = arrange(e, inner, place: true, range: &range, previousWidth: previousWidth, previousHeight: previousHeight)
         }
         e.needsLayout = false
         e.subtreeNeedsLayout = false
@@ -804,7 +819,7 @@ public final class LayoutEngine {
         return mainAvail
     }
 
-    private func arrange(_ e: Element, _ inner: CGSize, place: Bool, range: inout MeasureWidthRange, previousWidth: CGFloat = 0) -> CGSize {
+    private func arrange(_ e: Element, _ inner: CGSize, place: Bool, range: inout MeasureWidthRange, previousWidth: CGFloat = 0, previousHeight: CGFloat = 0) -> CGSize {
         let padding = e.storedStyle.padding
         let origin = CGPoint(x: padding.leading, y: padding.top)
         switch e.kind {
@@ -903,7 +918,7 @@ public final class LayoutEngine {
             }
             let contentHeight = y + e.contentInsetBottom
             if place {
-                let oldMax = max(0, e.contentSize.height - e.frame.height)
+                let oldMax = max(0, e.contentSize.height - previousHeight)
                 let over = e.elasticOffsets ? (priorOffset < 0 ? priorOffset : max(0, priorOffset - oldMax)) : 0
                 e.contentSize = CGSize(width: w, height: contentHeight + padding.vertical)
                 let maxY = max(0, e.contentSize.height - e.frame.height)
@@ -963,7 +978,7 @@ public final class LayoutEngine {
         case .text:
             let r = measureText(e, inner.width)
             if r.width < inner.width, !e.textMeasureWidth.isNaN,
-               LayoutEngine.acceptsRange(e), e.storedStyle.counter.isEmpty, measurer.textBrokeLines(e) == false {
+               LayoutEngine.acceptsRange(e), LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
                 if inner.width.isFinite { range = .narrower }
                 if e.parent != nil, !e.textMeasureWidth.isNaN { e.textMeasureWidth = LayoutEngine.textWidthKey(r.width) }
             }
@@ -977,8 +992,7 @@ public final class LayoutEngine {
         case .spacer, .svg:
             return .zero
         case .divider:
-            let horizontal = e.layoutParent?.kind != .hstack
-            return horizontal ? CGSize(width: inner.width.isFinite ? inner.width : 0, height: 1) : CGSize(width: 1, height: inner.height.isFinite ? inner.height : 16)
+            return e.isInRow ? CGSize(width: 1, height: inner.height.isFinite ? inner.height : 16) : CGSize(width: inner.width.isFinite ? inner.width : 0, height: 1)
         case .toggle:
             return CGSize(width: 44, height: 24)
         case .spinner:
@@ -1835,6 +1849,8 @@ public final class LayoutEngine {
                     c.reflowFrom = Int.max
                     c.reflowThrough = -1
                     c.totalHeight = n > 0 ? y : base
+                } else if !single {
+                    c.offsetsValid = false
                 }
             } else if c.kind.isTransparent {
                 for cc in c.children { visit(cc) }
@@ -2236,7 +2252,7 @@ public final class LayoutEngine {
                 lineH = 0
             }
             var s = size(c, CGSize(width: rest == nil ? inner.width : max(0, limit - x), height: .infinity))
-            if x > 0 && x + s.width > limit {
+            if x > 0 && x + s.width > limit + limit.ulp * 4 {
                 y += lineH + spacing
                 x = 0
                 lineH = 0

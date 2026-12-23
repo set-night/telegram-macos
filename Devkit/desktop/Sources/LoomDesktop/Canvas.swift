@@ -47,6 +47,7 @@ struct Gradient {
     var stops: [(at: Double, ink: Ink)]
     var angle: Double
     var radial: (center: CGPoint, radius: CGSize)?
+    var conic: CGPoint?
 }
 
 struct Canvas {
@@ -131,6 +132,26 @@ struct Canvas {
 
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: [Double] = []) {
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
+        #if !os(Android)
+        if let g, let center = g.conic {
+            guard let inverse = t.inverse else { return }
+            let (area, corners) = shaped(rect, t.isStraight ? radii : Radii())
+            guard area.width > 0, area.height > 0 else { return }
+            let r = t.isStraight ? Radii() : radii
+            let w = Double(rect.width), h = Double(rect.height)
+            let local = Affine.scale(area.width, area.height).then(.translation(area.left, area.top)).then(inverse)
+                .then(.translation(-Double(rect.minX), -Double(rect.minY))).then(.scale(1 / w, 1 / h))
+            let shape = LoomConic(cx: Float(center.x), cy: Float(center.y),
+                                  a: Float(local.a), b: Float(local.b), c: Float(local.c), d: Float(local.d), tx: Float(local.tx), ty: Float(local.ty),
+                                  width: Float(w), height: Float(h), tl: Float(r.tl), tr: Float(r.tr), br: Float(r.br), bl: Float(r.bl),
+                                  clip_tl: Float(corners.tl), clip_tr: Float(corners.tr), clip_br: Float(corners.br), clip_bl: Float(corners.bl),
+                                  transformed: !t.isStraight)
+            gradient(g)
+            let drawn = loom_conic(Float(area.left), Float(area.top), Float(area.width), Float(area.height), shape)
+            if !drawn || border > 0 { fill(rect, radii, drawn ? nil : g.stops.last?.ink, border: border, borderInk: borderInk, dash: dash) }
+            return
+        }
+        #endif
         if let g, let radial = g.radial {
             rings(rect, radii, g, radial)
             if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk, dash: dash) }
@@ -277,6 +298,15 @@ struct Canvas {
         guard r.width > 0, r.height > 0 else { return true }
         return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
                                 Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), tint?.packed ?? 0, Float(alpha))
+    }
+
+    func blurred(_ id: UInt32, _ rect: CGRect, picture: CGRect, radius: Double, time: Double, tint: Ink?) -> Bool {
+        let whole = t.area(picture), r = t.area(rect), reach = CGFloat(-3 * radius)
+        let (seen, c) = shaped(rect.insetBy(dx: reach, dy: reach), Radii())
+        guard seen.width > 0, seen.height > 0 else { return true }
+        return loom_image_blur(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                               Float(seen.left), Float(seen.top), Float(seen.width), Float(seen.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl),
+                               Float(radius * t.magnitude), tint?.packed ?? 0, Float(alpha))
     }
 
     func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {

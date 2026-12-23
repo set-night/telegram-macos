@@ -108,8 +108,9 @@ extension Parser {
         var ordered: [String] = []
         var payloads: [String: LoomType] = [:]
         while !isSymbol("}") {
+            let nameLocation = self.loc
             let name = try ident()
-            guard cases.insert(name).inserted else { throw error("duplicate \(isEnum ? "case" : "field") \(name)") }
+            guard cases.insert(name).inserted else { throw CompileError(message: "duplicate \(isEnum ? "case" : "field") \(name)", line: nameLocation.line, column: nameLocation.column) }
             ordered.append(name)
             if !isEnum {
                 try expect(":")
@@ -240,6 +241,23 @@ extension Codegen {
                 try requireType(expression, element, scope: scope, loc: loc, depth: depth + 1)
             }
             return
+        case let (.dictionary(key, element), .call(name, arguments, _)) where mergesRecords(name, scope):
+            let elements = [element, element.unwrapped]
+            for argument in arguments {
+                if case let .record(fields) = argument {
+                    for (_, value) in fields { try requireType(value, element, scope: scope, loc: loc, depth: depth + 1) }
+                    continue
+                }
+                let baseType = typeOf(argument, scope, depth: depth + 1).unwrapped
+                let matches: Bool
+                if case let .record(fields)? = declaration(baseType) {
+                    matches = fields.values.allSatisfy { field in elements.contains { compatible(field, with: $0) } }
+                } else {
+                    matches = elements.contains { compatible(baseType, with: .dictionary(key, $0)) } || [.null, .named("record"), .named("value"), .named("any")].contains(baseType)
+                }
+                guard matches else { throw error("expected \(expected), got \(baseType.description(beside: expected))", loc) }
+            }
+            return
         case (_, let .ternary(_, yes, no)):
             try requireType(yes, expected, scope: scope, loc: loc, depth: depth + 1)
             try requireType(no, expected, scope: scope, loc: loc, depth: depth + 1)
@@ -263,7 +281,7 @@ extension Codegen {
                     if let missing { throw error("missing field \(missing) on \(expected)", loc) }
                 }
                 return
-            case let (.record(fields), .call("mergeRecord", arguments, _)):
+            case let (.record(fields), .call(name, arguments, _)) where mergesRecords(name, scope):
                 var found = Set<String>()
                 var allLiterals = true
                 for argument in arguments {
@@ -298,6 +316,10 @@ extension Codegen {
         }
         let actual = typeOf(expression, scope)
         guard passes(actual, as: expected) else { throw error("expected \(expected), got \(actual.description(beside: expected))", loc) }
+    }
+
+    private func mergesRecords(_ name: String, _ scope: Scope) -> Bool {
+        name == "$mergeRecord" || name == "mergeRecord" && pureDeclaration(modules?.symbol(name, module: scope.module) ?? name) == nil
     }
 
     static func projects(_ expression: ExprAST) -> Bool {
@@ -406,7 +428,7 @@ extension Codegen {
             }
             if pureDeclaration(symbol) != nil { return .unknown }
             switch name {
-            case "mergeRecord":
+            case "mergeRecord", "$mergeRecord":
                 guard let base = arguments.first.map(infer) else { return .named("record") }
                 guard case let .record(fields)? = declaration(base) else { return base }
                 let keepsFields = arguments.dropFirst().allSatisfy { patch in
@@ -446,7 +468,7 @@ extension Codegen {
             case "uses12HourClock": return .optional(.named("bool"))
             case "shortTime", "datePattern", "formatPercent", "currencyName", "formatUnits", "formatCompactNumber", "formatDatePattern":
                 return .optional(.named("string"))
-            case "removeAt":
+            case "removeAt", "$removeAt":
                 return arguments.first.map(infer) ?? .unknown
             case "filter", "sort", "sortBy", "reverse", "slice", "unique":
                 let type = arguments.first.map(infer) ?? .unknown

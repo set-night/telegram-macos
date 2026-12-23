@@ -64,6 +64,9 @@ extension Desktop {
 do {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
     Log.verbose = options.verbose
+    #if os(macOS)
+    ReducedMotion.install()
+    #endif
     GlassSetting.requested = options.glass
     #if LOOM_PLATFORM_SERVICES && (os(Linux) || os(Windows))
     #if os(Linux)
@@ -101,6 +104,9 @@ do {
               let text = Platform.current.pasteboard.string(forType: .string) else { return }
         screen.type(text)
     }
+    #endif
+    #if os(Linux) || os(Windows)
+    if options.shot == nil, options.bench == nil { HostAudio.install() }
     #endif
     let screen: Screen
     if let name = options.bench {
