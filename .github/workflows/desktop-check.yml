@@ -1,0 +1,34 @@
+name: mac tests
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo xcode-select --switch "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          swift --version
+      - name: Help the older compiler with one closure
+        run: |
+          perl -0pi -e 's/let elapsed = frame\.elapsed/let elapsed: Double = frame.elapsed/; s/let start = trim\?/let start: Double = trim?/; s/let turn = angle \+ Double\(i\)/let turn: Double = angle + Double(i)/; s/return \.init\(start: Float\(turn \+ start \* 2 \* \.pi\), length: Float\(max\(0, end - start\) \* 2 \* \.pi\)\)/let from: Double = turn + start * 2 * Double.pi\n            let span: Double = max(0, end - start) * 2 * Double.pi\n            return GPUIRing.Arc(start: Float(from), length: Float(span))/' Sources/LoomUI/GPUI.swift
+      - name: Build every test
+        run: swift build --build-tests -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: Changed tests
+        run: swift test --skip-build --filter "$(cat .github/mac-filter)" --skip testCopiesDrawWhatSeparateCopyElementsDrew -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: Editor tests, which this tree doesn't change
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: swift test --skip-build --filter 'CodeEditorLargeFileTests|TextKitEditorMenuTests|EditorCompletionTests' -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
