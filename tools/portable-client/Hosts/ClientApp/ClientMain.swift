@@ -283,6 +283,7 @@ final class ClientMain {
         case "forwardClosed":
             forwarding = []
             app.show(["forwarding": ""])
+        case "latest": history?.showLatest()
         case "chatInfo": if let peerId { pages.profile(peerId) }
         case "chatMenu": chatMenu()
         case "chatMute": if let peerId { let _ = engine.peers.togglePeerMuted(peerId: peerId, threadId: nil).start() }
@@ -367,7 +368,8 @@ extension ClientMain: ClientHistoryDelegate {
     func history(_ history: ClientHistory, header: ClientChatHeader) {
         guard self.history == nil || self.history === history else { return }
         self.header = header
-        app.show(["chat": ["title": .string(header.title), "status": .string(header.status), "typing": .string(header.typing), "writable": .bool(header.writable), "attachable": .bool(header.attachable), "muted": .bool(header.muted)]])
+        app.show(["chat": ["title": .string(header.title), "status": .string(header.status), "typing": .string(header.typing), "writable": .bool(header.writable), "attachable": .bool(header.attachable), "muted": .bool(header.muted),
+                          "away": .bool(header.isAway), "unread": .int(header.unread)]])
     }
 
     func history(_ history: ClientHistory, open peerId: PeerId) { open(peerId) }
