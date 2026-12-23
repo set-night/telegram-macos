@@ -1,0 +1,19 @@
+import app
+
+func interval(t) = t.hours * 3600 + t.minutes * 60 + (t.seconds ?? 0)
+
+func repeatedMoment(start, moment, seconds, now) {
+    let next = app.dateMoment(start + 36 * 3600, false).start
+    let later = moment + (next - start - 86400)
+    return later >= now && later < next && interval(app.dateMoment(later, false)) == seconds ? later : moment
+}
+
+func momentOf(start, t) {
+    let seconds = interval(t)
+    let guess = start + seconds
+    let m = app.dateMoment(guess, false)
+    let moment = guess + seconds - interval(m) - (m.start > start ? 86400 : 0)
+    let now = app.now()
+    return interval(app.dateMoment(moment, false)) != seconds ? guess
+        : moment < now && m.today ? repeatedMoment(start, moment, seconds, now) : moment
+}

@@ -1,7 +1,17 @@
 import XCTest
-import LoomCompiler
 import LoomCore
 import LoomTelegram
+
+func pickerTestMoment(_ seconds: Double, calendar: Calendar, now: Double, formatsTime: Bool) -> Value {
+    let date = Date(timeIntervalSince1970: seconds)
+    let clock = calendar.dateComponents([.day, .hour, .minute, .second], from: date)
+    return [
+        "start": .int(Int(calendar.startOfDay(for: date).timeIntervalSince1970)), "title": .string("Day \(clock.day!)"),
+        "today": .bool(calendar.isDate(date, inSameDayAs: Date(timeIntervalSince1970: now))),
+        "hours": .int(clock.hour!), "minutes": .int(clock.minute!), "seconds": .int(clock.second!),
+        "time": formatsTime ? .string(String(format: "%02d:%02d", clock.hour!, clock.minute!)) : .null,
+    ]
+}
 
 final class DateSelectorFlowTests: XCTestCase {
     private struct Call: Equatable {
@@ -22,16 +32,7 @@ final class DateSelectorFlowTests: XCTestCase {
         init() { now = Double(today + 10 * 3600 + 30 * 60 + 15) }
 
         func moment(_ seconds: Int) -> Value {
-            if let calendar {
-                let date = Date(timeIntervalSince1970: Double(seconds)), start = calendar.startOfDay(for: date)
-                let clock = calendar.dateComponents([.day, .hour, .minute, .second], from: date)
-                return [
-                    "start": .int(Int(start.timeIntervalSince1970)), "title": .string("Day \(clock.day!)"),
-                    "today": .bool(calendar.isDate(date, inSameDayAs: Date(timeIntervalSince1970: now))),
-                    "hours": .int(clock.hour!), "minutes": .int(clock.minute!), "seconds": .int(clock.second!),
-                    "time": .string(String(format: "%02d:%02d", clock.hour!, clock.minute!)),
-                ]
-            }
+            if let calendar { return pickerTestMoment(Double(seconds), calendar: calendar, now: now, formatsTime: true) }
             let start = seconds - seconds % 86400
             let clock = seconds - start, hours = clock / 3600, minutes = clock % 3600 / 60
             return [
@@ -63,9 +64,6 @@ final class DateSelectorFlowTests: XCTestCase {
     ]
 
     private func screen(_ fixture: Fixture, mode: String = "schedule", start: Int?, period: Value = .null, info: String = "", action: String = "", doneTitleKey: String = "") throws -> LoomRuntime {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<4 { root.deleteLastPathComponent() }
-        let source = try String(contentsOf: root.appendingPathComponent("FeatureScreensUI/Sources/FeatureScreensUI/Loom/app.date_picker.loom"), encoding: .utf8)
         let libraries = LoomTelegramLibraries.registry()
         libraries.implement("app.dateMoment") { args in fixture.moment(args[0].asInt ?? Int(args[0].asDouble ?? 0)) }
         libraries.implement("app.now") { _ in .double(fixture.now) }
@@ -82,7 +80,7 @@ final class DateSelectorFlowTests: XCTestCase {
         }
         libraries.implementAction("ui.done") { args, _ in fixture.results.append(args.first ?? .null) }
         LoomTelegramModules.register()
-        let document = try Document(data: LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app).encoded())
+        let document = try Document(data: compileFeatureLoom(featureLoomFile("FeatureScreensUI/Sources/FeatureScreensUI/Loom/app.date_picker.loom"), libraries: libraries).encoded())
         XCTAssertEqual(document.meta["presentation"], "modal")
         XCTAssertEqual(document.meta["analytics"], "app.date_picker")
         XCTAssertEqual(document.meta["closeButton"], true)
@@ -99,13 +97,7 @@ final class DateSelectorFlowTests: XCTestCase {
         return runtime
     }
 
-    private func element(_ id: String, in runtime: LoomRuntime) -> Element? {
-        var match: Element?
-        runtime.root.forEachDescendant { element in
-            if match == nil, element.style.id == id { match = element }
-        }
-        return match
-    }
+    private func element(_ id: String, in runtime: LoomRuntime) -> Element? { runtime.fixtureElement(id) }
 
     private func texts(_ runtime: LoomRuntime) -> [String] {
         var found: [String] = []
@@ -264,6 +256,17 @@ final class DateSelectorFlowTests: XCTestCase {
                 try tap("send", in: runtime)
                 XCTAssertEqual(fixture.results.last, ["date": .int(unix(month, day, hour, minute)), "period": .null])
             }
+        }
+    }
+
+    func testRepeatedHourSelectsTheNextOccurrence() throws {
+        for (nowMinutes, expectedMinutes) in [(75, 105), (110, 165), (135, 165), (165, 165)] {
+            let (fixture, _, midnight) = try newYork(11, 7)
+            fixture.now = Double(midnight + nowMinutes * 60)
+            let runtime = try screen(fixture, start: nil)
+            try pickTime(time(1, 45), in: runtime)
+            try tap("send", in: runtime)
+            XCTAssertEqual(fixture.results, [["date": .int(midnight + expectedMinutes * 60), "period": .null]])
         }
     }
 

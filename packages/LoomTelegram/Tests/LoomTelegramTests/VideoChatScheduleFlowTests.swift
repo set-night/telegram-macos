@@ -16,21 +16,11 @@ final class VideoChatScheduleFlowTests: XCTestCase {
         func unix(_ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Int {
             Int(calendar.date(from: DateComponents(year: 2027, month: month, day: day, hour: hour, minute: minute))!.timeIntervalSince1970)
         }
-
-        func moment(_ seconds: Double) -> Value {
-            let date = Date(timeIntervalSince1970: seconds)
-            let clock = calendar.dateComponents([.day, .hour, .minute, .second], from: date)
-            return [
-                "start": .int(Int(calendar.startOfDay(for: date).timeIntervalSince1970)), "title": .string("Day \(clock.day!)"),
-                "today": .bool(calendar.isDate(date, inSameDayAs: Date(timeIntervalSince1970: Double(now)))),
-                "hours": .int(clock.hour!), "minutes": .int(clock.minute!), "seconds": .int(clock.second!), "time": .null,
-            ]
-        }
     }
 
     private func screen(_ fixture: Fixture, scheduleDate: Int = 0) throws -> LoomRuntime {
         let libraries = LoomTelegramLibraries.registry()
-        libraries.implement("app.dateMoment") { args in fixture.moment(args[0].asDouble ?? 0) }
+        libraries.implement("app.dateMoment") { args in pickerTestMoment(args[0].asDouble ?? 0, calendar: fixture.calendar, now: Double(fixture.now), formatsTime: false) }
         libraries.implement("app.now") { _ in .double(Double(fixture.now)) }
         libraries.implementSource("time.now") { _, _, update in
             update(.int(fixture.now))
@@ -90,6 +80,29 @@ final class VideoChatScheduleFlowTests: XCTestCase {
             XCTAssertTrue(runtime.handle("primary"))
             XCTAssertEqual(fixture.results, [["peerId": "10", "scheduleDate": .int(fixture.unix(month, day + 1, 23, 30))]])
         }
+    }
+
+    func testRepeatedHourSelectsTheNextOccurrence() throws {
+        for (nowMinutes, expectedMinutes) in [(75, 105), (110, 165), (135, 165)] {
+            let fixture = try Fixture(11, 7)
+            let midnight = fixture.unix(11, 7)
+            fixture.now = midnight + nowMinutes * 60
+            let runtime = try screen(fixture, scheduleDate: fixture.unix(11, 7, 3))
+            try pickTime(1, 45, in: runtime)
+            XCTAssertTrue(runtime.handle("primary"))
+            XCTAssertEqual(fixture.results, [["peerId": "10", "scheduleDate": .int(midnight + expectedMinutes * 60)]])
+        }
+    }
+
+    func testSecondOccurrenceStillHonorsTheScheduleCutoff() throws {
+        let fixture = try Fixture(11, 7)
+        let midnight = fixture.unix(11, 7)
+        fixture.now = midnight + 165 * 60
+        let runtime = try screen(fixture, scheduleDate: fixture.unix(11, 8, 1, 45))
+        pickDay(midnight, in: runtime)
+        XCTAssertEqual(runtime.value(of: "scheduleDate"), .int(fixture.now))
+        XCTAssertTrue(runtime.handle("primary"))
+        XCTAssertTrue(fixture.results.isEmpty)
     }
 
     func testSkippedHourMovesForward() throws {

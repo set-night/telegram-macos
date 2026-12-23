@@ -13,6 +13,7 @@ import ui
 import navigate
 import account
 import app
+import timing from "telegram:schedule"
 import peers
 import dates from "telegram:dates"
 
@@ -34,16 +35,9 @@ state moment = 0
 state sendTitle = ""
 state button = [:]
 
-func interval(t) = t.hours * 3600 + t.minutes * 60 + (t.seconds ?? 0)
-func momentOf(start, t) {
-    let guess = start + interval(t)
-    let m = app.dateMoment(guess)
-    let moment = guess + interval(t) - interval(m) - (m.start > start ? 86400 : 0)
-    return interval(app.dateMoment(moment)) == interval(t) ? moment : guess
-}
 func editedDay(t) {
     let today = app.dateMoment(app.now()).start
-    return suggestedDay == nil ? day.start : (momentOf(today, t) > app.now() ? today : suggestedDay)
+    return suggestedDay == nil ? day.start : (timing.momentOf(today, t) > app.now() ? today : suggestedDay)
 }
 func pickerWidth() = mode == "date" ? 135 : 120
 func periods() = [nil, 86400, 604800, 1209600, 2592000, 7862400, 15724800, 31536000]
@@ -88,12 +82,12 @@ on applyTime(ts) {
 
 on pick(t) {
     time = t
-    emit("applyTime", momentOf(editedDay(t), t))
+    emit("applyTime", timing.momentOf(editedDay(t), t))
 }
 
 on dayPicked(ts) {
     suggestedDay = nil
-    emit("applyDay", momentOf(app.dateMoment(ts).start, time))
+    emit("applyDay", timing.momentOf(app.dateMoment(ts).start, time))
 }
 
 on primary() {
