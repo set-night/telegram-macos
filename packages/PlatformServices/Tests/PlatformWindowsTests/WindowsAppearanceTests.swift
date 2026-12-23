@@ -4,6 +4,7 @@ import PlatformServices
 
 private final class FakeWindowsSettingsSource: WindowsSettingsSource {
     var snapshot: WindowsSystemSettingsSnapshot
+    var afterRead: (() -> Void)?
     private var handler: (() -> Void)?
     private(set) var cancelledCount = 0
 
@@ -12,7 +13,11 @@ private final class FakeWindowsSettingsSource: WindowsSettingsSource {
     }
 
     func currentSettings() -> WindowsSystemSettingsSnapshot {
-        snapshot
+        let current = snapshot
+        let action = afterRead
+        afterRead = nil
+        action?()
+        return current
     }
 
     func observeChanges(_ handler: @escaping () -> Void) -> PlatformObservation {
@@ -135,6 +140,32 @@ final class WindowsAppearanceTests: XCTestCase {
         source.emitChange()
         XCTAssertEqual(appearanceCalls, 1)
         XCTAssertEqual(displayCalls, 2)
+    }
+
+    func testOverlappingRefreshKeepsTheLatestSettings() {
+        let source = FakeWindowsSettingsSource()
+        let center = WindowsAppearanceCenter(source: source, deliver: { $0() })
+        var appearance = 0
+        var display = 0
+        let theme = center.observeAppearance { appearance += 1 }
+        let options = center.observeDisplayOptions { display += 1 }
+        defer {
+            theme.cancel()
+            options.cancel()
+        }
+
+        for _ in 0..<2 {
+            source.afterRead = {
+                source.snapshot = WindowsSystemSettingsSnapshot(appsUseLightTheme: 0, clientAreaAnimation: false)
+                source.emitChange()
+            }
+            source.snapshot = WindowsSystemSettingsSnapshot(appsUseLightTheme: 1)
+            source.emitChange()
+            XCTAssertEqual(center.effectiveAppearance, .dark)
+            XCTAssertTrue(center.reduceMotion)
+            XCTAssertEqual(appearance, 1)
+            XCTAssertEqual(display, 1)
+        }
     }
 
     func testDeinitCancelsSourceObservation() {

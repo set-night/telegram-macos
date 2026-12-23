@@ -118,6 +118,7 @@ public final class WindowsAppearanceCenter {
     private var state: WindowsAppearanceState
     private var observers: [UInt64: Observer] = [:]
     private var lastID: UInt64 = 0
+    private var refreshID: UInt64 = 0
     private var observation: PlatformObservation?
 
     public init(
@@ -162,10 +163,14 @@ public final class WindowsAppearanceCenter {
     }
 
     public func refresh() {
+        let id = lock.withLock {
+            refreshID &+= 1
+            return refreshID
+        }
         let next = WindowsAppearanceState(source.currentSettings())
         let ids: [UInt64] = lock.withLock {
             let previous = state
-            guard next != previous else { return [] }
+            guard id == refreshID, next != previous else { return [] }
             state = next
             let notifyAppearance = next.appearanceDiffers(from: previous)
             let notifyDisplay = next.displayOptionsDiffer(from: previous)
