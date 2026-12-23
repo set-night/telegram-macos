@@ -1,8 +1,9 @@
-use super::stage::{self, corners, rect};
+use super::{blur::{self, blur}, stage::{self, corners, rect}};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, Pixels, RenderImage, Window};
 use loom_media::{loom_media_close, loom_media_duration, loom_media_frame_at, loom_media_height, loom_media_open_path, loom_media_width};
 use safer_ffi::prelude::*;
+use super::text::finite;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -167,6 +168,46 @@ struct Media {
     used: HashSet<(u32, u8)>,
     painted: bool,
     idle: u32,
+    soft: Option<Soft>,
+}
+
+struct Soft {
+    shape: blur::Shape,
+    tick: i64,
+    reach: f32,
+    pixels: Pixmap,
+    look: (u32, u8),
+    image: Option<Arc<RenderImage>>,
+    used: bool,
+}
+
+impl Media {
+    fn soften(&mut self, shape: blur::Shape, look: (u32, u8), retired: &mut Vec<Arc<RenderImage>>) -> Option<(Arc<RenderImage>, f32)> {
+        if self.soft.as_ref().is_none_or(|soft| soft.shape != shape || soft.tick != self.tick) {
+            let pixels = self.pixels.as_ref()?;
+            let (source, premultiplied, swapped) = match &pixels.data {
+                PixmapData::Rgba(bytes) => (bytes.as_slice(), true, false),
+                PixmapData::Shared { image, translucent } => (image.as_bytes(0)?, !translucent, true),
+            };
+            let mut made = blur(source.as_chunks::<4>().0, (pixels.width, pixels.height), premultiplied, shape)?;
+            if swapped {
+                for pixel in made.pixels.as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+            }
+            let pixels = Pixmap::from_rgba(made.width, made.height, made.pixels);
+            retired.extend(self.soft.take().and_then(|soft| soft.image));
+            self.soft = Some(Soft { shape, tick: self.tick, reach: made.reach, pixels, look, image: None, used: true });
+        }
+        let soft = self.soft.as_mut()?;
+        soft.used = true;
+        if soft.image.is_none() || soft.look != look {
+            let image = prepare(&mut soft.pixels, look.0, look.1)?;
+            retired.extend(soft.image.replace(image));
+            soft.look = look;
+        }
+        Some((soft.image.clone()?, soft.reach))
+    }
 }
 
 #[derive(Default)]
@@ -312,6 +353,9 @@ fn retire_idle(store: &mut Store) {
         }
         media.used.clear();
         media.painted = false;
+        if let Some(soft) = media.soft.take_if(|soft| !std::mem::take(&mut soft.used)) {
+            store.retired.extend(soft.image);
+        }
     }
 }
 
@@ -476,6 +520,48 @@ pub fn loom_image_paint(
     });
     let Some(data) = data else { return false };
     stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), data });
+    true
+}
+
+#[ffi_export]
+pub fn loom_image_blur(
+    id: u32,
+    time: f64,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    ix: f32,
+    iy: f32,
+    iw: f32,
+    ih: f32,
+    sigma: f32,
+    tint: u32,
+    opacity: f32,
+) -> bool {
+    let rounded = |v: f32| (finite(v) * 16.).round() / 16.;
+    let shape = blur::Shape {
+        frame: [w, h].map(rounded),
+        picture: [ix - x, iy - y, iw, ih].map(rounded),
+        sigma: rounded(sigma),
+    };
+    let look = (if tint & 0xff == 0 { 0 } else { tint }, (opacity.clamp(0., 1.) * 255.).round() as u8);
+    let soft = STORE.with_borrow_mut(|s| {
+        let index = id.wrapping_sub(1);
+        let media = s.items.get_mut(index as usize)?;
+        if media.handle == 0 {
+            return None;
+        }
+        let tick = playback_tick(time, media.duration);
+        if media.wanted.is_none() && !media.failed && (media.pixels.is_none() || media.tick != tick) {
+            media.wanted = Some(tick);
+            submit(Job::Frame(s.generation, index, media.handle, tick));
+        }
+        media.soften(shape, look, &mut s.retired)
+    });
+    let Some((data, reach)) = soft else { return false };
+    let bounds = rect(x - reach, y - reach, w + 2. * reach, h + 2. * reach);
+    stage::image(Draw { bounds, image: bounds, radii: corners(0., 0., 0., 0.), data });
     true
 }
 
