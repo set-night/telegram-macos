@@ -432,7 +432,7 @@ final class Animations {
         return lastOffsets[id].map { $0 != e.scrollOffset } ?? false
     }
 
-    func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool, lag: Double = 0) -> (look: Shown, running: Bool) {
+    func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool, lands: Bool = false, lag: Double = 0) -> (look: Shown, running: Bool) {
         let id = ObjectIdentifier(e), s = e.style
         func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
             guard !reduced else {
@@ -464,7 +464,7 @@ final class Animations {
             return present(made, look)
         }
         motion.paint = paint
-        let lands = still || tracking
+        let lands = still || tracking || lands
         let curve = lands || s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
         let recolor = lands ? nil : s.colorCurve ?? curve
         let center = CGPoint(x: look.frame.midX, y: look.frame.midY)

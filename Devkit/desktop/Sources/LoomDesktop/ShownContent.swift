@@ -13,8 +13,18 @@ final class ShownContent {
         let frame: CGRect
     }
 
+    struct State {
+        let placed: Typesetter.Placed?
+        let frame: CGRect
+        let face: Face?
+        let swap: LoomContentSwap<(placed: Typesetter.Placed, origin: CGPoint)>?
+        let fade: LoomContentSwap<Face>?
+        let roll: LoomCounterRoll?
+    }
+
     private var link: ElementLink
     private var turn = 0
+    private var past = PastStates<State>()
     private var text: Text?
     private(set) var face: Face?
     private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, origin: CGPoint)>?
@@ -26,6 +36,11 @@ final class ShownContent {
 
     var frame: CGRect { (text?.frame ?? .zero).offsetBy(dx: -carried.x, dy: -carried.y) }
 
+    func shown(late lag: Double, at time: Double) -> (state: State, time: Double, moves: Bool) {
+        let state = State(placed: text?.placed, frame: frame, face: face, swap: swap, fade: fade, roll: roll)
+        return past.shown(state, moves: swap != nil || fade != nil || roll != nil, late: lag, at: time)
+    }
+
     private func follows(_ e: Element, _ turn: Int) -> Bool {
         let follows = turn == self.turn + 1 && link === e.link
         if link !== e.link { link = e.link }
@@ -34,6 +49,7 @@ final class ShownContent {
     }
 
     func show(_ next: Typesetter.Placed, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, at time: Double) -> Bool {
+        guard turn != self.turn else { return false }
         let s = e.style, follows = follows(e, turn), before = text
         let count = before?.placed.block === next.block ? before?.count : s.counterCount
         let shown = Text(placed: next, count: count, frame: e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY))
@@ -77,6 +93,7 @@ final class ShownContent {
     }
 
     func show(_ next: Face, _ e: Element, _ images: Images, turn: Int, at time: Double) -> Bool {
+        guard turn != self.turn else { return false }
         let follows = follows(e, turn)
         if !follows || fade?.isRunning(at: time) == false { fade = nil }
         guard next != face else { return false }

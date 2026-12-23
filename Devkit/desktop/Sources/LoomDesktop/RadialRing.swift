@@ -12,9 +12,27 @@ final class RadialRing {
         let hasCancelIcon: Bool
     }
 
-    private(set) var model = RadialProgressModel()
+    struct State {
+        var model = RadialProgressModel()
+        fileprivate var spin: RadialSpin?
+
+        var flowPath: RadialProgressFlowPath {
+            RadialProgressFlowCache.path(diameter: model.diameter, center: model.ringCenter, radius: model.ringRadius)
+        }
+
+        func moves(at time: Double) -> Bool { time < model.horizon || spin.map { time < $0.begin + $0.duration } == true }
+
+        func angle(at time: Double) -> Double { spin?.angle(at: time) ?? 0 }
+    }
+
+    private var state = State()
     private var requests = RadialRequests<Shape>()
-    private var spin: RadialSpin?
+    private var past = PastStates<State>()
+
+    private(set) var model: RadialProgressModel {
+        get { state.model }
+        set { state.model = newValue }
+    }
 
     static func of(_ e: Element) -> RadialRing {
         let ring = e.renderObject as? RadialRing ?? RadialRing()
@@ -40,23 +58,21 @@ final class RadialRing {
         } else {
             model.advance(to: time)
         }
-        spin = RadialSpin(model.frames(from: time))
+        state.spin = RadialSpin(model.frames(from: time))
     }
 
-    var flowPath: RadialProgressFlowPath {
-        RadialProgressFlowCache.path(diameter: model.diameter, center: model.ringCenter, radius: model.ringRadius)
+    func angle(at time: Double) -> Double { state.angle(at: time) }
+
+    func shown(late lag: Double, at time: Double) -> (state: State, time: Double, moves: Bool) {
+        past.shown(state, moves: state.moves(at: time), late: lag, at: time)
     }
-
-    func moves(at time: Double) -> Bool { time < model.horizon || spin.map { time < $0.begin + $0.duration } == true }
-
-    func angle(at time: Double) -> Double { spin?.angle(at: time) ?? 0 }
 }
 
 extension Painter {
     func radial(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let s = e.style, d = bounds.width, half = Double(d) / 2, ring = RadialRing.of(e)
-        ring.update(e, scale: scale, at: time, reducesMotion: reducesMotion)
-        let frame = ring.model.frame(at: time), body = frame.body, arc = frame.ring
+        let s = e.style, d = bounds.width, half = Double(d) / 2, known = RadialRing.of(e)
+        known.update(e, scale: scale, at: time, reducesMotion: reducesMotion)
+        let (ring, then, moves) = known.shown(late: lag, at: time), frame = ring.model.frame(at: then), body = frame.body, arc = frame.ring
         let ink = palette.ink(s.foreground ?? s.tint, "white"), lineWidth = s.lineWidth ?? 2
         let inner = RadialProgressGlyphGeometry.ringInnerRadius(diameter: d, lineWidth: lineWidth, twist: s.twist)
         c.fill(CGRect(x: 0, y: 0, width: d, height: d), Radii(half), palette.ink(s.background))
@@ -119,9 +135,9 @@ extension Painter {
             stroke(path.segment(from: back, to: back + path.stemLength), path.arrowLineWidth + (lineWidth - path.arrowLineWidth) * flow, c)
         }
         if arc.alpha > 0, arc.progress > 0 {
-            let radius = Double(ring.model.ringRadius), center = ring.model.ringCenter, turn = ring.angle(at: time) - .pi / 2, end = Double(arc.progress) * 2 * .pi
+            let radius = Double(ring.model.ringRadius), center = ring.model.ringCenter, turn = ring.angle(at: then) - .pi / 2, end = Double(arc.progress) * 2 * .pi
             c.arc(CGPoint(x: center.x, y: center.y), radius, turn + (s.clockwise ? 0 : end), turn + (s.clockwise ? end : 2 * .pi), width: Double(lineWidth), ink.faded(Double(arc.alpha)))
         }
-        if ring.moves(at: time) { again(1.0 / 60) }
+        if moves { again(1.0 / 60) }
     }
 }

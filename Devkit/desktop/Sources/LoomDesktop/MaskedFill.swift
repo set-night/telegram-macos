@@ -132,7 +132,7 @@ extension Painter {
         guard let copies = look(e).copies else { return collectChildren(t) }
         var canvas = Canvas()
         canvas.t = t
-        copies.forEach(in: bounds.size, on: canvas) { copy, _ in collectChildren(copy.t) }
+        copies.forEach(in: bounds.size, on: canvas, most: mostCopies) { copy, _ in collectChildren(copy.t) }
     }
 
     private static let mostTranslucentShapes = 64

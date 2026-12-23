@@ -116,13 +116,23 @@ final class LateMotionTests: XCTestCase {
         XCTAssertFalse(late.runs)
     }
 
-    func testCopiesMoveTogetherWithoutADelayAndWithReducedMotion() throws {
-        for (copies, reduced) in [("count: 3", false), ("count: 3, delay: 0.5", true)] {
-            let stage = try Stage(Self.sliding, copies)
-            stage.painter.reducesMotion = reduced
-            check(stage, 2, on: true, [0, 0, 0], moves: true)
-            check(stage, 2.25, [10, 10, 10], moves: true)
-            check(stage, 3, [40, 40, 40], moves: false)
+    func testCopiesMoveTogetherWithoutADelay() throws {
+        let stage = try Stage(Self.sliding, "count: 3")
+        check(stage, 2, on: true, [0, 0, 0], moves: true)
+        check(stage, 2.25, [10, 10, 10], moves: true)
+        check(stage, 3, [40, 40, 40], moves: false)
+    }
+
+    func testReducedMotionKeepsCopiesStill() throws {
+        let playing = "Image(\"dot\").frame(width: 10, height: 10).offset(x: on ? 40 : 0).keyframes(x: [0, 80], duration: 1, repeat: true)"
+        for dot in [Self.sliding, playing] {
+            for copies in ["count: 3", "count: 3, delay: 0.5"] {
+                let stage = try Stage(dot, copies)
+                stage.painter.reducesMotion = true
+                check(stage, 1.3, [0, 0, 0], moves: false)
+                check(stage, 2, on: true, [40, 40, 40], moves: false)
+                check(stage, 2.25, [40, 40, 40], moves: false)
+            }
         }
     }
 }

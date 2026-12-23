@@ -286,6 +286,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         type.sweep()
         session.engine.scale = CGFloat(scale)
         painter.dustLimit = runtime.trust == .untrusted ? 300 : nil
+        painter.mostCopies = runtime.trust == .untrusted ? 64 : Replicas.most
         painter.trusted = runtime.trust == .app
         painter.scale = CGFloat(scale)
         for (name, value) in updates { runtime.set(name, value) }

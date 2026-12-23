@@ -46,6 +46,7 @@ final class Cubes {
         var paint: Int
         var turn: Track<Double>
         var fade: Track<Double>
+        var past = PastStates<(turn: Track<Double>, fade: Track<Double>)>()
 
         init(_ e: Element, _ progress: Double, paint: Int) {
             element = e
@@ -80,7 +81,7 @@ final class Cubes {
         return Face(e)
     }
 
-    func face(_ e: Element) -> (face: Face, moving: Bool)? {
+    func face(_ e: Element, late lag: Double = 0) -> (face: Face, moving: Bool)? {
         guard var face = rest(e), let parent = e.layoutParent else { return nil }
         let id = ObjectIdentifier(parent), progress = face.turn
         guard let motion = motions[id], motion.element === parent, motion.link === parent.link else {
@@ -93,8 +94,10 @@ final class Cubes {
             motion.turn = Track(progress)
             motion.fade = Track(progress)
         }
-        face.turn = motion.turn.aim(progress, settles ? Self.turning : nil, at: time)
-        face.fade = motion.fade.aim(progress, settles ? Self.fading : nil, at: time)
-        return (face, motion.turn.running)
+        _ = motion.turn.aim(progress, settles ? Self.turning : nil, at: time)
+        _ = motion.fade.aim(progress, settles ? Self.fading : nil, at: time)
+        let (shown, then, moves) = motion.past.shown((motion.turn, motion.fade), moves: motion.turn.running, late: lag, at: time)
+        (face.turn, face.fade) = (shown.turn.value(at: then), shown.fade.value(at: then))
+        return (face, moves)
     }
 }

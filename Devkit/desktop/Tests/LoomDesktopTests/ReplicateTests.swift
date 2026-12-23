@@ -33,6 +33,36 @@ final class ReplicateTests: XCTestCase {
         XCTAssertEqual(try self.places(["count": .int(9), "opacity": .double(-0.5)], of: .zero).count, 2)
     }
 
+    func testACopyTurnsBeforeItMoves() throws {
+        let places = try places(["count": .int(2), "x": .double(20), "y": .double(10), "rotation": .double(90)], of: CGPoint(x: 70, y: 50))
+        XCTAssertEqual(places[1].x, 70, accuracy: 1e-9)
+        XCTAssertEqual(places[1].y, 80, accuracy: 1e-9)
+    }
+
+    func testAScreenLimitsItsCopies() throws {
+        let stage = try Stage("ZStack { Image(\"dot\").frame(width: 10, height: 10) }.replicate(count: 10, x: 1)")
+        var drawn = 0
+        stage.painter.art = { _, _, _ in
+            drawn += 1
+            return true
+        }
+        stage.draw(0)
+        XCTAssertEqual(drawn, 10)
+        stage.painter.mostCopies = 4
+        stage.draw(1)
+        XCTAssertEqual(drawn, 14)
+    }
+
+    func testOnlyCopiesOnScreenAskForFrames() throws {
+        func wake(_ copies: String, at x: Int) throws -> Double? {
+            let dot = "Rect().fill(\"#ff0000\").frame(width: 10, height: 10).keyframes(x: [0, 10], duration: 1, repeat: true)"
+            return try Stage("ZStack { \(dot) }.frame(width: 20, height: 20).replicate(\(copies)).offset(x: \(x))").draw(0.5)
+        }
+        XCTAssertNotNil(try wake("count: 2, x: 5", at: 0))
+        XCTAssertNil(try wake("count: 2, x: 5", at: 300))
+        XCTAssertNotNil(try wake("count: 2, x: 300", at: -300))
+    }
+
     func testAGradientSeenThroughAPartKeepsItsColors() throws {
         let black = Ink(0, 0, 0), white = Ink(1, 1, 1)
         let whole = CGRect(x: 0, y: 0, width: 50, height: 100)

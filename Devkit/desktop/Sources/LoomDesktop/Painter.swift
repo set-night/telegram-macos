@@ -19,6 +19,8 @@ final class Painter {
     }
     private var active = false
     var lag = 0.0
+    var mostCopies = Replicas.most
+    var stillCopies = false
     private var dustTime = 0.0
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
@@ -56,7 +58,7 @@ final class Painter {
     private(set) var strips: [ElementLink] = []
     let swipes: RowSwipes
     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
-    private(set) var wake: Double?
+    var wake: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
     var reducesMotion = false
@@ -203,7 +205,7 @@ final class Painter {
     }
 
     private func drawChildren(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, copied: Bool = false) {
-        if !copied, let copies = look.copies { return replicate(copies, e, canvas) { drawChildren(e, look, $0, visible, copied: true) } }
+        if !copied, let copies = look.copies { return replicate(copies, e, canvas, visible) { drawChildren(e, look, $0, visible, copied: true) } }
         if look.masks, masked(e, canvas, visible) { return }
         if let reorder, reorder.isLifted {
             if e === reorder.container { gap(reorder, canvas) }
@@ -242,7 +244,7 @@ final class Painter {
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
-        let frame = shown?.frame ?? e.frame, side = cubes.face(e), turned = side?.face.pose(frame)
+        let frame = shown?.frame ?? e.frame, side = cubes.face(e, late: lag), turned = side?.face.pose(frame)
         if let side, let turned {
             if side.moving { again(1.0 / 60) }
             guard side.face.shows(turned) else { return }
@@ -507,7 +509,7 @@ final class Painter {
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
         let s = e.style
         return animations.shown(e, Shown(frame: e.frame, padding: Self.stretches(e) ? s.padding : Insets(), opacity: Look.opacity(e), turn: Turn(e), radii: Radii(s, e.frame.size), fill: fill(e), border: Double(s.borderWidth),
-                                         edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), palette: palette, reduced: reducesMotion, lag: lag)
+                                         edge: Tone(color: s.borderColor, ink: s.borderWidth > 0 ? palette.ink(s.borderColor, "separator") : nil)), palette: palette, reduced: reducesMotion, lands: stillCopies, lag: lag)
     }
 
     private static func stretches(_ e: Element) -> Bool {
@@ -869,18 +871,20 @@ final class Painter {
         let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y))
         guard let shown = look.changes else { return draw(placed, e, c) }
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), at: time) { contentSteps += 1 }
-        if let roll = shown.roll {
-            c.backgrounds(of: placed)
-            for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
-        } else if let swap = shown.swap {
-            for (old, pose) in swap.leaving(at: time) {
-                draw(old.placed, e, c.moved(Double(old.origin.x - shown.frame.minX), Double(old.origin.y - shown.frame.minY) + pose.offset * Double(e.frame.height), opacity: pose.opacity))
+        let (state, then, moves) = shown.shown(late: lag, at: time), current = state.placed ?? placed
+        if let roll = state.roll {
+            c.backgrounds(of: current)
+            for glyph in roll.glyphs(at: then) where glyph.pose.opacity > 0 { draw(glyph, of: current, c) }
+        } else if let swap = state.swap {
+            for (old, pose) in swap.leaving(at: then) {
+                draw(old.placed, e, c.moved(Double(old.origin.x - state.frame.minX), Double(old.origin.y - state.frame.minY) + pose.offset * Double(e.frame.height), opacity: pose.opacity))
             }
-            let pose = swap.entering(at: time)
-            if pose.opacity > 0 { draw(placed, e, c.moved(0, pose.offset * Double(e.frame.height), opacity: pose.opacity)) }
+            let pose = swap.entering(at: then)
+            if pose.opacity > 0 { draw(current, e, c.moved(0, pose.offset * Double(e.frame.height), opacity: pose.opacity)) }
         } else {
-            return draw(placed, e, c)
+            draw(current, e, c)
         }
+        guard moves else { return }
         contentSteps += 1
         again(1.0 / 60)
     }
@@ -933,10 +937,11 @@ final class Painter {
         let next = face(e, e.style.image)
         guard let shown = look.changes else { return image(e, next, c, rect, radii, blur: blur) }
         if shown.show(next, e, images, turn: turn, at: time) { contentSteps += 1 }
-        guard let swap = shown.fade else { return image(e, shown.face ?? next, c, rect, radii, blur: blur) }
-        for (old, pose) in swap.leaving(at: time) { image(e, old, c.moved(0, 0, opacity: pose.opacity), rect, radii, blur: blur) }
-        let entering = swap.entering(at: time).opacity
-        if entering > 0 { image(e, shown.face ?? next, c.moved(0, 0, opacity: entering), rect, radii, blur: blur) }
+        let (state, then, moves) = shown.shown(late: lag, at: time), current = state.face ?? next
+        for (old, pose) in state.fade?.leaving(at: then) ?? [] { image(e, old, c.moved(0, 0, opacity: pose.opacity), rect, radii, blur: blur) }
+        let entering = state.fade?.entering(at: then).opacity ?? 1
+        if entering > 0 { image(e, current, c.moved(0, 0, opacity: entering), rect, radii, blur: blur) }
+        guard moves else { return }
         contentSteps += 1
         again(1.0 / 60)
     }
@@ -1245,7 +1250,7 @@ final class Painter {
             state = StoryRingState(e, look, palette: palette, at: time)
             e.renderObject = state
         }
-        if state.draw(e, look, c, in: bounds, palette: palette, at: time, reducesMotion: reducesMotion) { again(1.0 / 60) }
+        if state.draw(e, look, c, in: bounds, palette: palette, late: lag, at: time, reducesMotion: reducesMotion) { again(1.0 / 60) }
     }
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {

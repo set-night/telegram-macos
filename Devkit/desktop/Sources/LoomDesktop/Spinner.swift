@@ -47,7 +47,7 @@ enum DesktopSpinner {
 
 extension Painter {
     func spinnerFins(_ c: Canvas, _ rect: CGRect, _ ink: Ink) {
-        let segments = DesktopSpinner.segments(in: rect, at: time)
+        let segments = DesktopSpinner.segments(in: rect, at: time - lag)
         guard !segments.isEmpty else { return }
         for segment in segments {
             loom_path_begin()
@@ -55,6 +55,6 @@ extension Painter {
             c.line(Double(segment.end.x), Double(segment.end.y))
             loom_path_stroke(ink.faded(c.alpha * segment.alpha).packed, Float(segment.width * c.t.magnitude), 1, 1)
         }
-        again(DesktopSpinner.wake(at: time))
+        again(DesktopSpinner.wake(at: time - lag))
     }
 }

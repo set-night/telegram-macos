@@ -5,13 +5,21 @@ import LoomCore
 final class StoryRingState {
     private static let fade = LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0)
     private static let tween = LoomCurve(kind: .timing("easeInOut"), duration: 0.3, delay: 0)
+
+    private struct State {
+        var paint: StoryRingPaint
+        var overlay: StoryRingPaint?
+        var started: Double
+        var opacity: Track<Double>
+        var upload = Track(0.0)
+    }
+
     private let link: ElementLink
     private(set) var look: Look
-    private var paint: StoryRingPaint
-    private(set) var overlay: StoryRingPaint?
-    private var started: Double
-    private var opacity: Track<Double>
-    private var upload = Track(0.0)
+    private var state: State
+    private var past = PastStates<State>()
+
+    var overlay: StoryRingPaint? { state.overlay }
 
     static func of(_ e: Element) -> StoryRingState? {
         guard let state = e.renderObject as? StoryRingState, state.link === e.link else { return nil }
@@ -21,33 +29,39 @@ final class StoryRingState {
     init(_ e: Element, _ look: Look, palette: Palette, at time: Double) {
         link = e.link
         self.look = look
-        paint = StoryRingPaint(e.style.storyRing, palette: palette)
-        started = time
-        opacity = Track(paint.model.showsProgress ? 1 : 0)
+        let paint = StoryRingPaint(e.style.storyRing, palette: palette)
+        state = State(paint: paint, started: time, opacity: Track(paint.model.showsProgress ? 1 : 0))
     }
 
-    func draw(_ e: Element, _ look: Look, _ c: Canvas, in bounds: CGRect, palette: Palette, at time: Double, reducesMotion: Bool) -> Bool {
-        let wasShowing = paint.model.showsProgress
+    func draw(_ e: Element, _ look: Look, _ c: Canvas, in bounds: CGRect, palette: Palette, late lag: Double, at time: Double, reducesMotion: Bool) -> Bool {
+        let wasShowing = state.paint.model.showsProgress
         if self.look !== look {
             self.look = look
-            paint = StoryRingPaint(e.style.storyRing, palette: palette)
+            state.paint = StoryRingPaint(e.style.storyRing, palette: palette)
         }
-        let shows = paint.model.showsProgress
+        let shows = state.paint.model.showsProgress
         let target = shows ? 1.0 : 0.0
-        if reducesMotion { opacity = Track(target) }
-        let alpha = opacity.aim(target, Self.fade, at: time)
+        if reducesMotion { state.opacity = Track(target) }
+        let faded = state.opacity.aim(target, Self.fade, at: time)
         if shows {
-            let loading = paint.model.upload == nil
-            let end = Double(paint.model.progressValue ?? 0)
-            if !wasShowing || overlay == nil || loading != (overlay?.model.upload == nil) || reducesMotion {
-                started = time
-                upload = Track(end)
+            let loading = state.paint.model.upload == nil
+            let end = Double(state.paint.model.progressValue ?? 0)
+            if !wasShowing || state.overlay == nil || loading != (state.overlay?.model.upload == nil) || reducesMotion {
+                state.started = time
+                state.upload = Track(end)
             }
-            overlay = paint
-            if !loading { overlay?.model.upload = Float(upload.aim(end, Self.tween, at: time)) }
-        } else if alpha == 0 {
-            overlay = nil
+            state.overlay = state.paint
+            if !loading {
+                let sent = Float(state.upload.aim(end, Self.tween, at: time))
+                state.overlay?.model.upload = sent
+            }
+        } else if faded == 0 {
+            state.overlay = nil
         }
+        let (shown, then, moves) = past.shown(state, moves: !reducesMotion && (shows || state.opacity.running), late: lag, at: time)
+        let alpha = shown.opacity.value(at: then), paint = shown.paint
+        var overlay = shown.overlay
+        if overlay?.model.upload != nil { overlay?.model.upload = Float(shown.upload.value(at: then)) }
         if alpha < 1 {
             var base = paint, canvas = c
             base.model = paint.model.drawing
@@ -57,9 +71,9 @@ final class StoryRingState {
         if alpha > 0, let overlay {
             var canvas = c
             canvas.alpha *= alpha
-            overlay.draw(canvas, in: bounds, at: time - started)
+            overlay.draw(canvas, in: bounds, at: then - shown.started)
         }
-        return !reducesMotion && (shows || opacity.running)
+        return moves
     }
 }
 
