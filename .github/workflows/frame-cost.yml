@@ -1,0 +1,48 @@
+name: Paint order evidence
+on:
+  push:
+    branches:
+    - ci/loom-linux-frame-cost*
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 20
+    - run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config python3-numpy
+    - uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          Devkit/gpui/target
+        key: frame-cost2-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+        restore-keys: frame-cost2-
+    - name: Pictures of both versions
+      run: |
+        set -eu
+        while read -r name rev; do
+          git checkout -q "$rev" -- Devkit/gpui Devkit/media
+          cat .github/harness.rs >> Devkit/gpui/src/desktop/text.rs
+          (cd Devkit/gpui && EVIDENCE="$GITHUB_WORKSPACE/evidence/$name" cargo test --release --locked --features capture --lib -- order_evidence --nocapture --test-threads=2)
+          git checkout -q "$rev" -- Devkit/gpui
+          ls "evidence/$name" | wc -l
+        done < .github/revs
+    - name: Compare
+      run: python3 .github/evidence.py evidence
+    - name: Keep the pictures of the recorded lines
+      run: |
+        mkdir keep
+        for side in main branch; do mkdir keep/$side; for kind in paint single swapped covered base; do cp evidence/$side/*.$kind.rgba keep/$side/ || true; done; rm -f keep/$side/seed*; done
+    - uses: actions/upload-artifact@v4
+      with:
+        name: evidence
+        path: keep
+        retention-days: 3
