@@ -1,27 +1,14 @@
-import Cocoa
+import Foundation
+import LoomCore
+import PlatformServices
 
-public struct LockdownDialogsHooks {
-    public var startRadialDust: (NSView, NSView, NSView, CGPoint, NSView, @escaping () -> Void, @escaping () -> Void) -> (() -> Void)
-    public var renderLockFrames: (Int) -> [CGImage?]
+public enum LockdownDialogsHooks {
+    public typealias RadialDust = (LoomHost, LoomHost, CGPoint, @escaping () -> Void, @escaping () -> Void) -> (() -> Void)
+    private(set) static var startRadialDust: RadialDust?
+    private(set) static var renderLockFrames: (Int) -> [PlatformImage?] = { _ in [] }
 
-    public init(
-        startRadialDust: @escaping (NSView, NSView, NSView, CGPoint, NSView, @escaping () -> Void, @escaping () -> Void) -> (() -> Void) = { _, _, _, _, _, _, done in
-            done()
-            return {}
-        },
-        renderLockFrames: @escaping (Int) -> [CGImage?] = { _ in [] }
-    ) {
+    public static func install(startRadialDust: @escaping RadialDust, renderLockFrames: @escaping (Int) -> [PlatformImage?]) {
         self.startRadialDust = startRadialDust
         self.renderLockFrames = renderLockFrames
-    }
-
-    private static var installed: LockdownDialogsHooks?
-
-    public static var shared: LockdownDialogsHooks {
-        installed ?? LockdownDialogsHooks()
-    }
-
-    public static func install(_ hooks: LockdownDialogsHooks) {
-        installed = hooks
     }
 }

@@ -1,8 +1,11 @@
 import XCTest
+import PlatformServices
+#if os(macOS)
 import PlatformMac
 import WebKit
 import ImageIO
 import AppKit
+#endif
 @testable import LockdownMode
 
 final class LockdownModeTests: XCTestCase {
@@ -47,6 +50,19 @@ final class LockdownModeTests: XCTestCase {
         }
     }
 
+    private func checkAuthorization(_ category: LockdownMode.Category, scope: LockdownMode.Scope, expected: LockdownMode.Rule) {
+        var confirmations = 0
+        var blocks = 0
+        var result: Bool?
+        LockdownMode.authorize(category, scope: scope, confirm: { answer in
+            confirmations += 1
+            answer(true)
+        }, blocked: { blocks += 1 }, completion: { result = $0 })
+        XCTAssertEqual(result, expected != .never, category.rawValue)
+        XCTAssertEqual(confirmations, expected == .ask ? 1 : 0, category.rawValue)
+        XCTAssertEqual(blocks, expected == .never ? 1 : 0, category.rawValue)
+    }
+
     func testExtendedDefaultsAndInvalidRulesPreserveBaseBehavior() {
         withDefaults { defaults in
             LockdownMode.isEnabled = true
@@ -54,19 +70,13 @@ final class LockdownModeTests: XCTestCase {
                 XCTAssertEqual(LockdownMode.effectiveRule(for: category, scope: .extended), .allow, category.rawValue)
                 for stored: Any in [category.defaultRule.rawValue, "future-rule", 9, false, ["never"]] {
                     defaults.set(stored, forKey: category.key)
-                    var confirmations = 0
-                    var blocks = 0
-                    var result: Bool?
-                    LockdownMode.authorize(category, scope: .extended, confirm: { _ in confirmations += 1 }, blocked: { blocks += 1 }, completion: { result = $0 })
-                    XCTAssertEqual(result, true, category.rawValue)
-                    XCTAssertEqual(confirmations, 0, category.rawValue)
-                    XCTAssertEqual(blocks, 0, category.rawValue)
+                    checkAuthorization(category, scope: .extended, expected: .allow)
                 }
             }
         }
     }
 
-    func testExtendedRulesEnforceOnlyStrictlyStrongerStoredChoices() {
+    func testAuthorizationUsesTheEffectiveRuleForEachScope() {
         withDefaults { _ in
             let strictness: [LockdownMode.Rule: Int] = [.allow: 0, .ask: 1, .never: 2]
             for category in LockdownMode.Category.allCases {
@@ -74,18 +84,10 @@ final class LockdownModeTests: XCTestCase {
                     LockdownMode.setRule(rule, for: category)
                     for enabled in [false, true] {
                         LockdownMode.isEnabled = enabled
+                        checkAuthorization(category, scope: .baseline, expected: enabled ? rule : .allow)
                         let expected: LockdownMode.Rule = enabled && strictness[rule]! > strictness[category.defaultRule]! ? rule : .allow
                         XCTAssertEqual(LockdownMode.effectiveRule(for: category, scope: .extended), expected, category.rawValue)
-                        var confirmations = 0
-                        var blocks = 0
-                        var result: Bool?
-                        LockdownMode.authorize(category, scope: .extended, confirm: { answer in
-                            confirmations += 1
-                            answer(true)
-                        }, blocked: { blocks += 1 }, completion: { result = $0 })
-                        XCTAssertEqual(result, expected != .never, category.rawValue)
-                        XCTAssertEqual(confirmations, expected == .ask ? 1 : 0, category.rawValue)
-                        XCTAssertEqual(blocks, expected == .never ? 1 : 0, category.rawValue)
+                        checkAuthorization(category, scope: .extended, expected: expected)
                     }
                 }
             }
@@ -128,31 +130,6 @@ final class LockdownModeTests: XCTestCase {
         }
     }
 
-    func testEveryCategoryAuthorizationUsesItsEffectiveRule() {
-        withDefaults { _ in
-            for category in LockdownMode.Category.allCases {
-                for rule in category.supportedRules {
-                    LockdownMode.setRule(rule, for: category)
-                    for enabled in [false, true] {
-                        LockdownMode.isEnabled = enabled
-                        var confirmations = 0
-                        var blocks = 0
-                        var result: Bool?
-                        LockdownMode.authorize(category, confirm: { reply in
-                            confirmations += 1
-                            reply(true)
-                        }, blocked: {
-                            blocks += 1
-                        }, completion: { result = $0 })
-                        XCTAssertEqual(result, !enabled || rule != .never, category.rawValue)
-                        XCTAssertEqual(confirmations, enabled && rule == .ask ? 1 : 0, category.rawValue)
-                        XCTAssertEqual(blocks, enabled && rule == .never ? 1 : 0, category.rawValue)
-                    }
-                }
-            }
-        }
-    }
-
     func testPendingCategoryApprovalCannotBypassNeverOrCancellation() {
         withDefaults { _ in
             LockdownMode.isEnabled = true
@@ -190,9 +167,7 @@ final class LockdownModeTests: XCTestCase {
     func testRulesPersistNotifyAndApplyOnlyWhileEnabled() {
         withDefaults { defaults in
             var notifications = 0
-            let token = NotificationCenter.default.addObserver(forName: LockdownMode.changed, object: nil, queue: nil) { _ in
-                notifications += 1
-            }
+            let token = LockdownMode.observe { _ in notifications += 1 }
             defer { NotificationCenter.default.removeObserver(token) }
             LockdownMode.setRule(.never, for: .bots)
             LockdownMode.setRule(.never, for: .bots)
@@ -225,54 +200,68 @@ final class LockdownModeTests: XCTestCase {
     }
 
     func testTogglePersistsAndNotifiesOnce() {
-        let suite = "LockdownModeTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        LockdownMode.defaults = defaults
-        defer {
-            defaults.removePersistentDomain(forName: suite)
-            LockdownMode.defaults = .standard
+        withDefaults { defaults in
+            var received: [Bool] = []
+            let token = LockdownMode.observe { received.append($0) }
+            defer { NotificationCenter.default.removeObserver(token) }
+            XCTAssertFalse(LockdownMode.isEnabled)
+            LockdownMode.isEnabled = true
+            LockdownMode.isEnabled = true
+            XCTAssertTrue(LockdownMode.isEnabled)
+            XCTAssertTrue(defaults.bool(forKey: LockdownMode.key))
+            LockdownMode.isEnabled = false
+            XCTAssertEqual(received, [true, false])
         }
-        var received: [Bool] = []
-        let token = NotificationCenter.default.addObserver(forName: LockdownMode.changed, object: nil, queue: nil) { note in
-            received.append(note.userInfo?["enabled"] as? Bool ?? false)
-        }
-        defer { NotificationCenter.default.removeObserver(token) }
-        XCTAssertFalse(LockdownMode.isEnabled)
-        LockdownMode.isEnabled = true
-        LockdownMode.isEnabled = true
-        XCTAssertTrue(LockdownMode.isEnabled)
-        XCTAssertTrue(defaults.bool(forKey: LockdownMode.key))
-        LockdownMode.isEnabled = false
-        XCTAssertEqual(received, [true, false])
     }
 
     func testWebLockdownAppliesOnlyWhenEnabled() {
-        let suite = "LockdownModeTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        LockdownMode.defaults = defaults
-        defer {
-            defaults.removePersistentDomain(forName: suite)
-            LockdownMode.defaults = .standard
+        final class Configuration: PlatformWebViewConfiguration {
+            var calls: [Bool] = []
+            func enableLockdown(ephemeral: Bool) { calls.append(ephemeral) }
         }
-        let off = WKWebViewConfiguration()
-        LockdownMode.applyWebLockdown(to: off)
-        XCTAssertTrue(off.websiteDataStore.isPersistent)
-        LockdownMode.isEnabled = true
-        let on = WKWebViewConfiguration()
-        LockdownMode.applyWebLockdown(to: on)
-        XCTAssertFalse(on.websiteDataStore.isPersistent)
-        XCTAssertTrue(on.defaultWebpagePreferences.isLockdownModeEnabled)
-        let keep = WKWebViewConfiguration()
-        LockdownMode.applyWebLockdown(to: keep, ephemeral: false)
-        XCTAssertTrue(keep.websiteDataStore.isPersistent)
-        XCTAssertTrue(keep.defaultWebpagePreferences.isLockdownModeEnabled)
-        LockdownMode.setRule(.allow, for: .advancedWebFeatures)
-        let allowed = WKWebViewConfiguration()
-        LockdownMode.applyWebLockdown(to: allowed)
-        XCTAssertTrue(allowed.websiteDataStore.isPersistent)
-        XCTAssertFalse(allowed.defaultWebpagePreferences.isLockdownModeEnabled)
+        withDefaults { defaults in
+            func check(locked: Bool, ephemeral: Bool = true) {
+                let configuration = Configuration()
+                LockdownMode.applyWebLockdown(to: configuration, ephemeral: ephemeral)
+                XCTAssertEqual(configuration.calls, locked ? [ephemeral] : [])
+                #if os(macOS)
+                let web = WKWebViewConfiguration()
+                LockdownMode.applyWebLockdown(to: web, ephemeral: ephemeral)
+                XCTAssertEqual(web.websiteDataStore.isPersistent, !(locked && ephemeral))
+                if #available(macOS 13.0, *) {
+                    let systemDefault = WKWebViewConfiguration().defaultWebpagePreferences?.isLockdownModeEnabled
+                    XCTAssertEqual(web.defaultWebpagePreferences?.isLockdownModeEnabled, locked ? true : systemDefault)
+                }
+                #endif
+            }
+            check(locked: false)
+            LockdownMode.isEnabled = true
+            check(locked: true)
+            check(locked: true, ephemeral: false)
+            defaults.set("ask", forKey: LockdownMode.Category.advancedWebFeatures.key)
+            check(locked: true)
+            LockdownMode.setRule(.allow, for: .advancedWebFeatures)
+            check(locked: false)
+        }
     }
 
+    func testConfirmationResolvesOnceEvenWhenDismissalClosesTheDialog() {
+        for confirmed in [true, false] {
+            var results: [Bool] = []
+            let confirmation = LockdownConfirmation { results.append($0) }
+            confirmation.finish(confirmed) { confirmation.finish(false) }
+            confirmation.finish(!confirmed)
+            XCTAssertEqual(results, [confirmed])
+        }
+    }
+
+    func testAbandonedConfirmationIsDenied() {
+        var result: Bool?
+        _ = LockdownConfirmation { result = $0 }
+        XCTAssertEqual(result, false)
+    }
+
+    #if os(macOS)
     func testWebViewsShareAProcessPoolThatOutlivesThem() {
         let pools = autoreleasepool { () -> [ObjectIdentifier] in
             let page = WKWebView(frame: .zero, configuration: .sharingAppLifetimeProcessPool())
@@ -310,4 +299,5 @@ final class LockdownModeTests: XCTestCase {
             XCTAssertTrue(LockdownMode.restrictImageFormats())
         }
     }
+    #endif
 }

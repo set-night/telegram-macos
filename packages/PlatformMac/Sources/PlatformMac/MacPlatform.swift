@@ -85,7 +85,7 @@ extension NSWindow: @retroactive PlatformWindow {
     @discardableResult public func setCaptureExclusion(_ rect: CGRect?) -> Bool { MacSystem.setCaptureExclusion(rect ?? .null, windowNumber: windowNumber) }
 }
 
-extension NSView: @retroactive PlatformHost {
+extension NSView: @retroactive PlatformHost, @retroactive PlatformCaptureSource {
     public var hostWindow: PlatformWindow? { window }
     public func deliver(_ event: PlatformInputEvent) {
         guard let event = event as? NSEvent else { return }
@@ -109,6 +109,35 @@ extension NSView: @retroactive PlatformHost {
     public func attachSlot(_ slot: PlatformHost, below sibling: PlatformHost?) {
         if let sibling { nativeHost(slot).map { addSubview($0, positioned: .below, relativeTo: nativeHost(sibling)) } }
         else { nativeHost(slot).map(addSubview) }
+    }
+
+    public func captureFrame(in window: PlatformWindow) -> (frame: CGRect, windowHeight: CGFloat)? {
+        guard let current = self.window, current === window, let superview else { return nil }
+        return (superview.convert(frame, to: nil), current.frame.height)
+    }
+
+    public func observeCaptureFrame(in window: PlatformWindow, _ changed: @escaping () -> Void) -> PlatformObservation {
+        let center = NotificationCenter.default
+        var observers: [NSObjectProtocol] = []
+        func observe(_ name: Notification.Name, _ object: AnyObject) {
+            observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in changed() })
+        }
+        postsFrameChangedNotifications = true
+        observe(Self.frameDidChangeNotification, self)
+        if let superview {
+            superview.postsFrameChangedNotifications = true
+            observe(Self.frameDidChangeNotification, superview)
+        }
+        if let clip = enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            observe(Self.boundsDidChangeNotification, clip)
+            if clip !== superview {
+                clip.postsFrameChangedNotifications = true
+                observe(Self.frameDidChangeNotification, clip)
+            }
+        }
+        observe(NSWindow.didResizeNotification, window)
+        return PlatformBlockObservation { observers.forEach(center.removeObserver) }
     }
 }
 

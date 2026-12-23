@@ -2,6 +2,17 @@
 
 import PackageDescription
 
+#if !os(macOS)
+let package = Package(
+    name: "LockdownMode",
+    products: [.library(name: "LockdownMode", targets: ["LockdownMode"])],
+    dependencies: [.package(path: "../PlatformServices")],
+    targets: [
+        .target(name: "LockdownMode", dependencies: ["PlatformServices"]),
+        .testTarget(name: "LockdownModeTests", dependencies: ["LockdownMode", "PlatformServices"]),
+    ]
+)
+#else
 let package = Package(
     name: "LockdownMode",
     platforms: [.macOS(.v10_13)],
@@ -35,7 +46,7 @@ let package = Package(
             ],
             path: "Sources/LockdownDialogs",
             resources: [.copy("Resources/LockdownWarning.tgs")]),
-        .testTarget(name: "LockdownModeTests", dependencies: ["LockdownMode", .product(name: "PlatformMac", package: "PlatformMac")]),
+        .testTarget(name: "LockdownModeTests", dependencies: ["LockdownMode", .product(name: "PlatformServices", package: "PlatformServices"), .product(name: "PlatformMac", package: "PlatformMac")]),
         .testTarget(
             name: "LockdownDialogsTests",
             dependencies: [
@@ -49,3 +60,4 @@ let package = Package(
             path: "Tests/LockdownDialogsTests"),
     ]
 )
+#endif

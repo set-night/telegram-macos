@@ -57,9 +57,14 @@ public final class ContentFilterVideoFrames {
                 return nil
             }
         }
-        guard filter.apply(toNative: target) else {
+        guard CVPixelBufferLockBaseAddress(target, []) == kCVReturnSuccess else {
             return nil
         }
+        defer { CVPixelBufferUnlockBaseAddress(target, []) }
+        guard let base = CVPixelBufferGetBaseAddress(target) else {
+            return nil
+        }
+        filter.applyBGRA(bytes: base, width: CVPixelBufferGetWidth(target), height: CVPixelBufferGetHeight(target), bytesPerRow: CVPixelBufferGetBytesPerRow(target))
         CVBufferPropagateAttachments(source, target)
         return target
     }

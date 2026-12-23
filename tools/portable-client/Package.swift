@@ -190,6 +190,7 @@ let package = Package(
         module("MTProtoRustEngineMapping"),
         module("MTProtoRustEngine", ["TelegramCore", "SwiftSignalKit", "NetworkPrimitives", "WebProxyTransport", "MTProtoEngineFFI", "MTProtoRustEngineMapping"]),
         module("ClientSession", ["ClientPlatform", "TelegramCore", "Postbox", "SwiftSignalKit", "MTProtoRustEngine", "EncryptionProvider"]),
+        .testTarget(name: "ClientSessionTests", dependencies: ["ClientSession", "TelegramCore", "Postbox", "SwiftSignalKit", "PortableFoundation"], path: "Sources/ClientSessionTests", swiftSettings: portable),
         .executableTarget(name: "ClientProbe", dependencies: ["ClientSession", "TelegramCore", "Postbox", "SwiftSignalKit", "PortableFoundation"], path: "Sources/ClientProbe", swiftSettings: portable),
         loom("LoomPortableSIMD"),
         loom("LoomSIMD", ["LoomPortableSIMD"]),

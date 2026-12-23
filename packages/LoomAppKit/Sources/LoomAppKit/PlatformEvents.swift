@@ -24,6 +24,22 @@ public extension LoomView {
     func handlesReveal(_ event: PlatformInputEvent, at point: CGPoint?) -> Bool { (event as? NSEvent).map { handleRevealScrollWheel($0, at: point) } ?? false }
 }
 
+public extension LoomHost {
+    func clipToBounds() {
+        appKitView?.wantsLayer = true
+        appKitView?.layer?.masksToBounds = true
+    }
+}
+
+public extension LoomScreenHost {
+    func focusHostedInput() {
+        guard let window = view.window else { return }
+        let inner = (self as? LoomNavigationHost)?.controller ?? self
+        guard let target = inner.firstResponder() ?? firstResponder(), window.focusTarget !== target else { return }
+        window.makeFirstResponder(target)
+    }
+}
+
 public extension PlatformResponder {
     func keyDown(with event: PlatformInputEvent) { (event as? NSEvent).map { keyDown(with: $0) } }
     func rightMouseDown(with event: PlatformInputEvent) { (event as? NSEvent).map { rightMouseDown(with: $0) } }

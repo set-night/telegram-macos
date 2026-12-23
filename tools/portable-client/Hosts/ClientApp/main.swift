@@ -26,6 +26,7 @@ struct ClientOptions {
             default: rest.append(argument)
             }
         }
+        if sample { root = URL(fileURLWithPath: root).appendingPathComponent("sample").path }
     }
 }
 

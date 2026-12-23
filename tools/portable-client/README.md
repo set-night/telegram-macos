@@ -5,6 +5,7 @@ This folder builds the real Telegram client for Windows, Linux and macOS with Sw
 ## Build
 
 ```sh
+git submodule update --init -- packages/Loom
 python3 -B tools/portable-client/stage.py <folder>
 cd <folder>/tree
 cargo build --release --manifest-path native/Cargo.toml
@@ -16,7 +17,7 @@ CLIENT_NATIVE_LIBRARY=$PWD/native/target/release LOOM_HOST_LIBRARY=$PWD/host/gpu
 
 `host/gpui` is Loom's window library. On Windows also copy `loom_gpui.dll.lib` to `loom_gpui.lib` in its release folder, and put `loom_gpui.dll` next to `ClientApp.exe`.
 
-The Loom sources come from the commit in `LOOM_COMMIT` (`stage.py`), not from the `packages/Loom` checkout, so the client and the Mac app can move to a new Loom separately.
+The compiler and runtime come from `packages/Loom` so they understand the same language features as the shared app documents. `LOOM_COMMIT` in `stage.py` pins the desktop host and its native libraries to the revision used by `Patches/client.patch`.
 
 On Linux install a C compiler and the development packages of ALSA (`libasound2-dev`), fontconfig, Wayland, X11-xcb, xcb-randr, xcb-xfixes, xkbcommon and xkbcommon-x11, plus a Vulkan driver (`mesa-vulkan-drivers` draws without a GPU). Tested on Ubuntu 24.04 with Swift 6.2.3.
 

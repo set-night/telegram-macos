@@ -6,10 +6,11 @@ final class LoomInteractionContent: InteractionContentViewProtocol {
     private weak var controller: LoomScreenController?
     private let map: (AnyHashable) -> String?
     private let hidesElement: Bool
+    private let onCopy: (() -> Void)?
     private var hidden: Set<String> = []
 
-    init(controller: LoomScreenController, hidesElement: Bool, map: @escaping (AnyHashable) -> String?) {
-        (self.controller, self.hidesElement, self.map) = (controller, hidesElement, map)
+    init(controller: LoomScreenController, hidesElement: Bool, onCopy: (() -> Void)?, map: @escaping (AnyHashable) -> String?) {
+        (self.controller, self.hidesElement, self.onCopy, self.map) = (controller, hidesElement, onCopy, map)
     }
 
     func contentInteractionView(for stableId: AnyHashable, animateIn: Bool) -> NSView? {
@@ -27,7 +28,7 @@ final class LoomInteractionContent: InteractionContentViewProtocol {
         hidden = []
     }
 
-    public func addAccesoryOnCopiedView(for stableId: AnyHashable, view: NSView) {}
+    public func addAccesoryOnCopiedView(for stableId: AnyHashable, view: NSView) { onCopy?() }
 
     deinit {
         if !hidden.isEmpty, let view = controller?.loomView { hidden.forEach { view.setInteractionHidden(false, id: $0) } }
@@ -35,7 +36,7 @@ final class LoomInteractionContent: InteractionContentViewProtocol {
 }
 
 public extension LoomScreenController {
-    func interactionContent(hidesElement: Bool = false, map: @escaping (AnyHashable) -> String?) -> InteractionContentViewProtocol {
-        LoomInteractionContent(controller: self, hidesElement: hidesElement, map: map)
+    func interactionContent(hidesElement: Bool = false, onCopy: (() -> Void)? = nil, map: @escaping (AnyHashable) -> String?) -> InteractionContentViewProtocol {
+        LoomInteractionContent(controller: self, hidesElement: hidesElement, onCopy: onCopy, map: map)
     }
 }

@@ -31,6 +31,7 @@ final class ClientPages {
 
     func leaveSettings() {
         clear()
+        avatars.setAccounts([])
         app.place(nil, "settings")
         app.show(["settings": false])
     }
@@ -40,9 +41,14 @@ final class ClientPages {
         case "headerEdit":
             app.choose([["id": "proxy", "title": .string(labels.text("AccountSettings.Proxy")), "icon": "menu_lock"], ["id": "headerLogout", "title": .string(labels.text("LogoutOptions.LogOut")), "icon": "menu_leave", "destructive": true]]) { [weak self] in self?.section($0.asString ?? "") }
         case "proxy": app.proxies?.show()
+        case "addAccount", "beginAddingAccount": app.session.beginAddingAccount()
+        case _ where id.hasPrefix("account:"):
+            if let value = Int64(id.dropFirst("account:".count)) { app.session.switchToAccount(AccountRecordId(rawValue: value)) }
+        case _ where id.hasPrefix("accountLogout:"):
+            if let value = Int64(id.dropFirst("accountLogout:".count)) { app.session.logout(AccountRecordId(rawValue: value)) }
         case "headerLogout":
             app.ask(ClientDialog(title: labels.text("Account.Confirm.Logout"), text: labels.text("Account.Confirm.LogoutText"), ok: labels.text("LogoutOptions.LogOut"), destructive: true)) { [weak self] in
-                if $0 == "ok" { self?.app.logout() }
+                if let self, $0 == "ok" { self.app.session.logout(self.account.account.id) }
             }
         case "stories", "myAccount", "info", "info-photo": profile(account.account.peerId)
         default:
@@ -172,7 +178,10 @@ final class ClientPages {
         }
         guard id == "settings.root" else { return }
         libraries.implementAction("ui.menu") { [weak self] arguments, call in
-            self?.app.choose(ClientMenus.kept(arguments.count > 1 ? arguments[1].asList ?? [] : [], ["headerLogout"])) { call.send(text(arguments), [$0]) }
+            let name = text(arguments)
+            let items = arguments.count > 1 ? arguments[1].asList ?? [] : []
+            let actions = name == "accountMenu" ? items.filter { $0.fields?["id"]?.fields?["action"] == .string("delete") } : ClientMenus.kept(items, ["addAccount", "headerLogout"])
+            self?.app.choose(actions) { call.send(name, [$0]) }
         }
     }
 

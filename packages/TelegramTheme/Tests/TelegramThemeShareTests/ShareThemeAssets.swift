@@ -92,6 +92,8 @@ let shareThemeVectors: Set<String> = [
 
 let shareEagerThemeImages: [TelegramThemeImage] = [
     .iconLocationPin,
+    .iconSearchClear,
+    .iconSearchField,
     .iconStarCurrency,
     .iconStarCurrencyBigSize,
     .iconStarOutline,

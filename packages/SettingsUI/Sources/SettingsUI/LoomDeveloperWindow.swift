@@ -1,14 +1,15 @@
-import Cocoa
+import Foundation
 import LoomAppKit; import FoundationUtils
 import TelegramContext
 import InputDataUI
 import AssistantStudio
 import Strings
 
-public final class LoomDeveloperWindow: NSObject, NSWindowDelegate {
+public final class LoomDeveloperWindow {
     private static var current: LoomDeveloperWindow?
 
-    private let window: Window
+    private let document: LoomDocumentWindow
+    private var window: Window { document.window }
     private let screen: LoomScreenController
     private let workspace: LoomDeveloperWorkspace
 
@@ -29,8 +30,7 @@ public final class LoomDeveloperWindow: NSObject, NSWindowDelegate {
     }
 
     public static func openDemos(context: any AccountContextProtocol) {
-        guard let host = present(context: context) else { return }
-        _ = host.screen.handle("browse", [.string("demos")])
+        _ = present(context: context)?.screen.handle("browse", [.string("demos")])
     }
 
     public static func draft(of id: String) -> String? {
@@ -53,7 +53,7 @@ public final class LoomDeveloperWindow: NSObject, NSWindowDelegate {
     }
 
     static var keyWindow: Window? {
-        guard let window = current?.window, window.isVisible, window.isKeyWindow else { return nil }
+        guard let window = current?.window, window.isKeyWindow, Platform.current.application.windowState(window).isOrderedIn else { return nil }
         return window
     }
 
@@ -80,22 +80,15 @@ public final class LoomDeveloperWindow: NSObject, NSWindowDelegate {
             return current
         }
         guard let environment = (context as? LoomUIContextProviding)?.loomUI else { return nil }
-        let window = Window(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
-        window.title = L.loomDeveloper.title
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 900, height: 520)
-        window.name = "Telegram.LoomDeveloper"
         let workspace = Self.workspace(for: context)
         guard let screen = LoomScreens.make(.bundled(id: "developer.workspace", bundle: .module), environment: environment, account: context, media: workspace.controls) as? LoomScreenController else { return nil }
         _ = screen.hostObject("developer.workspace") { workspace }
-        workspace.attach(window)
+        let host = LoomDeveloperWindow(screen: screen, workspace: workspace)
+        workspace.attach(host.window) { [weak host] in host?.document.setEdited($0) }
         screen.barHeight = 0
-        let host = LoomDeveloperWindow(window: window, screen: screen, workspace: workspace)
         current = host
-        window.delegate = host
-        window.closeInterceptor = { [weak host] in
+        host.document.onClose = { [weak host] in host?.closed() }
+        host.window.closeInterceptor = { [weak host] in
             guard let host, host.workspace.dirty else { return false }
             _ = host.screen.handle("requestClose")
             return true
@@ -103,14 +96,7 @@ public final class LoomDeveloperWindow: NSObject, NSWindowDelegate {
         screen.onPublish = { [weak host] action in
             if let host, action.asString == "discardAndClose" { discardAndClose(host.workspace) }
         }
-        screen._frameRect = window.contentView?.bounds ?? .zero
-        window.contentView = screen.view
-        window.initSaver()
-        host.routeShortcuts()
-        screen.viewWillAppear(false)
-        screen.viewDidAppear(false)
-        window.center()
-        window.makeKeyAndOrderFront(nil)
+        host.document.present(installHandlers: host.routeShortcuts)
         #if !APP_STORE
         LoomDeveloperTools.shared.windowOpened(workspace)
         #endif
@@ -133,8 +119,7 @@ public final class LoomDeveloperWindow: NSObject, NSWindowDelegate {
     }
 
     public static func openProject(context: any AccountContextProtocol, folder: URL) {
-        guard let host = present(context: context) else { return }
-        host.workspace.open(folder.standardizedFileURL.path)
+        present(context: context)?.workspace.open(folder.standardizedFileURL.path)
     }
 
     public static func showChanges(context: any AccountContextProtocol, folder: URL, title: String, text: String) {
@@ -147,8 +132,9 @@ public final class LoomDeveloperWindow: NSObject, NSWindowDelegate {
         _ = current?.screen.handle("externalRun", [.string(projectFolder.standardizedFileURL.path)])
     }
 
-    private init(window: Window, screen: LoomScreenController, workspace: LoomDeveloperWorkspace) {
-        self.window = window
+    private init(screen: LoomScreenController, workspace: LoomDeveloperWorkspace) {
+        document = LoomDocumentWindow(screen, name: "Telegram.LoomDeveloper", title: L.loomDeveloper.title,
+                                      size: CGSize(width: 1280, height: 800), minimum: CGSize(width: 900, height: 520), undoManager: workspace.history.undoManager)
         self.screen = screen
         self.workspace = workspace
     }
@@ -170,19 +156,11 @@ public final class LoomDeveloperWindow: NSObject, NSWindowDelegate {
         shortcuts.forEach { key, modifiers, priority, name in
             window.set(handler: { [weak screen] _ in
                 screen?.handle("shortcut", [.string(name)]) == true ? .invoked : .rejected
-            }, with: self, for: key, priority: priority, modifierFlags: modifiers)
+            }, with: document, for: key, priority: priority, modifierFlags: modifiers)
         }
     }
 
-    public func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
-        workspace.history.undoManager
-    }
-
-    public func windowWillClose(_ notification: Notification) {
-        window.removeAllHandlers(for: self)
-        screen.viewWillDisappear(false)
-        screen.viewDidDisappear(false)
-        window.contentView = nil
+    private func closed() {
         workspace.detach()
         Self.current = nil
         #if !APP_STORE
