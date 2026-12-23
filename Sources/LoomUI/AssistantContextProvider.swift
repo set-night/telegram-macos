@@ -283,3 +283,10 @@ public struct LoomScreenReport {
         return result
     }
 }
+
+@_spi(LoomTools) public extension LoomHost {
+    var plainFieldText: String? {
+        guard let field = self as? NSTextField, !LoomScreenReport.isSecureInput(field) else { return nil }
+        return field.stringValue
+    }
+}
