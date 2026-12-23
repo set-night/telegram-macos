@@ -6,15 +6,25 @@ import SwiftSignalKit
 import TelegramContext
 import TelegramCore
 
-public final class InputSources: NSObject {
+public final class InputSources {
     private let _inputSource = Promise<[String]>(["en"])
+    private let input: @Sendable () -> PlatformInput
+    private let observation: PlatformObservation
+
+    public convenience init() {
+        self.init(center: .default) { Platform.current.input }
+    }
+
+    init(center: NotificationCenter, input: @escaping @Sendable () -> PlatformInput) {
+        self.input = input
+        let token = center.addObserver(forName: input().keyboardSelectionDidChange, object: nil, queue: nil) { [weak _inputSource] _ in
+            _inputSource?.set(.single(input().keyboardLanguages.uniqueElements))
+        }
+        observation = PlatformBlockObservation { center.removeObserver(token) }
+    }
 
     public var value: Signal<[String], NoError> {
-        _inputSource.set(Signal { subscriber in
-            subscriber.putNext([Platform.current.input.keyboardLocale])
-            subscriber.putCompletion()
-            return EmptyDisposable
-        } |> runOn(.mainQueue()))
+        _inputSource.set(deferred { [input] in .single([input().keyboardLocale]) } |> runOn(.mainQueue()))
         return _inputSource.get() |> distinctUntilChanged
     }
 
@@ -32,18 +42,5 @@ public final class InputSources: NSObject {
                 }
             } |> map { $0.isEmpty ? emojis : $0 }
         }
-    }
-
-    public override init() {
-        super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(inputSourceChanged), name: Platform.current.input.keyboardSelectionDidChange, object: nil)
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    @objc private func inputSourceChanged() {
-        _inputSource.set(.single(Platform.current.input.keyboardLanguages.uniqueElements))
     }
 }
