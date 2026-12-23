@@ -52,6 +52,7 @@ extension LoomRotation3D: Blended {
 struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
     var spin = LoomRotation3D()
+    var matrix: LoomTransform3D?
     let anchor: CGPoint, inset: Insets
 
     init(_ e: Element) {
@@ -67,6 +68,7 @@ struct Turn: Blended {
         case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
         default: inset = Insets()
         }
+        matrix = s.transform == .null ? nil : LoomTransform3D(matrix: s.transform)
     }
 
     func blended(_ to: Turn, _ t: Double) -> Turn {
@@ -77,6 +79,7 @@ struct Turn: Blended {
         out.x = x.blended(to.x, t)
         out.y = y.blended(to.y, t)
         if spin != to.spin { out.spin = spin.blended(to.spin, t) }
+        if matrix != nil || to.matrix != nil { out.matrix = (matrix ?? .identity).blended(to.matrix ?? .identity, t) }
         return out
     }
 
@@ -84,10 +87,14 @@ struct Turn: Blended {
 
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
-        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
+        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero || matrix != nil else { return place }
         let width = max(0, frame.width - inset.horizontal), height = max(0, frame.height - inset.vertical)
         let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
         var pose = Affine.translation(-w, -h)
+        if let matrix {
+            let left = Double(inset.leading), top = Double(inset.top)
+            pose = Affine.translation(-left, -top).then(matrix.flat(CGSize(width: width, height: height), anchor: anchor)).then(.translation(left, top)).then(pose)
+        }
         if !spin.isZero { pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))))) }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
