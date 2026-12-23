@@ -1,4 +1,5 @@
 import AppKit
+import LoomCore
 
 public extension CALayer {
     var loomContinuousCorners: Bool {
@@ -28,6 +29,45 @@ public extension CGColor {
             return color
         }
         return CGColor(red: red, green: green, blue: blue, alpha: alpha)
+    }
+}
+
+public extension NSColor {
+    static var loomSeparator: NSColor {
+        if #available(macOS 10.14, *) { return separatorColor }
+        return gridColor
+    }
+
+    static var loomIndigo: NSColor {
+        if #available(macOS 10.15, *) { return systemIndigo }
+        return NSColor(srgbRed: 88 / 255, green: 86 / 255, blue: 214 / 255, alpha: 1)
+    }
+
+    static var loomAccent: NSColor {
+        if #available(macOS 10.14, *) { return controlAccentColor }
+        return selectedControlColor
+    }
+
+    var loomSRGBHex: String {
+        loomSRGBHex(uppercase: true)
+    }
+
+    func loomHex(in colorSpace: NSColorSpace, uppercase: Bool = true) -> String? {
+        guard colorSpace.colorSpaceModel == .rgb, let converted = usingColorSpace(colorSpace) else { return nil }
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        converted.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return loomFormatRGBAHex(red: red, green: green, blue: blue, alpha: alpha, uppercase: uppercase)
+    }
+
+    func loomSRGBHex(uppercase: Bool = true, fallback: String = "#00000000") -> String {
+        loomHex(in: .sRGB, uppercase: uppercase) ?? fallback
+    }
+
+    func loomDeviceRGBHex(uppercase: Bool = true, fallback: String = "#00000000") -> String {
+        loomHex(in: .deviceRGB, uppercase: uppercase) ?? fallback
     }
 }
 

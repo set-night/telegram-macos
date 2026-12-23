@@ -172,3 +172,9 @@ extension LoomPaintPlan where Canvas == LoomContextCanvas {
         LoomContextInk.drawing(in: context, flipped: flipped) { replay(on: LoomContextCanvas(context: context), dirtyRect: dirtyRect) }
     }
 }
+
+public extension LoomImageTransform {
+    static func undoOrientation(_ orientation: CGImagePropertyOrientation, of image: CGImage) -> CGImage? {
+        undoOrientation(rawValue: orientation.rawValue, of: image)
+    }
+}

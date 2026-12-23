@@ -12,6 +12,12 @@ extension LoomRasterSpace {
     }
 }
 
+public extension WindowColorSpace {
+    static func apply(to window: NSWindow) {
+        if usesSRGB { window.colorSpace = .sRGB }
+    }
+}
+
 public final class LoomWindowScale: NSObject {
     public static let shared = LoomWindowScale()
     public static let didChange = Notification.Name("LoomWindowScaleDidChange")
