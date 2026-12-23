@@ -25,17 +25,7 @@ final class ScrollDestinationTests: XCTestCase {
         }
 
         func destination(_ id: String, _ target: LoomScrollRequest.Target) throws -> (scroll: String, offset: CGFloat, sticks: Bool)? {
-            LoomScrollRequest(id: id, target: target, animated: true).destination(from: try element(id), frame: frame).map { ($0.scroll.style.id, $0.offset, $0.sticksToBottom) }
-        }
-
-        private func frame(of element: Element) -> CGRect {
-            var frame = element.frame
-            var parent = element.layoutParent
-            while let next = parent {
-                frame = frame.offsetBy(dx: next.frame.minX - next.scrollOffset.x, dy: next.frame.minY - next.scrollOffset.y)
-                parent = next.layoutParent
-            }
-            return frame
+            LoomScrollRequest(id: id, target: target, animated: true).destination(from: try element(id)).map { ($0.scroll.style.id, $0.offset, $0.sticksToBottom) }
         }
     }
 
@@ -105,5 +95,31 @@ final class ScrollDestinationTests: XCTestCase {
         try page.element("list").scrollOffset.y = 170
         assert(try page.destination("cell", .reveal(gap: 12)), "list", 138)
         XCTAssertNil(try page.destination("list", .reveal(gap: 0)), "Nothing scrolls the page itself")
+    }
+
+    func testARowLyingOnAnEdgeIsVisible() throws {
+        let page = try Page("""
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 200, height: 12.7)
+            ScrollView {
+                List(spacing: 3.3) { for i in range(60) key i { Rect().frame(width: 50, height: 21.1).id("row-\\(i)") } }
+            }.frame(width: 200, height: 130.3).id("list")
+        }
+        """, rightToLeft: false)
+        let list = try page.element("list")
+        var checked = 0
+        for edge in ["top", "bottom"] {
+            for row in 0..<60 {
+                list.scrollOffset.y = CGFloat(row) * 24.4
+                _ = page.session.layout(in: CGSize(width: 200, height: 200))
+                let id = "row-\(row)"
+                guard let end = try page.destination(id, .anchor(edge, offset: 0)), (0...list.maxScrollOffset).contains(end.offset) else { continue }
+                list.scrollOffset.y = end.offset
+                XCTAssertNil(try page.destination(id, .reveal(gap: 16)), "\(edge) \(id)")
+                XCTAssertNil(try page.destination(id, .anchor("", offset: 8)), "\(edge) \(id)")
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 90)
     }
 }

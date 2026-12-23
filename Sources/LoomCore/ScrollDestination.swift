@@ -7,7 +7,7 @@ public struct LoomScrollDestination {
 }
 
 public extension LoomScrollRequest {
-    func destination(from element: Element, frame: (Element) -> CGRect) -> LoomScrollDestination? {
+    func destination(from element: Element) -> LoomScrollDestination? {
         switch target {
         case let .offset(offset):
             guard element.kind.isScroll else { return nil }
@@ -21,8 +21,8 @@ public extension LoomScrollRequest {
         case let .anchor(anchor, offset):
             guard let scroll = nearest(to: element, where: { $0.kind.isScroll }),
                   let target = LoomScrollTargeting.elementTargetOffset(
-                    elementFrame: frame(element),
-                    viewportFrame: frame(scroll),
+                    elementFrame: LoomFocusTraversal.absoluteFrame(element),
+                    viewportFrame: LoomFocusTraversal.absoluteFrame(scroll),
                     scrollOffset: scroll.scrollOffset,
                     viewportSize: scroll.frame.size,
                     insetTop: scroll.contentInsetTop,
@@ -37,8 +37,8 @@ public extension LoomScrollRequest {
         case let .reveal(gap):
             guard let scroll = nearest(to: element, where: { $0.kind == .scroll }),
                   let target = LoomScrollTargeting.revealRowOffset(
-                    rowFrame: frame(element),
-                    viewportFrame: frame(scroll),
+                    rowFrame: LoomFocusTraversal.absoluteFrame(element),
+                    viewportFrame: LoomFocusTraversal.absoluteFrame(scroll),
                     scrollOffsetY: scroll.scrollOffset.y,
                     insetTop: scroll.contentInsetTop,
                     insetBottom: scroll.contentInsetBottom,
