@@ -33,6 +33,7 @@ final class ClientPages {
     private var stack: [Page] = []
     private var modal: (screen: Screen, title: String, button: String?, done: (Value) -> Void)?
     private var focus: [String] = []
+    private(set) lazy var finder = ClientSettingsSearch(app, postbox: account.account.postbox, pages: Self.known.subtracting(["settings.privacy.selective", "settings.notificationsound"]))
 
     init(_ app: ClientApp, account: ClientAccount, labels: ClientLabels, avatars: ClientAvatars) {
         (self.app, self.account, self.labels, self.avatars) = (app, account, labels, avatars)
@@ -40,7 +41,8 @@ final class ClientPages {
     }
 
     func showSettings() {
-        guard let root = make("settings.root") else { return }
+        guard let root = make("settings.root", ["measureSettings": true]) else { return }
+        root.keepsFocus = true
         app.place(root, "settings")
         app.show(["settings": true])
     }
@@ -81,6 +83,25 @@ final class ClientPages {
             return name == "submit"
         }
         push(Page(id: id, screen: screen, title: title, focus: focus))
+    }
+
+    func openFound(_ id: String) -> Bool {
+        guard let route = finder.visit(id) else { return false }
+        switch route {
+        case let .page(id, state):
+            clear()
+            open(id, state)
+        case let .rule(kind):
+            clear()
+            account.knowsRules ? account.open(kind) : open("settings.privacy")
+        case .password:
+            clear()
+            account.open("twoStep")
+        case .proxy: app.proxies?.show()
+        case .support: return true
+        case .questions: help("faq")
+        }
+        return false
     }
 
     private func push(_ page: Page) {
