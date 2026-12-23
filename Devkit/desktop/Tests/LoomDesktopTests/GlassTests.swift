@@ -315,6 +315,30 @@ final class GlassTests: XCTestCase {
         XCTAssertGreaterThan(programs[1].count, programs[0].count)
     }
 
+    func testAnImageMaskShapesGlassAndKeepsItOutOfGroups() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let corner = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"60\" viewBox=\"0 0 60 60\"><path d=\"M30 0L60 0L60 30Z\" transform=\"matrix(1 0 0 -1 0 60)\"/></svg>"
+        try corner.write(to: folder.appendingPathComponent("corner.svg"), atomically: true, encoding: .utf8)
+        let document = try LoomCompiler.compile(page("Rect().frame(width: 30, height: 30).glass(radius: 0).mask(image: \"corner\")"))
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: folder, media: nil))
+        let root = LoomLayoutSession(document: document, measurer: type, trust: .app).layout(in: CGSize(width: 400, height: 300))
+        let painter = Painter(type: type, images: type.images, document: document)
+        painter.glass.keyWindow = { true }
+        var found: Element?
+        root.forEachDescendant { if $0.style.mask != .null { found = $0 } }
+        let e = try XCTUnwrap(found), look = try XCTUnwrap(painter.glassLook(e))
+        let member = try XCTUnwrap(painter.member(e, look, .translation(50, 40), CGRect(x: 0, y: 0, width: 30, height: 30), factor: 1, corner: nil))
+        XCTAssertEqual(member.path?.box, CGRect(x: 65, y: 55, width: 15, height: 15))
+        XCTAssertTrue(member.look.clip)
+        XCTAssertEqual(member.pathData, "corner")
+
+        let masked = box(20, 20, 60, 40, ".glass(radius: 0).mask(image: \"none\")")
+        _ = try screen(page("ZStack(alignment: .topLeading) { \(masked) \(box(100, 20)) }.frame(width: 400, height: 300).glassGroup(spacing: 10)"))
+        XCTAssertEqual(programs.count, 2)
+    }
+
     func testCoverageFillsTheInsideOfAnOutline() throws {
         let square: [[(x: Double, y: Double)]] = [[(1, 1), (3, 1), (3, 3), (1, 3)]]
         let coverage = try XCTUnwrap(GlassPath.coverage(square, rect: CGRect(x: 0, y: 0, width: 4, height: 4), scale: 1, width: 4, height: 4))
