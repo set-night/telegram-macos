@@ -77,6 +77,13 @@ void loom_path_dash(float length);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
 void loom_cursor(uint32_t kind);
+typedef struct {
+    uint32_t start;
+    float x, width;
+} LoomTurnedCluster;
+uint32_t loom_text_turned_clusters(uint32_t id, uint32_t line);
+LoomTurnedCluster loom_text_turned_cluster(uint32_t id, uint32_t line, uint32_t cluster);
+void loom_text_turned_paint(uint32_t id, uint32_t line, uint32_t cluster, float a, float b, float c, float d, float x, float y, float opacity, bool tinted, uint32_t color);
 
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomGlassProgram;
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomMaskBuffer;
