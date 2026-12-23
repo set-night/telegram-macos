@@ -175,7 +175,7 @@ public final class LoomDocumentModal: NSObject {
     private var morphOrigin = ModalMorphOrigin<CGImage, CACornerMask, (layer: CALayer, host: NSView)>()
     private var contentSize: NSSize
     private var layerMotion: Double?
-    private var cancelReady: (() -> Void)?
+    private let readiness = DocumentModalReadiness()
 
     public var containerView: NSView { rootView.containerHost }
     public var size: NSSize { contentSize }
@@ -231,7 +231,7 @@ public final class LoomDocumentModal: NSObject {
 
     deinit {
         releaseSource()
-        cancelReady?()
+        readiness.cancel()
         if !isClosing { unregister(animated: false) }
     }
 
@@ -305,7 +305,7 @@ public final class LoomDocumentModal: NSObject {
 
     public func show() {
         guard let content else { return }
-        cancelReady = content.modalWhenReady { [weak self] in
+        readiness.start(content.modalWhenReady) { [weak self] in
             guard let self, let content = self.content else { return }
             if !self.rootView.isPassivePreview { Self.host.arrowCursor() }
             self.present(content)
@@ -315,8 +315,7 @@ public final class LoomDocumentModal: NSObject {
     public func dismiss(_ dismissal: Dismissal = .common, before: (() -> Void)? = nil) {
         if isClosing { return }
         isClosing = true
-        cancelReady?()
-        cancelReady = nil
+        readiness.cancel()
         Self.host.unbind(presentingWindow, self)
         if let content, !rootView.isPassivePreview {
             Self.host.bind(presentingWindow, self, Bindings(closingPress: { [weak self] in self?.finishClosing() }), content)
@@ -541,13 +540,11 @@ public final class LoomDocumentModal: NSObject {
         let morphStaticSource = plan["snapshot"] == .bool(true) ? morphSnapshot ?? Self.host.snapshot() : nil
         rootView.onParentResize = { [weak self] size in self?.applySize(plan.layoutName("resize"), size) }
 
-        var belowView: NSView?
-        if !isOverlay {
-            belowView = view.subviews.first { Self.isOverlayRoot($0) || Self.host.overlayRoot($0) }
-            if belowView == nil {
-                belowView = view.subviews.first(where: Self.host.floatsAbove)
-            }
-        }
+        let belowView = modalInsertionAnchor(
+            isOverlay: isOverlay, subviews: { view.subviews },
+            isOverlayRoot: Self.isOverlayRoot, isExternalOverlayRoot: { Self.host.overlayRoot($0) },
+            floatsAbove: Self.host.floatsAbove
+        )
 
         let background = rootView
         let presentedContainer = containerView

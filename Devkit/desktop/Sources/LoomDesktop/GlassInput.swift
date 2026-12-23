@@ -43,7 +43,7 @@ extension Screen {
 
     func liftStep(_ e: Element) {
         guard painter.glass.enabled, e.kind == .stepSlider, !e.style.disabled, !e.style.vertical else { return }
-        lens(e).lift(true, rest: CGSize(width: 16, height: 16), lifted: Painter.liftedStepThumb)
+        lens(e).lift(true, rest: Painter.stepThumb, lifted: Painter.liftedStepThumb)
         stepping = e
     }
 
@@ -82,7 +82,7 @@ extension Screen {
         }
         if let e = stepping {
             stepping = nil
-            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: CGSize(width: 16, height: 16), lifted: Painter.liftedStepThumb)
+            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: Painter.stepThumb, lifted: Painter.liftedStepThumb)
         }
         return false
     }
@@ -94,7 +94,7 @@ extension Screen {
         }
         if let e = segmenting { painter.glassControl(e)?.cancel() }
         if let e = stepping {
-            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: CGSize(width: 16, height: 16), lifted: Painter.liftedStepThumb)
+            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: Painter.stepThumb, lifted: Painter.liftedStepThumb)
         }
         if pressingGlass != nil || segmenting != nil || stepping != nil { loom_host_redraw() }
         pressingGlass = nil
