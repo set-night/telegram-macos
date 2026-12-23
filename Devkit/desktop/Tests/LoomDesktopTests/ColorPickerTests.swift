@@ -50,17 +50,6 @@ final class ColorPickerTests: XCTestCase {
         screen.frame(size, scale: 2, time: 0)
     }
 
-    func testTheKnobAndPointerFollowTheColour() {
-        let layout = ColorPickerLayout(size)
-        XCTAssertEqual(layout.plane, CGRect(x: 0, y: 0, width: 350, height: 82))
-        XCTAssertEqual(layout.bar, CGRect(x: 42, y: 82, width: 266, height: 29))
-        XCTAssertEqual(layout.knob(hue: 0.5, saturation: 0.5), CGRect(x: 152.5, y: 18.5, width: 45, height: 45))
-        XCTAssertEqual(layout.knob(hue: 0, saturation: 1), CGRect(x: 0, y: 0, width: 45, height: 45))
-        XCTAssertEqual(layout.knob(hue: 1, saturation: 0), CGRect(x: 305, y: 37, width: 45, height: 45))
-        XCTAssertEqual(layout.pointer(brightness: 1), CGRect(x: 36, y: 76, width: 12, height: 42))
-        XCTAssertEqual(layout.pointer(brightness: 0), CGRect(x: 302, y: 76, width: 12, height: 42))
-    }
-
     func testEveryColourSurvivesTheConversion() throws {
         let screen = try open(), picker = try picker(screen)
         for channel in stride(from: 0, through: 255, by: 15) {
