@@ -16,7 +16,7 @@ final class Painter {
     }
     private var active = false
     private var dustTime = 0.0
-    private var window = CGRect.zero
+    private(set) var window = CGRect.zero
     var hovered: Element?
     var pressed: Element?
     var presses = PressScales()
@@ -46,6 +46,7 @@ final class Painter {
     var segmented: [ObjectIdentifier: SegmentedGlass] = [:]
     var lenses: [ObjectIdentifier: LensGlass] = [:]
     var grouped: Set<ObjectIdentifier> = []
+    var shimmering: Element?
     var flatPanels = 0
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
@@ -166,9 +167,10 @@ final class Painter {
         }
     }
 
-    private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
+    func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        if case .custom = look.surface, shimmers(e, look, canvas, visible) { return }
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
@@ -322,7 +324,9 @@ final class Painter {
             if let look { glassPath(e, look, c, resting, bounds, shown) }
             return
         }
-        let gradient = Self.gradient(s.gradient, bounds, palette)
+        let shimmer = ShimmerGradient(s.gradient, bounds.size, palette, at: time) { c.t.snapped($0, scale: GlassHost.scale) }
+        if let shimmer, c.t.area(bounds).touches(Area(window)) { again(shimmer.next) }
+        let gradient = shimmer?.gradient ?? Self.gradient(s.gradient, bounds, palette)
         #if os(Android)
         if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
            let parent = e.parent, parent.style.mask.asString == "content", parent.children.count == 2,
