@@ -27,6 +27,7 @@ final class Painter {
     var focusRing: (() -> KeyboardFocus.Ring?)?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
+    var media = 0.0
     var presses = PressScales()
     var field: Field?
     var selection: TextSelection?
@@ -123,6 +124,7 @@ final class Painter {
         let made = Look(e, palette, type.generation)
         if kept == nil || kept is Look { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
+        made.linear = (kept as? Look)?.linear
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         return made
     }
@@ -784,6 +786,7 @@ final class Painter {
         case .divider: divider(e, c, inner, dividerInk)
         case .toggle: toggle(e, c, bounds)
         case .segments: if !drawGlassSegments(e, c) { segments(e, c) }
+        case .slider where SeekBar.isLinear(e): linear(e, look, c, bounds, visible)
         case .slider: slider(e, c, inner)
         case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)

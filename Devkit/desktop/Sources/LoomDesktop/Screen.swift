@@ -366,6 +366,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             GlassClock.frame(time)
         }
         painter.time = time
+        painter.media = clock.media
         painter.reducesMotion = reducesMotion
         painter.tilts.pointer = pointer
         painter.tilts.scale = scale
@@ -1490,7 +1491,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func fraction(_ e: Element, at local: CGPoint) -> Double {
         let s = e.style, fraction: CGFloat
-        if let slider = Painter.KnobSlider(e) {
+        if SeekBar.isLinear(e) {
+            fraction = SeekBar.geometry(e).fraction(atX: local.x, bounds: CGRect(origin: .zero, size: e.frame.size), scale: 1)
+        } else if let slider = Painter.KnobSlider(e) {
             fraction = (local.x - slider.track.minX) / slider.track.width
         } else if s.vertical {
             let travel = e.frame.height - s.padding.top - s.padding.bottom - 16
