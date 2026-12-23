@@ -24,6 +24,17 @@ struct Area {
         left - margin <= o.right && right + margin >= o.left && top - margin <= o.bottom && bottom + margin >= o.top
     }
 
+    func holds(_ p: CGPoint, within margin: Double) -> Bool {
+        let x = p.x.native, y = p.y.native
+        return !(x < left - margin || x > right + margin || y < top - margin || y > bottom + margin)
+    }
+
+    func moved(_ x: Double, _ y: Double) -> Area { Area(left: left + x, top: top + y, right: right + x, bottom: bottom + y) }
+
+    func joined(_ o: Area) -> Area {
+        Area(left: min(left, o.left), top: min(top, o.top), right: max(right, o.right), bottom: max(bottom, o.bottom))
+    }
+
     func shared(_ o: Area) -> Area {
         guard touches(o) else { return .nowhere }
         return Area(left: max(left, o.left), top: max(top, o.top), right: min(right, o.right), bottom: min(bottom, o.bottom))
