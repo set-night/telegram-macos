@@ -1,0 +1,33 @@
+name: Profile
+on:
+  push:
+    branches: ['ci/loom-linux-c2-profile*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2t64 libfontconfig1 libwayland-client0 libx11-xcb1 libxcb-randr0 libxcb-xfixes0 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers valgrind
+      - uses: actions/download-artifact@v4
+        with:
+          name: programs
+          path: programs
+          run-id: 51254068613
+          github-token: ${{ github.token }}
+      - name: Profile
+        env:
+          FRAMES: '240'
+          SCENES: 'chat-albums-loading chat-context-menu chat-emoji-wall chat-fling-live chat-glass-chrome chat-history-prepend chat-rich-text chat-selection chat-stream-burst chatlist-animated-rows chatlist-folders chatlist-hover-sweep chatlist-live chatlist-reorder emoji-picker-fling emoji-search-morph everything-window gift-grid-live media-grid-fling media-grid-zoom media-viewer-morph modal-over-list nested-cards player-morph-glass profile-parallax push-while-streaming search-results-fling search-typing sidebar-drag-reflow sticker-grid-fling stories-collapse theme-switch voice-playback window-resize'
+        run: python3 .github/profile.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profiles
+          path: result
+          retention-days: 3
