@@ -13,7 +13,7 @@ final class MatchedGeometryTests: XCTestCase {
 
     private final class Probe {
         let screen: Screen
-        let size = CGSize(width: 300, height: 200)
+        var size = CGSize(width: 300, height: 200)
         private(set) var drawn: [String: [Drawn]] = [:]
         private(set) var events: [String] = []
 
@@ -341,6 +341,62 @@ final class MatchedGeometryTests: XCTestCase {
             XCTAssertEqual(Double(shown.x - offset.x), x - 20, accuracy: 1, "\(time)")
             XCTAssertEqual(Double(shown.y - offset.y), y - 20, accuracy: 1, "\(time)")
         }
+    }
+
+    func testAClickInAScreenInsideAnEmbeddedOneUsesTheFinalPlace() throws {
+        let probe = try Probe("""
+        state open = false
+        ZStack(alignment: .topLeading) {
+            if open { Media("middle").frame(width: 100, height: 100).margin(leading: 150, top: 50).matchedGeometry("m").animation(duration: 1, curve: "linear") }
+            else { Media("middle").frame(width: 100, height: 100).matchedGeometry("m") }
+        }.fillWidth().fillHeight()
+        """)
+        let middle = try Probe("ZStack(alignment: .topLeading) { Media(\"inner\").frame(width: 40, height: 40).margin(leading: 50, top: 50) }.fillWidth().fillHeight()")
+        let inner = try Probe("ZStack { Image(\"photo\").fillWidth().fillHeight().onTap { emit(\"inside\") } }.fillWidth().fillHeight()")
+        probe.screen.embedded = { $0 == "middle" ? middle.screen : nil }
+        middle.screen.embedded = { $0 == "inner" ? inner.screen : nil }
+        probe.paint(0)
+        probe.paint(1, open)
+        probe.paint(1.5)
+        assertRect(inner.drawn["photo"]?.last?.frame, 125, 75, 40, 40)
+        probe.click(205, 105)
+        XCTAssertEqual(inner.events, ["inside"])
+        probe.click(130, 80)
+        XCTAssertEqual(inner.events, ["inside"])
+    }
+
+    func testAViewThatChangesPlaceWithTheWindowSizeIsInPlaceAtOnce() throws {
+        let probe = try Probe("""
+        state room = ["width": 0, "height": 0]
+        ZStack(alignment: .topLeading) {
+            if room.width > 350 { Image("photo").frame(width: 80, height: 40).margin(leading: 200).matchedGeometry("p").animation(duration: 1, curve: "linear") }
+            else { Image("photo").frame(width: 40, height: 40).matchedGeometry("p").animation(duration: 1, curve: "linear") }
+        }.fillWidth().fillHeight().geometry($room)
+        """)
+        assertRect(try probe.photo(0).frame, 0, 0, 40, 40)
+        probe.size.width = 400
+        assertRect(try probe.photo(1).frame, 200, 0, 80, 40)
+        assertRect(try probe.photo(1.5).frame, 200, 0, 80, 40)
+    }
+
+    func testTheSelectionStaysOnItsTextInAMovingBox() throws {
+        func shot(_ steps: [String]) throws -> Data {
+            let screen = try Screen(document: LoomCompiler.compile("""
+            state wide = false
+            on key(name) { wide = true }
+            ZStack(alignment: .topLeading) {
+                Text("MMMM").textAlign(.center).selectable().frame(width: wide ? 200 : 100, height: wide ? 100 : 40).animation(duration: 1, curve: "linear", delay: 60)
+            }.fillWidth().fillHeight()
+            """), title: "", size: CGSize(width: 200, height: 100), state: [:])
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            XCTAssertTrue(try Desktop.run(screen, Options(["selection.loom"] + steps + ["--shot", file.path])))
+            return try Data(contentsOf: file)
+        }
+        let select = ["--select", "50,20,50,20,2"], plain = try shot([]), selected = try shot(select)
+        XCTAssertNotEqual(plain, selected)
+        XCTAssertEqual(try shot(select + ["--key", "down"]), selected)
+        XCTAssertNotEqual(try shot(select + ["--key", "down", "--wait", "62"]), selected)
     }
 
     func testFramesAreRequestedOnlyWhileSomethingMoves() throws {

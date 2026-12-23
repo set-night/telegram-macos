@@ -201,6 +201,25 @@ final class MatchedElementsTests: XCTestCase {
         }
     }
 
+    func testRowsThatExistAlreadyKeepTheirSourceWhenAllRowsAreMade() throws {
+        let stage = try Stage("""
+        state chosen = 1
+        ScrollView {
+            List(spacing: 0) {
+                for item in range(200) key item {
+                    ZStack(alignment: .topLeading) {
+                        Rect().fillWidth().frame(height: 40)
+                        if chosen == item { Rect().frame(width: 20, height: 20).matchedGeometry("chosen").animation(duration: 1, curve: "linear").id("mark-\\(item)") }
+                    }.fillWidth().frame(height: 40)
+                }
+            }
+        }.fillWidth().fillHeight()
+        """)
+        stage.paint()
+        stage.session.realizeAllRows(containing: [.rect])
+        XCTAssertEqual(stage.paint(["chosen": .int(3)])["mark-3"]?.source.frame, CGRect(x: 0, y: 40, width: 20, height: 20))
+    }
+
     func testARowInsertedByAChangeHasASource() throws {
         let source = Self.rows.replacingOccurrences(of: #".matchedGeometry("dot")"#, with: #".matchedGeometry(item > 90 ? "moving" : "dot-\(item)")"#)
         let stage = try Stage(source, Self.items([1, 2, 3, 4, 91]))
