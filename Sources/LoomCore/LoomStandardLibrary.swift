@@ -745,7 +745,7 @@ public enum LoomStandardLibrary {
             }
         }
         l.implementAction("time.cancelAwaits") { _, call in call.cancelPendingAwaits() }
-        l.implement("time.media") { _ in .double(Double(LoomTraceClock.uptimeNanoseconds()) / 1_000_000_000) }
+        l.implement("time.media") { _ in .double(LoomTraceClock.uptime()) }
         l.implement("time.tzOffset") { args in
             let at = date(args) ?? Date()
             return .int(TimeZone.current.secondsFromGMT(for: at))
