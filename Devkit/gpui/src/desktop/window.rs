@@ -341,7 +341,7 @@ impl Render for Screen {
                         scene
                     },
                     |_, scene, window, cx| {
-                        scene.paint(window);
+                        scene.paint(window, cx);
                         listen(window);
                         drops::listen(window);
                         field::install(window, cx);
@@ -555,7 +555,9 @@ pub fn loom_host_run(
     let title = title.to_str().to_owned();
     let extent = size(px(width.clamp(100., 8192.)), px(height.clamp(100., 8192.)));
     std::panic::catch_unwind(|| {
-        let app = gpui_platform::application().with_quit_mode(gpui::QuitMode::LastWindowClosed);
+        let platform = gpui_platform::current_platform(false);
+        text::emoji::install(platform.text_system());
+        let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
             load_fonts(cx);
             #[cfg(target_os = "windows")]
@@ -614,8 +616,10 @@ pub fn loom_host_capture(
 ) -> bool {
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
     let result = (|| -> gpui::Result<()> {
+        let system = gpui_platform::current_text_system();
+        text::emoji::install(system.clone());
         let mut cx = gpui::HeadlessAppContext::with_platform(
-            gpui_platform::current_text_system(),
+            system,
             std::sync::Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
