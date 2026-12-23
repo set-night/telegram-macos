@@ -44,6 +44,8 @@ public enum LoomMotionPreferences {
 
 extension NSImage: LoomPictureSource {
     package func picture(in rect: inout CGRect) -> CGImage? { cgImage(forProposedRect: &rect, context: nil, hints: nil) }
+
+    public var _cgImage: CGImage? { cgImage(forProposedRect: nil, context: nil, hints: nil) }
 }
 
 public final class LoomSystemHapticPerformer: LoomHapticPerformer {
@@ -70,6 +72,34 @@ private extension LoomHapticTiming {
         case .now: return .now
         case .drawCompleted: return .drawCompleted
         }
+    }
+}
+
+public extension NSTextField {
+    func setCursorToEnd() {
+        let end = NSRange(location: stringValue.utf16.count, length: 0)
+        textView?.setSelectedRange(end)
+    }
+
+    var textView: NSTextView? {
+        let textView = window?.fieldEditor(true, for: self) as? NSTextView
+        textView?.backgroundColor = .clear
+        textView?.drawsBackground = true
+        return textView
+    }
+}
+
+public extension MTLDevice {
+    var loomUnifiedMemory: Bool {
+        if #available(macOS 10.15, *) { return hasUnifiedMemory }
+        return false
+    }
+}
+
+extension MTLCommandBuffer {
+    package var loomGPUSeconds: Double {
+        guard #available(macOS 10.15, *) else { return 0 }
+        return gpuEndTime - gpuStartTime
     }
 }
 
