@@ -45,8 +45,7 @@ private final class ChatDictationCandidate {
     private var taskID = 0
     private let lock = NSLock()
     private var task: PlatformSpeechTask?
-    private var appendedFrames = 0
-    private var rotating = false
+    private var remaining = 0
     private var held: [[Float]] = []
 
     private var transcript: String { ChatInputDictationText.join(committed, partial) }
@@ -61,29 +60,31 @@ private final class ChatDictationCandidate {
     func startTask() {
         taskID += 1
         let id = taskID, next = recognizer.makeTask(sampleRate: sampleRate)
-        lock.withLock {
+        let finish = lock.withLock {
             task = next
-            appendedFrames = held.reduce(0) { $0 + $1.count }
-            held.forEach(next.append)
+            let frames = next.audioLimit.flatMap { Int(exactly: ($0 * sampleRate).rounded(.down)) }
+            remaining = max(1, frames ?? .max)
+            let pending = held
             held = []
-            rotating = false
+            for samples in pending { _ = feed(samples) }
+            return stopping || remaining == 0
         }
         next.start { [weak self] event in self?.handle(event, from: id) }
+        if finish, !ended, id == taskID { next.endAudio() }
+    }
+
+    private func feed(_ samples: [Float]) -> PlatformSpeechTask? {
+        guard let task, !samples.isEmpty else { return nil }
+        guard remaining > 0 else { held.append(samples); return nil }
+        let count = min(remaining, samples.count)
+        task.append(count == samples.count ? samples : Array(samples.prefix(count)))
+        if count < samples.count { held.append(Array(samples.dropFirst(count))) }
+        remaining -= count
+        return remaining == 0 ? task : nil
     }
 
     func append(_ samples: [Float]) {
-        let full: PlatformSpeechTask? = lock.withLock {
-            guard !rotating else {
-                held.append(samples)
-                return nil
-            }
-            appendedFrames += samples.count
-            task?.append(samples)
-            guard let limit = task?.audioLimit, Double(appendedFrames) >= limit * sampleRate else { return nil }
-            rotating = true
-            return task
-        }
-        full?.endAudio()
+        lock.withLock { feed(samples) }?.endAudio()
     }
 
     private func handle(_ event: PlatformSpeechEvent, from id: Int) {
@@ -94,13 +95,11 @@ private final class ChatDictationCandidate {
             session?.update(self, text: transcript, confidence: confidence)
             if isFinal { commitPartial() }
         case let .ended(reason):
-            let carrying = lock.withLock { rotating }, now = ProcessInfo.processInfo.systemUptime
+            let carrying = lock.withLock { !held.isEmpty }, now = ProcessInfo.processInfo.systemUptime
             switch reason {
-            case .completed where !stopping || carrying:
-                startTask()
-                if stopping { task?.endAudio() }
-            case .silence where !stopping && now - lastRestart > 1:
-                lastRestart = now
+            case .completed where !stopping || carrying,
+                 .silence where carrying || (!stopping && now - lastRestart > 1):
+                if reason == .silence { lastRestart = now }
                 commitPartial()
                 startTask()
             default: end(failed: reason == .failed && !stopping)
@@ -116,7 +115,7 @@ private final class ChatDictationCandidate {
     func finishAudio() {
         guard !ended, !stopping else { return }
         stopping = true
-        if !lock.withLock({ rotating }) { task?.endAudio() }
+        if lock.withLock({ remaining > 0 }) { task?.endAudio() }
     }
 
     func cancel() { end(failed: false, cancelled: true) }

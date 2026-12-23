@@ -123,6 +123,25 @@ final class ChatDictationEngineTests: XCTestCase {
         XCTAssertEqual(recognizer.tasks.count, 2)
     }
 
+    func testQueuedAudioStaysWithinLimitsAcrossSilenceAndCompletion() throws {
+        let speech = ScriptedSpeech(onDevice: ["en_US": false])
+        speech.limit = 2
+        let engine = try start(speech, selection: "en"), recognizer = speech.recognizers[0]
+        let samples = (0 ..< 60).map(Float.init)
+        for offset in stride(from: 0, to: samples.count, by: 7) { source.feed(Array(samples.dropFirst(offset).prefix(7))) }
+        engine.stop()
+        for index in 0 ..< 3 {
+            let task = try XCTUnwrap(recognizer.tasks.dropFirst(index).first)
+            XCTAssertEqual(task.samples, Array(samples.dropFirst(index * 20).prefix(20)))
+            XCTAssertEqual(task.audioEnds, 1)
+            task.send(.transcript("part\(index)", confidence: nil, isFinal: index != 0))
+            task.send(.ended(index == 0 ? .silence : .completed))
+        }
+        XCTAssertEqual(recognizer.tasks.count, 3)
+        XCTAssertEqual(transcripts, ["part0", "part0 part1", "part0 part1 part2"])
+        XCTAssertEqual(finishes, [nil])
+    }
+
     func testSilenceStartsANewTaskAtMostOnceASecond() throws {
         let speech = ScriptedSpeech(onDevice: ["en_US": true])
         let engine = try start(speech, selection: "en"), recognizer = speech.recognizers[0]
