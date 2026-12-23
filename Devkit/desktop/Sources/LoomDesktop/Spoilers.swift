@@ -22,7 +22,7 @@ final class Spoilers {
         }
     }
 
-    static let duration = 0.2
+    static let duration = LoomTextDust.revealDuration
     private var reveals: [ObjectIdentifier: Reveal] = [:]
     var time = 0.0
 
@@ -71,8 +71,8 @@ struct Dust {
     static let frame = 1.0 / 30
     private static let density = 0.35
     private static let most = 6000.0
-    private static let speck = 10.0 / 9
-    private static let reach = 10.0
+    private static let speck = LoomDustEmitter.speckSide
+    private static let reach = LoomTextDust.emitter.speedRange / 2
 
     let rects: [CGRect]
     private let rate: Double
@@ -94,15 +94,11 @@ struct Dust {
                 let age = time - Double(number) / births
                 let x = Double(rect.minX) + random.next() * Double(rect.width), y = Double(rect.minY) + random.next() * Double(rect.height)
                 let angle = random.next() * 2 * .pi, travel = (random.next() * 2 - 1) * Self.reach * age
-                let alpha = min(1, random.next() + 0.5 + Self.glow(age))
+                let alpha = min(1, random.next() + 0.5 + LoomDustEmitter.glow(age))
                 guard alpha > 0 else { continue }
                 let speck = CGRect(x: x + cos(angle) * travel - Self.speck / 2, y: y + sin(angle) * travel - Self.speck / 2, width: Self.speck, height: Self.speck)
                 if line.contains(speck) { c.fill(speck, ink.faded(alpha)) }
             }
         }
-    }
-
-    static func glow(_ age: Double) -> Double {
-        age < 0.25 ? 0 : age < 0.5 ? (age - 0.25) * 4 : 1 - (age - 0.5) * 4
     }
 }

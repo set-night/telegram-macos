@@ -525,10 +525,8 @@ final class Painter {
         var radii = radii
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
         if e.kind == .searchField, radii.isZero { radii = Radii(Double(bounds.height) / 2) }
-        if case let .record(r) = s.shadowStyle {
-            let radius = r["radius"]?.asDouble ?? 6
-            let ink = palette.ink(r["color"].flatMap { ColorRef($0) }, "black").faded(r["opacity"]?.asDouble ?? 0.18)
-            c.shadow(bounds, radii, dx: r["x"]?.asDouble ?? 0, dy: r["y"]?.asDouble ?? radius / 3, blur: radius, ink)
+        if let shadow = LoomDropShadow(s.shadowStyle) {
+            c.shadow(bounds, radii, dx: shadow.x, dy: shadow.y, blur: shadow.radius, palette.ink(shadow.color, "black").faded(shadow.opacity))
         } else if s.shadow > 0 {
             c.shadow(bounds, radii, dx: 0, dy: Double(s.shadow) / 3, blur: Double(s.shadow), Ink(0, 0, 0, 0.18))
         }

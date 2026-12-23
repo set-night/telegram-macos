@@ -264,23 +264,6 @@ public final class LoomSections {
         layoutPages()
     }
 
-    private static func spring(from: Any, to: Any, delegate: CAAnimationDelegate?) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: "position")
-        a.mass = 3
-        a.stiffness = 1000
-        a.damping = 500
-        a.initialVelocity = 0
-        a.duration = 0.5
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        a.fromValue = from
-        a.toValue = to
-        a.isRemovedOnCompletion = true
-        a.fillMode = .forwards
-        a.speed = Float(a.duration / settleDuration)
-        a.delegate = delegate
-        return a
-    }
-
     private func move(_ index: Int, completion: ((Bool) -> Void)? = nil) {
         guard let content = contents[index] else { return }
         let origin = pageFrame(index).origin
@@ -289,8 +272,10 @@ public final class LoomSections {
         content.layer?.removeAnimation(forKey: "position")
         content.setFrameOrigin(origin)
         guard from != origin, let layer = content.layer else { completion?(true); return }
-        let delegate = completion.map(LoomAnimationCompletion.init)
-        layer.add(LoomSections.spring(from: NSValue(point: from), to: NSValue(point: origin), delegate: delegate), forKey: "position")
+        let slide = SectionPages.settleCurve.animation(keyPath: "position", from: NSValue(point: from), to: NSValue(point: origin))
+        slide.fillMode = .forwards
+        slide.delegate = completion.map(LoomAnimationCompletion.init)
+        layer.add(slide, forKey: "position")
     }
 
     private func settle(to target: Int, animated: Bool) {
@@ -311,11 +296,11 @@ public final class LoomSections {
             guard let self, self.pages.generation == current else { return }
             self.finishSettle()
         }
-        CATransaction.begin()
-        if contents[target] == nil { CATransaction.setCompletionBlock { finish(true) } }
+        LoomLayerTransaction.begin()
+        if contents[target] == nil { LoomLayerTransaction.onCompletion { finish(true) } }
         for i in pages.order where i != target { move(i) }
         move(target, completion: finish)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func finishSettle() {
@@ -358,10 +343,7 @@ public final class LoomSections {
             attach(neighbor, parked: true)
             return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layoutPages()
-        CATransaction.commit()
+        LoomLayerTransaction.still { layoutPages() }
         onPosition?(pages.position(width: width), false)
     }
 }
