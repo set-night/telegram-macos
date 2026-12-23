@@ -34,6 +34,31 @@ struct Sample {
     }
 }
 
+struct BenchWindow {
+    private let window: NSWindow
+
+    static func prepare() { NSApplication.shared.setActivationPolicy(.accessory) }
+
+    init(size: NSSize) {
+        window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+    }
+
+    func host(_ view: LoomView) { window.contentView = view }
+
+    func show() { window.orderFrontRegardless() }
+
+    func close() { window.close() }
+}
+
+enum BenchCommit {
+    static func begin() { CATransaction.begin() }
+
+    static func commit() { CATransaction.commit() }
+
+    static func flush() { CATransaction.flush() }
+}
+
 enum Frames {
     static var count = 0
 }
