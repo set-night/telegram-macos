@@ -26,6 +26,12 @@ struct LoomSymbolStyle: Hashable {
 
     static func isAvailable(_ name: String) -> Bool { LoomSymbolAvailability.isAvailable(name) }
 
+    static func naturalSize(of name: String, value: Value, isSymbol: Bool, fontWeight: @autoclosure () -> String?, sizes: LoomSymbolSizes,
+                            available: () -> Bool, measure: (LoomSymbolSizes.Key) -> CGSize?) -> CGSize? {
+        guard let style = style(from: value, isSymbol: isSymbol), style.size > 0, available() else { return nil }
+        return sizes.size(.init(name: name, size: style.size, weight: style.weight ?? fontWeight() ?? "regular"), measure: measure)
+    }
+
     static func rasterSize(natural: CGSize, mode: String, hasSliceOrNine: Bool, scale: CGFloat) -> CGSize? {
         guard !mode.isEmpty, !hasSliceOrNine, scale > 0 else { return nil }
         return CGSize(width: ceil(natural.width * scale) / scale, height: ceil(natural.height * scale) / scale)
@@ -36,5 +42,32 @@ struct LoomSymbolStyle: Hashable {
         let f = shrinkOnly ? min(fit, 1) : fit
         let w = natural.width * f, h = natural.height * f
         return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
+    }
+}
+
+final class LoomSymbolSizes {
+    struct Key: Hashable {
+        let name: String
+        let size: CGFloat
+        let weight: String
+    }
+
+    static let shared = LoomSymbolSizes()
+    static let limit = 256
+
+    private let lock = NSLock()
+    private var known: [Key: CGSize] = [:]
+
+    func size(_ key: Key, measure: (Key) -> CGSize?) -> CGSize? {
+        lock.lock()
+        let kept = known[key]
+        lock.unlock()
+        if let kept { return kept }
+        guard let size = measure(key), size.width > 0, size.height > 0 else { return nil }
+        lock.lock()
+        if known.count >= Self.limit { known.removeAll() }
+        known[key] = size
+        lock.unlock()
+        return size
     }
 }
