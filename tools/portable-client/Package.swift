@@ -240,7 +240,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ClientAppTests",
-            dependencies: ["ClientApp", "ClientPlatform", "ImageDecodeIsolated", "LoomCore", "PlatformServices", "Postbox", "TelegramCore", "PortableFoundation"],
+            dependencies: ["ClientApp", "ClientPlatform", "ImageDecodeIsolated", "LoomCompiler", "LoomCore", "PlatformServices", "Postbox", "TelegramCore", "PortableFoundation"],
             path: "Sources/ClientAppTests",
             swiftSettings: portable
         ),
