@@ -230,41 +230,110 @@ final class ClientAppTests: XCTestCase {
         XCTAssertFalse(["lottie:menu", "lottie:duck_empty", "lottie:menu_add:still", "gif:sample:menu"].contains(where: Painter.takesColor))
     }
 
-    func testEditingAndReplyingStayVisibleWhenAChatIsOpenedAgain() throws {
+    private func wait(_ window: Screen, _ ready: () -> Bool) {
+        let end = Date().addingTimeInterval(30)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            client_main_queue_drain()
+            clock += 0.02
+            window.frame(Self.size, scale: 1, time: clock)
+        } while !ready() && Date() < end
+    }
+
+    private var clock = 0.0
+
+    private func opened() throws -> (ClientApp, Screen, ClientMain, [PeerId]) {
         let app = try sample(), window = try XCTUnwrap(app.window)
-        var time = 0.0
-        func wait(_ ready: () -> Bool) {
-            let end = Date().addingTimeInterval(30)
-            repeat {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-                client_main_queue_drain()
-                time += 0.02
-                window.frame(Self.size, scale: 1, time: time)
-            } while !ready() && Date() < end
-        }
         app.start()
-        wait { app.main?.chats?.ids.count == 6 }
-        let main = try XCTUnwrap(app.main), chats = try XCTUnwrap(main.chats).ids
+        wait(window) { app.main?.chats?.ids.count == 6 }
+        let main = try XCTUnwrap(app.main)
+        return (app, window, main, try XCTUnwrap(main.chats).ids)
+    }
+
+    private func choose(_ action: String, _ main: ClientMain, _ window: Screen) throws {
+        let peer = try XCTUnwrap(main.history?.peerId), id = MessageId(peerId: peer, namespace: Namespaces.Message.Cloud, id: 303)
+        wait(window) { main.history?.message(id) != nil }
+        let history = try XCTUnwrap(main.history)
+        main.history(history, menu: try XCTUnwrap(history.message(id)))
+        wait(window) { window.value("menu") != .null }
+        let index = try XCTUnwrap(window.value("menu").asList?.firstIndex { $0.fields?["title"]?.asString == main.labels.text(action) }, action)
+        _ = window.emitted?("menuPick", [.int(index)])
+        wait(window) { window.value("quote") != .null }
+    }
+
+    func testEditingAndReplyingStayVisibleWhenAChatIsOpenedAgain() throws {
+        let (app, window, main, chats) = try opened()
         for (action, title) in [("Message.Context.Edit", "Chat.Input.Accessory.EditMessage"), ("Message.Context.Reply1", nil)] as [(String, String?)] {
             main.open(chats[0])
-            let id = MessageId(peerId: chats[0], namespace: Namespaces.Message.Cloud, id: 303)
-            wait { main.history?.message(id) != nil }
-            let history = try XCTUnwrap(main.history), message = try XCTUnwrap(history.message(id))
-            main.history(history, menu: message)
-            wait { window.value("menu") != .null }
-            let items = window.value("menu").asList ?? []
-            let index = try XCTUnwrap(items.firstIndex { $0.fields?["title"]?.asString == main.labels.text(action) }, action)
-            _ = window.emitted?("menuPick", [.int(index)])
-            wait { window.value("quote") != .null }
+            try choose(action, main, window)
             let shown = window.value("quote")
             if let title { XCTAssertEqual(shown.fields?["title"]?.asString, main.labels.text(title)) }
             main.open(chats[1])
-            wait { window.value("quote") == .null }
+            wait(window) { window.value("quote") == .null }
             XCTAssertEqual(window.value("quote"), .null)
             main.open(chats[0])
-            wait { main.history?.message(id) != nil }
+            wait(window) { window.value("quote") != .null }
             XCTAssertEqual(window.value("quote"), shown)
         }
+        withExtendedLifetime(app) {}
+    }
+
+    private func preview(_ main: ClientMain, _ id: PeerId) -> String {
+        let rows = main.chats?.screen.value("rows").fields?["rest"]?.asList ?? []
+        let row = rows.first { $0.fields?["peerId"]?.asString == String(id.toInt64()) }
+        return row?.fields?["text"]?.asList?.compactMap { $0.fields?["text"]?.asString }.joined() ?? ""
+    }
+
+    func testUnsentTextIsKeptAndShownInTheList() throws {
+        let (app, window, main, chats) = try opened()
+        main.open(chats[0])
+        try choose("Message.Context.Reply1", main, window)
+        let quote = window.value("quote")
+        XCTAssertTrue(window.focus(on: "draft"))
+        window.type("I will bring\nthe maps")
+        main.open(chats[1])
+        wait(window) { preview(main, chats[0]).hasPrefix(main.labels.text("ChatList.Draft")) }
+        XCTAssertEqual(preview(main, chats[0]), main.labels.text("ChatList.Draft") + " I will bring the maps")
+        main.finish()
+
+        let again = try ClientMain(app, account: main.account)
+        again.open(chats[0])
+        wait(window) { window.value("quote") != .null }
+        XCTAssertEqual(window.value("draft").asString, "I will bring\nthe maps")
+        XCTAssertEqual(window.value("quote"), quote)
+        _ = again.handle("send", ["I will bring the maps"])
+        again.open(chats[1])
+        wait(window) { !preview(again, chats[0]).hasPrefix(again.labels.text("ChatList.Draft")) }
+        XCTAssertEqual(preview(again, chats[0]), "I will bring the maps")
+    }
+
+    func testADraftFromElsewhereFillsOnlyAnUntouchedField() throws {
+        let (app, window, main, chats) = try opened()
+        let elsewhere = ClientDrafts(main.account, engine: main.engine)
+        main.open(chats[0])
+        elsewhere.write(chats[0], ClientDraft(text: "from the phone"))
+        wait(window) { window.value("draft").asString == "from the phone" }
+        XCTAssertEqual(window.value("draft").asString, "from the phone")
+        XCTAssertTrue(window.focus(on: "draft"))
+        window.type("!")
+        elsewhere.write(chats[0], ClientDraft(text: "newer"))
+        wait(window) { !elsewhere.isWriting }
+        for _ in 0 ..< 5 { wait(window) { true } }
+        XCTAssertEqual(window.value("draft").asString, "from the phone!")
+        withExtendedLifetime(app) {}
+    }
+
+    func testEditingAMessageLeavesTheUnsentTextAlone() throws {
+        let (app, window, main, chats) = try opened()
+        main.open(chats[0])
+        wait(window) { window.focus(on: "draft") }
+        window.type("half")
+        try choose("Message.Context.Edit", main, window)
+        XCTAssertEqual(window.value("draft").asString, "The text comes from the real message database.")
+        _ = main.handle("quoteClosed", [])
+        wait(window) { window.value("quote") == .null }
+        XCTAssertEqual(window.value("draft").asString, "half")
+        withExtendedLifetime(app) {}
     }
 
     func testWarningSurvivesWithoutErrorOutput() {

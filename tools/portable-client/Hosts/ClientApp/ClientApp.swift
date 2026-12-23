@@ -105,6 +105,7 @@ final class ClientApp {
 
     func run() throws -> Bool {
         guard let window else { return false }
+        defer { main?.finish() }
         return try Desktop.run(window, settings("client.window"))
     }
 
