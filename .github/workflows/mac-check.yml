@@ -1,0 +1,115 @@
+name: Lockdown caption and particle checks
+on:
+  push:
+    branches: ['ci/lockdown-intel-6f29e70']
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: Verify Xcode and restore the exact isolated particle test inputs
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test -d "$DEVELOPER_DIR"
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+          swift --version | grep -F 'Swift version 6.2.4' || echo "::warning::Record the actual compiler version for this Xcode build"
+          test "$(git rev-parse HEAD^)" = d68fd619cadfc209c4c5faf2dccdf03257fe143f
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/mac-check.yml
+          test "$(git rev-parse HEAD:packages/Loom)" = 38a246add08f1fa8792afd3b32c47bccfdc90476
+          git ls-tree HEAD packages/{BoundedInflate,PlatformIsolation,PlatformMac,PlatformServices,Strings,LoomTelegram,LoomAppKit}
+          previous=3b61cf56557a2160e5970203b237fe5340559d88
+          git fetch --depth=1 --no-tags origin "$previous"
+          test "$(git rev-parse "$previous:packages/LockdownMode")" = f0f155819d6585d528f42eac6a8411e2b963cacd
+          test "$(git rev-parse "$previous:packages/LockdownHarness")" = 88aeed208c8c48d1f265491e72a2152cb203aca3
+          test "$(git rev-parse "$previous:packages/LoomCI")" = 0715391c387f8b22d1193736e71b7d52d9c661f7
+          git restore --source="$previous" --worktree -- packages/LockdownHarness packages/LoomCI
+          harness=packages/LockdownHarness
+          verified=0
+          for file in "$harness"/Sources/LockdownDialogs/*.swift "$harness"/Sources/LockdownDialogs/Resources/LockdownWarning.tgs "$harness"/Sources/LockdownParticles/*.swift "$harness"/Tests/LockdownParticlesTests/*.swift "$harness"/Tests/LockdownDialogsTests/*.swift; do
+            case "$file" in */AlertsTestTheme.swift) continue;; esac
+            path=packages/LockdownMode/${file#packages/LockdownHarness/}
+            test "$(git hash-object "$file")" = "$(git rev-parse "$previous:$path")"
+            git ls-tree "$previous" "$path"
+            verified=$((verified+1))
+          done
+          test "$verified" = 9
+          test "$(git rev-parse "$previous:packages/LockdownHarness/Sources/FoundationUtils")" = "$(git rev-parse HEAD:packages/FoundationUtils/Sources/FoundationUtils)"
+          cmp "$harness/Sources/InAppSettings/Shortcuts.swift" packages/InAppSettings/Sources/InAppSettings/Shortcuts.swift
+          cp -R packages/LoomAppKit/Sources/LoomAppKit/. "$harness/Sources/LoomAppKit/"
+          diff -qr packages/LoomAppKit/Sources/LoomAppKit "$harness/Sources/LoomAppKit"
+          sed -i '' 's@path: "../Loom"@path: "../LoomCI"@' packages/{PlatformMac,LoomTelegram}/Package.swift
+          sed -i '' 's/\.macOS(\.v10_13)/.macOS(.v12)/' packages/{LoomCI,LockdownHarness,PlatformMac,PlatformIsolation,PlatformServices,BoundedInflate,LoomTelegram,Strings}/Package.swift
+          echo "Only the isolated harness. Theme and InputDataUI stand-ins. No Telegram app, private Telegram iOS or Loom metal shader assets."
+          cat > "$harness/Tests/LockdownDialogsTests/CaptionRasterTests.swift" <<'SWIFT'
+          import Colors
+          import CoreGraphics
+          import Foundation
+          import LoomCore
+          import LoomUI
+          import Metal
+          import PlatformServices
+          import XCTest
+
+          final class CaptionRasterTests: XCTestCase {
+              func testCaptionPixelsBeforeMetalUpload() throws {
+                  print("Default Metal device", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")
+                  AlertsTestTheme.installIfNeeded()
+                  let label = LoomCoreTextBackend.Label("Slide to confirm", font: LoomFont.systemFont(ofSize: 14, weight: .medium), color: PlatformColor(red: 0.9, green: 0.4, blue: 0.1, alpha: 0.8).cgColor)
+                  let bounds = CGRect(x: 0, y: 0, width: 125.3, height: 20.2)
+                  for scale in [1, 2] as [CGFloat] {
+                      let width = Int(ceil(bounds.width * scale)), height = Int(ceil(bounds.height * scale))
+                      let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                      context.scaleBy(x: scale, y: scale)
+                      label.draw(in: bounds, context: context)
+                      let original = [UInt8](try XCTUnwrap(context.makeImage()?.dataProvider?.data) as Data)
+                      let image = try XCTUnwrap(LoomRaster.image(in: bounds, scale: scale, flipped: false, draw: { label.draw(in: bounds, context: $0) }))
+                      let updated = [UInt8](try XCTUnwrap(image.dataProvider?.data) as Data)
+                      guard image.width == width, image.height == height, image.bytesPerRow >= width * 4,
+                            updated.count >= image.bytesPerRow * height, original.count >= width * height * 4 else {
+                          XCTFail("Unexpected bitmap dimensions or stride")
+                          return
+                      }
+                      XCTAssertGreaterThan(original.max() ?? 0, 0)
+                      var worst = 0
+                      for y in 0..<height {
+                          for x in 0..<width {
+                              for (rgba, bgra) in [(0, 2), (1, 1), (2, 0), (3, 3)] {
+                                  let a = Int(original[(y * width + x) * 4 + rgba])
+                                  let b = Int(updated[y * image.bytesPerRow + x * 4 + bgra])
+                                  worst = max(worst, abs(a - b))
+                              }
+                          }
+                      }
+                      print("Caption scale", scale, "size", width, height, "stride", image.bytesPerRow, "maximum channel delta", worst)
+                      XCTAssertLessThanOrEqual(worst, 1)
+                  }
+              }
+          }
+          SWIFT
+      - name: Run particle rules, session, no-drawing fallback and native CPU raster comparison
+        id: portable
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path packages/LockdownHarness --scratch-path "$RUNNER_TEMP/spm" --jobs 3 --filter 'ConfirmationParticlesTests|LockdownConfirmationSessionTests|ConfirmationWithoutParticlesTests|CaptionRasterTests' 2>&1 | tee "$RUNNER_TEMP/lockdown.log"
+          grep -F "Test Suite 'CaptionRasterTests' passed" "$RUNNER_TEMP/lockdown.log"
+          grep -F 'Executed 11 tests, with 0 failures' "$RUNNER_TEMP/lockdown.log"
+      - name: Report Metal results separately including any skips
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path packages/LockdownHarness --scratch-path "$RUNNER_TEMP/spm" --skip-build --filter 'ConfirmationParticleRenderingTests' 2>&1 | tee "$RUNNER_TEMP/metal.log"
+          grep -F 'Executed 2 tests' "$RUNNER_TEMP/metal.log"
+          if grep -Ei 'skipped|Metal is unavailable' "$RUNNER_TEMP/metal.log"; then
+            echo '::notice::One or more GPU checks skipped. No GPU parity conclusion.'
+          fi
