@@ -232,3 +232,53 @@ public extension NSAppearance {
 extension CGColor {
     package var native: NSColor { NSColor(cgColor: self) ?? .clear }
 }
+
+extension LoomFont {
+    package var hasItalicDescriptor: Bool { native.fontDescriptor.symbolicTraits.contains(.italic) }
+}
+
+extension CGColorSpace {
+    package static var loomGenericRGB: CGColorSpace? { NSColorSpace.genericRGB.cgColorSpace }
+}
+
+extension CGColor {
+    package func loomBrightness(_ change: (CGFloat) -> CGFloat) -> CGColor? {
+        guard let color = NSColor(cgColor: self)?.usingColorSpace(.deviceRGB) else { return nil }
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        return NSColor(hue: hue, saturation: saturation, brightness: change(brightness), alpha: alpha).cgColor
+    }
+}
+
+package enum LoomSystemColor {
+    case blue, teal, orange, yellow
+
+    private var native: NSColor {
+        switch self {
+        case .blue: return .systemBlue
+        case .teal: return .systemTeal
+        case .orange: return .systemOrange
+        case .yellow: return .systemYellow
+        }
+    }
+
+    package static func resolved(_ named: [String: LoomSystemColor], dark: Bool) -> [String: CGColor] {
+        var resolved: [String: CGColor] = [:]
+        func resolve() {
+            for (name, color) in named { resolved[name] = (color.native.usingColorSpace(.sRGB) ?? color.native).cgColor }
+        }
+        guard #available(macOS 10.14, *), let appearance = NSAppearance.loom(dark: dark) else {
+            resolve()
+            return resolved
+        }
+        if #available(macOS 11.0, *) {
+            appearance.performAsCurrentDrawingAppearance(resolve)
+        } else {
+            let saved = NSAppearance.current
+            NSAppearance.current = appearance
+            resolve()
+            NSAppearance.current = saved
+        }
+        return resolved
+    }
+}

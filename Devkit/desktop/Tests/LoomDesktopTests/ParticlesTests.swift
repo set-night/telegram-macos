@@ -173,6 +173,22 @@ final class ParticlesTests: XCTestCase {
         XCTAssertEqual(try step(screen, 5.2).sparks.count, 2)
     }
 
+    func testOnlyAParticlesViewAsksForSpriteKit() throws {
+        let screen = try open(source: """
+        VStack(spacing: 0) {
+            Rect().frame(width: 100, height: 50).particles(engine: "spritekit", birthRate: 10, lifetime: 1, velocity: 0).id("modifier")
+            Particles(engine: "spritekit", birthRate: 10, lifetime: 1, velocity: 0).frame(width: 100, height: 50).id("node")
+        }
+        """)
+        func sparks(_ id: String, at y: CGFloat) throws -> Int {
+            let element = try XCTUnwrap(screen.hit(CGPoint(x: 50, y: y)) { $0.style.id == id }).element, particles = Particles()
+            _ = try particles.update(element, Palette(file: nil, name: "Day"), 0, in: size)
+            return particles.sparks.count
+        }
+        XCTAssertEqual(try sparks("modifier", at: 25), 1)
+        XCTAssertEqual(try sparks("node", at: 75), 0)
+    }
+
     func testTheLiveParticleCountIsBounded() throws {
         let sparks = try step(try open("birthRate: 100000, lifetime: 10"), 20).sparks
         XCTAssertGreaterThan(sparks.count, 0)
