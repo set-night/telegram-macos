@@ -22,6 +22,7 @@ final class Painter {
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
     private var window = CGRect.zero
     var hovered: Element?
+    var focusRing: (() -> KeyboardFocus.Ring?)?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
     var presses = PressScales()
@@ -88,6 +89,9 @@ final class Painter {
             particleOverlays = particleOverlays.filter { $0.value.turn == turn }
         }
         glass.end()
+        if let ring = focusRing?() {
+            canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
+        }
         if let menu { paint(menu, on: canvas) }
         return wake
     }
