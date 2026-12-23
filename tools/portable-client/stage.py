@@ -271,7 +271,7 @@ def build_app(base, cache):
     loom = loom_source(cache)
     desktop = loom / "Devkit/desktop"
     for name in LOOM_TARGETS:
-        copy(loom / "Sources" / name, base / "Sources" / name)
+        copy(PACKAGES / "Loom/Sources" / name, base / "Sources" / name)
     copy(desktop / "Sources/CLoomHost", base / "Sources/CLoomHost")
     for name in ("gpui", "media"):
         copy(loom / "Devkit" / name, base / "host" / name)
