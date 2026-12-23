@@ -85,7 +85,7 @@ struct Canvas {
         return (shared, out)
     }
 
-    private func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
+    func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
         let area = t.area(rect), scale = t.magnitude, radii = radii.isZero ? radii : radii.map { $0 * scale }
         guard let clip, !clip.radii.isZero else { return (area, radii) }
         let (shared, corners) = rounded(area.rect, radii)
