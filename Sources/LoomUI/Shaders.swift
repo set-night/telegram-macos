@@ -21,18 +21,12 @@ public final class LoomShaders {
 
     let device: MTLDevice?
     let queue: MTLCommandQueue?
-    private var libraries: [MTLLibrary] = []
     private var loaded: Set<String> = []
     private var vertex: MTLFunction?
-    private var pipelines: [String: MTLRenderPipelineState] = [:]
-    private var missing: Set<String> = []
-    private var documentLibraries: [Int: MTLLibrary] = [:] {
-        didSet { if documentLibraries.count > LoomShaders.maxDocumentLibraries { evict() } }
-    }
-    private var libraryOrder: [Int] = []
-    static let maxDocumentLibraries = 16
-    private var compiling: [Int: [() -> Void]] = [:]
-    private(set) var failures: [Int: String] = [:]
+    private lazy var instanceVertex: MTLFunction? = programs.function("loom_instance_vertex")
+    private lazy var programs = LoomShaderPrograms<MTLLibrary, MTLFunction, MTLRenderPipelineState>(
+        hidden: LoomShaders.internalFunctions, find: { $0.makeFunction(name: $1) }, build: { [unowned self] in self.makePipeline($0, instanced: $1) })
+    var failures: [Int: String] { programs.failures }
     var tripped: Set<String> = []
     private(set) lazy var placeholder: MTLTexture? = {
         guard let device = device else { return nil }
@@ -60,7 +54,7 @@ public final class LoomShaders {
         device = MTLCreateSystemDefaultDevice()
         queue = device?.makeCommandQueue()
         if let bundle = LoomShaders.builtinBundle() { load(bundle) }
-        vertex = libraries.lazy.compactMap { $0.makeFunction(name: "loom_shader_vertex") }.first
+        vertex = programs.function("loom_shader_vertex")
         for b in LoomShaders.pendingBundles { load(b) }
         LoomShaders.pendingBundles = []
     }
@@ -76,10 +70,7 @@ public final class LoomShaders {
     private func load(_ bundle: Bundle) {
         guard let device = device, !loaded.contains(bundle.bundlePath) else { return }
         loaded.insert(bundle.bundlePath)
-        if let library = try? device.makeDefaultLibrary(bundle: bundle) {
-            libraries.insert(library, at: 0)
-            missing.removeAll()
-        }
+        if let library = try? device.makeDefaultLibrary(bundle: bundle) { programs.add(library) }
     }
 
     static func builtinBundle() -> Bundle? {
@@ -99,55 +90,20 @@ public final class LoomShaders {
     }
 
     static func library(for meta: LoomRecord, shaders: [LoomShaderInfo], ready: @escaping () -> Void) -> Int? {
-        guard allowsDocumentPrograms else { return nil }
-        let s = shared
-        guard let device = s.device else { return nil }
+        guard allowsDocumentPrograms, let device = shared.device else { return nil }
         let program = LoomShaderCode.program(shaders)
-        var h = Hasher()
-        h.combine(program)
-        let key = h.finalize()
-        if s.documentLibraries[key] != nil {
-            s.libraryOrder.removeAll { $0 == key }
-            s.libraryOrder.append(key)
-            return key
-        }
-        if s.failures[key] != nil { return key }
-        s.libraryOrder.append(key)
-        if s.compiling[key] != nil {
-            s.compiling[key]?.append(ready)
-            return key
-        }
-        if let encoded = meta["shaderLibrary"]?.text, let data = Data(base64Encoded: encoded) {
+        return shared.programs.document(program, embedded: {
+            guard let encoded = meta["shaderLibrary"]?.text, let data = Data(base64Encoded: encoded) else { return nil }
             var dispatch = DispatchData.empty
             dispatch.append(Array(data), count: data.count)
-            if let library = try? device.makeLibrary(data: dispatch as __DispatchData) {
-                s.documentLibraries[key] = library
-                return key
+            return try? device.makeLibrary(data: dispatch as __DispatchData)
+        }, compile: { finish in
+            let options = MTLCompileOptions()
+            options.fastMathEnabled = true
+            device.makeLibrary(source: program, options: options) { library, error in
+                DispatchQueue.main.async { finish(library, error?.localizedDescription) }
             }
-        }
-        s.compiling[key] = [ready]
-        let options = MTLCompileOptions()
-        options.fastMathEnabled = true
-        device.makeLibrary(source: program, options: options) { library, error in
-            DispatchQueue.main.async {
-                let s = LoomShaders.shared
-                if let library { s.documentLibraries[key] = library } else { s.failures[key] = error?.localizedDescription ?? "compile failed" }
-                let waiting = s.compiling.removeValue(forKey: key) ?? []
-                if library != nil { waiting.forEach { $0() } }
-            }
-        }
-        return key
-    }
-
-    private func evict() {
-        while documentLibraries.count > LoomShaders.maxDocumentLibraries, let oldest = libraryOrder.first {
-            libraryOrder.removeFirst()
-            guard documentLibraries[oldest] != nil else { continue }
-            documentLibraries[oldest] = nil
-            let prefix = "\(oldest):"
-            pipelines = pipelines.filter { !$0.key.hasPrefix(prefix) }
-            missing = missing.filter { !$0.hasPrefix(prefix) }
-        }
+        }, ready: ready)
     }
 
     public static func compileError(_ document: Document, file: String = "screen.loom") -> (message: String, line: Int, column: Int)? {
@@ -163,13 +119,7 @@ public final class LoomShaders {
         }
     }
 
-    private lazy var instanceVertex: MTLFunction? = libraries.lazy.compactMap { $0.makeFunction(name: "loom_instance_vertex") }.first
-
-    package static func materialFunction(_ name: String, library key: Int?) -> MTLFunction? {
-        let s = shared
-        if let key, let own = s.documentLibraries[key]?.makeFunction(name: name) { return own }
-        return s.libraries.lazy.compactMap { $0.makeFunction(name: name) }.first
-    }
+    package static func materialFunction(_ name: String, library key: Int?) -> MTLFunction? { shared.programs.function(name, library: key) }
 
     package static func pack(_ values: [Value], theme: LoomTheme) -> [Float] {
         LoomShaderState.pack(values, theme: theme)
@@ -179,30 +129,25 @@ public final class LoomShaders {
 
     package static var placeholderSampler: MTLSamplerState? { shared.defaultSampler }
 
-    func instancePipeline(_ name: String, library key: Int? = nil) -> MTLRenderPipelineState? {
-        let cacheKey = (key.map { "\($0):" } ?? "") + "instance:" + name
-        if let p = pipelines[cacheKey] { return p }
-        guard !missing.contains(cacheKey), let device, let vertex = instanceVertex else { return nil }
-        if let key, documentLibraries[key] == nil { return nil }
-        let own = key.flatMap { documentLibraries[$0]?.makeFunction(name: name) }
-        if key != nil && own == nil { return instancePipeline(name, library: nil) }
-        let fragment = own ?? libraries.lazy.compactMap { $0.makeFunction(name: name) ?? $0.makeFunction(name: "loom_" + name) }.first
+    func instancePipeline(_ name: String, library key: Int? = nil) -> MTLRenderPipelineState? { programs.pipeline(name, library: key, instanced: true) }
+
+    func pipeline(_ name: String, library key: Int? = nil) -> MTLRenderPipelineState? { programs.pipeline(name, library: key) }
+
+    private func makePipeline(_ fragment: MTLFunction, instanced: Bool) -> MTLRenderPipelineState? {
+        guard let device, let vertex = instanced ? instanceVertex : vertex else { return nil }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = vertex
         d.fragmentFunction = fragment
         let color = d.colorAttachments[0]
         color?.pixelFormat = .bgra8Unorm
-        color?.isBlendingEnabled = true
-        color?.sourceRGBBlendFactor = .one
-        color?.sourceAlphaBlendFactor = .one
-        color?.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        color?.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        guard fragment != nil, let p = try? device.makeRenderPipelineState(descriptor: d) else {
-            missing.insert(cacheKey)
-            return nil
+        if instanced {
+            color?.isBlendingEnabled = true
+            color?.sourceRGBBlendFactor = .one
+            color?.sourceAlphaBlendFactor = .one
+            color?.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            color?.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         }
-        pipelines[cacheKey] = p
-        return p
+        return try? device.makeRenderPipelineState(descriptor: d)
     }
 
     private(set) lazy var glassWave: LoomGlassWavePipelines? = {
@@ -222,26 +167,6 @@ public final class LoomShaders {
         d.fragmentFunction = fragment
         d.colorAttachments[0].pixelFormat = .bgra8Unorm
         return try? device.makeRenderPipelineState(descriptor: d)
-    }
-
-    func pipeline(_ name: String, library key: Int? = nil) -> MTLRenderPipelineState? {
-        let cacheKey = key.map { "\($0):\(name)" } ?? name
-        if let p = pipelines[cacheKey] { return p }
-        guard !missing.contains(cacheKey), !LoomShaders.internalFunctions.contains(name), let device = device, let vertex = vertex else { return nil }
-        if key != nil, documentLibraries[key!] == nil { return nil }
-        let own = key.flatMap { documentLibraries[$0]?.makeFunction(name: name) }
-        if key != nil && own == nil { return pipeline(name, library: nil) }
-        let fragment = own ?? libraries.lazy.compactMap { $0.makeFunction(name: name) ?? $0.makeFunction(name: "loom_" + name) }.first
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = vertex
-        d.fragmentFunction = fragment
-        d.colorAttachments[0].pixelFormat = .bgra8Unorm
-        guard fragment != nil, let p = try? device.makeRenderPipelineState(descriptor: d) else {
-            missing.insert(cacheKey)
-            return nil
-        }
-        pipelines[cacheKey] = p
-        return p
     }
 
     func makeTexture(width: Int, height: Int, renderTarget: Bool = false) -> MTLTexture? {
