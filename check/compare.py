@@ -11,12 +11,12 @@ SOURCES = PACKAGE / "Sources/PlatformWindows"
 TESTS = PACKAGE / "Tests/PlatformWindowsTests"
 PATCHES = {
     "1441": ("WindowsAppearance", "844afab687cc053f716600c360ffc3b7fee0a6de"),
-    "1802": ("WindowsApplication", "bd735d35d70a3b98bbd49b8464ed3ef3c866f3b0"),
+    "1802": ("WindowsApplication", "2d6190979dba815841cf7277fbf6af8415f5fc08"),
 }
 TEST_BLOBS = {
     "WindowsAppearanceTests": "c66e043dd0b9f2642ee985dc46b529c6aabaf9bf",
-    "WindowsApplicationTests": "0bc4251c4dc027d219b4d13fab54f343318cc5ff",
-    "WindowsWindowWatchTests": "90abccee2863c17605661a2c4b07d7418599acd6",
+    "WindowsApplicationTests": "45aece08746d498e19e3881e0a8d9a5849c56a63",
+    "WindowsWindowWatchTests": "7894f7dee913b0ef59388f8c9956cb7f552034a8",
 }
 APPEARANCE = "WindowsAppearanceTests.testOverlappingRefreshKeepsTheLatestSettings"
 OUTER = "WindowsApplicationTests.testClosingOuterModalLeavesTheNextEventQueued"
@@ -46,20 +46,20 @@ def blob(path):
 def prepare():
     for name, digest in {
         "1441.patch": "fd44613d268fc2f22b476dc483db049a0d9542c48dc64525d16dc9f4213598a8",
-        "1802.patch": "71d0a2b85bd25f2f22d065434e5ee0503dd5586118a9ae3d63715035f312ed0e",
-        "hwnd-only.diff": "246d8d5a014b24ed7dcf504412c920ae34d76d9aeb48950c2068016646e8f3c0",
+        "1802.patch": "36d363dc4e932995c8db7d3f80de2898fdda4f42f0d92d5be47b4d6816b5440c",
+        "hwnd-only.diff": "13184ac4abdafe98bce322e2639dd1b60fc4531a95925c5728d5435419ac2d18",
     }.items():
         require(hashlib.sha256((HERE / name).read_bytes()).hexdigest() == digest, name)
     for issue, (name, _) in PATCHES.items():
         git("apply", "--include=" + (TESTS / (name + "Tests.swift")).as_posix(), HERE / (issue + ".patch"))
-    require(blob(TESTS / "WindowsApplicationTests.swift") == "01526e4e5102be5ff678f23b89ffd984d7949956", "Application tests")
+    require(blob(TESTS / "WindowsApplicationTests.swift") == "172a59375c66b169df63cc66ce37d2c788fdf9ff", "Application tests")
     git("apply", HERE / "hwnd-only.diff")
     names = set()
     for suite, oid in TEST_BLOBS.items():
         path = TESTS / (suite + ".swift")
         require(blob(path) == oid, suite)
         names.update(suite + "." + n for n in re.findall(r"func (test\w+)\(", path.read_text(encoding="utf-8")))
-    require(len(names) == 32 and NATIVE in names, "Incomplete Windows test inventory")
+    require(len(names) == 40 and NATIVE in names, "Incomplete Windows test inventory")
     manifest = PACKAGE / "Package.swift"
     text = manifest.read_text(encoding="utf-8").replace("swift-tools-version:5.5", "swift-tools-version:5.6")
     template = Path("tools/test-linux-parsers").read_text(encoding="utf-8").split('FILTER = """', 1)[1].split('"""', 1)[0]
@@ -110,7 +110,7 @@ def validate(log, code, names, fixes):
                 failures.append(tuple(int(x) if re.fullmatch(r"-?\d+", x) else x for x in match.groups()))
     require(active is None and seen == names and NATIVE in seen, f"Missing tests {names - seen}")
     total = sum(map(len, expected.values()))
-    totals = re.findall(r"Executed 32 tests?, with (\d+) failures? \((\d+) unexpected\)", log)
+    totals = re.findall(r"Executed 40 tests?, with (\d+) failures? \((\d+) unexpected\)", log)
     require(totals and set(totals) == {(str(total), "0")}, "Unexpected XCTest summary")
     return len(expected)
 
@@ -131,7 +131,7 @@ def run(names, fixes):
     print(log, flush=True)
     count = validate(log, child.returncode, names, fixes)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-        print(f"- {label} verified all 32 tests including HWND, {count} expected failing cases.", file=summary)
+        print(f"- {label} verified all 40 tests including HWND, {count} expected failing cases.", file=summary)
 
 
 def main():

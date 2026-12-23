@@ -1,25 +1,27 @@
+diff --git a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
+index 172a59375c66b169df63cc66ce37d2c788fdf9ff..45aece08746d498e19e3881e0a8d9a5849c56a63 100644
 --- a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
 +++ b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
-@@ -2,11 +2,14 @@
+@@ -2,11 +2,14 @@ import Foundation
  import PlatformServices
  @testable import PlatformWindows
  import XCTest
 +#if os(Windows)
 +import WinSDK
 +#endif
- 
+
  final class WindowsApplicationTests: XCTestCase {
      private final class Window: PlatformNamedWindow {
          let name = "chat"
--        let watch = WindowsWindowWatch(.init(foreground: true, shown: true))
-+        var watch = WindowsWindowWatch(.init(foreground: true, shown: true))
-     }
-     private final class StatusItem: PlatformStatusItem {
-         func remove() {}
-@@ -132,6 +135,38 @@
+-        let watch: WindowsWindowWatch
++        var watch: WindowsWindowWatch
+         var isEnabled = true
+         weak var host: Host?
+
+@@ -158,6 +161,38 @@ final class WindowsApplicationTests: XCTestCase {
          WindowsApplication(host: host, center: NotificationCenter()).run()
      }
- 
+
 +    #if os(Windows)
 +    func testNativeClosingOuterModalLeavesTheNextEventQueued() throws {
 +        let name = Array("STATIC".utf16) + [0]

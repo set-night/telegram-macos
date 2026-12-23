@@ -1,8 +1,8 @@
 diff --git a/packages/PlatformServices/Sources/PlatformWindows/WindowsApplication.swift b/packages/PlatformServices/Sources/PlatformWindows/WindowsApplication.swift
-index 5a1c6bf11bbfa953fceb59705526a1a69e7890e5..bd735d35d70a3b98bbd49b8464ed3ef3c866f3b0 100644
+index 07ff55f84837507ea8df6319450fe4b580e508ac..2d6190979dba815841cf7277fbf6af8415f5fc08 100644
 --- a/packages/PlatformServices/Sources/PlatformWindows/WindowsApplication.swift
 +++ b/packages/PlatformServices/Sources/PlatformWindows/WindowsApplication.swift
-@@ -39,7 +39,7 @@ public final class WindowsApplication: PlatformApplication {
+@@ -42,7 +42,7 @@ public final class WindowsApplication: PlatformApplication {
      private let host: WindowsApplicationHost
      private let center: NotificationCenter
      private var terminating = false
@@ -11,44 +11,65 @@ index 5a1c6bf11bbfa953fceb59705526a1a69e7890e5..bd735d35d70a3b98bbd49b8464ed3ef3
      private var attentionRequests = 0
      public private(set) var isRunning = false
      public private(set) var isActive = false
-@@ -114,20 +114,19 @@ public final class WindowsApplication: PlatformApplication {
- 
+@@ -117,8 +117,11 @@ public final class WindowsApplication: PlatformApplication {
+
      @discardableResult public func runModal(for window: AnyObject) -> Int {
          guard isRunning, !terminating, host.windows.contains(where: { $0 === window }) else { return -1 }
 -        let index = modalResults.count
 -        modalResults.append(nil)
--        defer { modalResults.removeLast() }
--        while !terminating, modalResults[index] == nil {
 +        var result: Int?
 +        func finish(_ code: Int) { if result == nil { result = code } }
 +        let previous = finishModal
 +        finishModal = finish
-+        let closing = observeWindow(window, [.close]) { _ in finish(-1001) }
-+        defer { closing.cancel(); finishModal = previous }
-+        while !terminating, result == nil {
-             guard host.dispatchModalEvent(for: window), host.windows.contains(where: { $0 === window }) else { break }
++        let closing = host.observeWindow(window, events: [.close]) { _ in finish(-1001) }
+         let wasDisabled = host.setEnabled(true, for: window)
+         host.focus(window)
+         var disabled: [AnyObject] = []
+@@ -127,19 +130,20 @@ public final class WindowsApplication: PlatformApplication {
+             let state = host.windowState(window)
+             if state.isOrderedIn { wasInFront = state.isKey }
          }
--        return modalResults[index] ?? -1001
--    }
--
+-        while !terminating, modalResults[index] == nil, host.windows.contains(where: { $0 === window }) {
++        while !terminating, result == nil, host.windows.contains(where: { $0 === window }) {
+             disabled += host.windows.filter { $0 !== window && host.setEnabled(false, for: $0) }
+             if let key = keyWindow, key !== window { host.focus(window) }
+-            guard host.dispatchModalEvent(for: window) else { break }
++            guard !terminating, result == nil, host.dispatchModalEvent(for: window) else { break }
+         }
+         observation.cancel()
+-        let result = modalResults.removeLast() ?? -1001
++        closing.cancel()
++        finishModal = previous
+         disabled.forEach { host.setEnabled(true, for: $0) }
+         if wasDisabled { host.setEnabled(false, for: window) }
+         let state = host.windowState(window)
+         let lostFocus = wasInFront && !state.isOrderedIn && keyWindow == nil
+         if !terminating, state.isKey || lostFocus { returnFocus(to: disabled) }
+-        return result
++        return result ?? -1001
+     }
+
+     private func returnFocus(to windows: [AnyObject]) {
+@@ -150,10 +154,7 @@ public final class WindowsApplication: PlatformApplication {
+         if let window = host.lastUsed(of: visible) { host.focus(window) }
+     }
+
 -    public func stopModal(code: Int?) {
 -        guard let index = modalResults.indices.last, modalResults[index] == nil else { return }
 -        modalResults[index] = code ?? -1000
-+        return result ?? -1001
-     }
- 
+-    }
 +    public func stopModal(code: Int?) { if !terminating { finishModal?(code ?? -1000) } }
+
      public func abortModal() { stopModal(code: -1001) }
- 
-     public var isVisible: Bool {
+
 diff --git a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
-index 4c2b9f3f9a0ca736a0312a60f5a5b7b0f5f37e14..01526e4e5102be5ff678f23b89ffd984d7949956 100644
+index b31010d18d33c485f3b47c88e3b0a3d1ba261c68..172a59375c66b169df63cc66ce37d2c788fdf9ff 100644
 --- a/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
 +++ b/packages/PlatformServices/Tests/PlatformWindowsTests/WindowsApplicationTests.swift
-@@ -132,6 +132,41 @@ final class WindowsApplicationTests: XCTestCase {
+@@ -158,6 +158,41 @@ final class WindowsApplicationTests: XCTestCase {
          WindowsApplication(host: host, center: NotificationCenter()).run()
      }
- 
+
 +    func testClosingOuterModalLeavesTheNextEventQueued() {
 +        let host = Host(), outer = Window(), inner = Window()
 +        host.windows = [outer, inner]
@@ -87,7 +108,7 @@ index 4c2b9f3f9a0ca736a0312a60f5a5b7b0f5f37e14..01526e4e5102be5ff678f23b89ffd984
      func testClosedWindowAndEndedLoopFinishUnansweredModal() {
          let host = Host(), outer = Window(), inner = Window()
          host.windows = [outer, inner]
-@@ -154,7 +189,7 @@ final class WindowsApplicationTests: XCTestCase {
+@@ -298,7 +333,7 @@ final class WindowsApplicationTests: XCTestCase {
              host.windows = [outer, inner]
              host.loop = { host, app in
                  host.events = [{

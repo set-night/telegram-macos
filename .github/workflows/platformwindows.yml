@@ -43,7 +43,7 @@ jobs:
         timeout-minutes: 4
         run: |
           set -euo pipefail
-          base=f5dd0cf6fd07926f9360150c1e4d8e489cb85051
+          base=f5c3092887fc5f36337e3c8fe0d7493bfe8f0f71
           git init -q job
           git -C job config gc.auto 0
           git -C job config core.autocrlf false
@@ -54,17 +54,14 @@ jobs:
           git -C src config gc.auto 0
           cd src
           git config core.autocrlf false
-          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
-          git config remote.origin.promisor true
-          git config remote.origin.partialclonefilter blob:none
-          git fetch --filter=blob:none --no-tags --no-recurse-submodules --depth=1 origin "$base"
+          git fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/TelegramMessenger/telegram-macos.git "$base"
           test "$(git rev-parse FETCH_HEAD)" = "$base"
-          test "$(git rev-parse "$base:packages/PlatformServices")" = 7114a82b8c1061f7d2f3a848fb5ba53640b2b96f
+          test "$(git rev-parse "$base:packages/PlatformServices")" = 9e064731e354d836301af3e6bdfb7125b55b8a42
           git checkout -q "$base" -- tools/test-linux-parsers packages/PlatformServices/Package.swift \
             packages/PlatformServices/Sources/{PlatformServices,PlatformWindows} \
             packages/PlatformServices/Tests/PlatformWindowsTests/Windows{Appearance,Application,WindowWatch}Tests.swift
           git diff --exit-code --quiet
-      - name: Check all 32 cases on the base, each fix alone and both together
+      - name: Check all 40 cases on the base, each fix alone and both together
         working-directory: src
         shell: pwsh
         run: python -I -B -X utf8 ../job/check/compare.py
