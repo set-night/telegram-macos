@@ -413,148 +413,30 @@ final class LoomShaderStillLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomShaderFrames {
-    static let limit = 3
-    private(set) var surfaces: [(surface: IOSurface, texture: MTLTexture)] = []
-    private var shown: Int?
-    private var width = 0
-    private var height = 0
-    private var space: CGColorSpace?
+struct LoomShaderFrame: LoomShaderSurface {
+    typealias Space = CGColorSpace
 
-    static func roomy(_ pixels: Int) -> Int {
-        (pixels + max(32, pixels / 4) + 15) / 16 * 16
-    }
+    let surface: IOSurface
+    let texture: MTLTexture
 
-    func next(width: Int, height: Int, space: CGColorSpace, resizable: Bool = false) -> (index: Int, surface: IOSurface, texture: MTLTexture)? {
-        let fits = resizable && width <= self.width && height <= self.height && self.width * self.height <= 2 * Self.roomy(width) * Self.roomy(height)
-        if !fits && (width != self.width || height != self.height) || space !== self.space {
-            let resized = resizable && self.width > 0 && space === self.space
-            removeAll()
-            self.width = resized ? Self.roomy(width) : width
-            self.height = resized ? Self.roomy(height) : height
-            self.space = space
-        }
-        for (i, frame) in surfaces.enumerated() where i != shown && !frame.surface.isInUse {
-            return (i, frame.surface, frame.texture)
-        }
-        guard surfaces.count < LoomShaderFrames.limit,
-              let made = LoomShaderSurfacePool.shared.take(width: self.width, height: self.height, space: space) ?? LoomShaders.shared.makeStillTarget(width: self.width, height: self.height, space: space.copyPropertyList()) else { return nil }
-        surfaces.append(made)
-        return (surfaces.count - 1, made.0, made.1)
-    }
+    var width: Int { texture.width }
+    var height: Int { texture.height }
+    var bytes: Int { surface.allocationSize }
+    var isInUse: Bool { surface.isInUse }
+}
 
-    func show(_ index: Int) { shown = index }
+enum LoomShaderSurfacePool {
+    static let shared = LoomSurfacePool<LoomShaderFrame>(now: CACurrentMediaTime) { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
+}
 
-    func removeAll() {
-        if let space { LoomShaderSurfacePool.shared.put(surfaces, space: space) }
-        surfaces.removeAll()
-        shown = nil
+final class LoomShaderFrames: LoomSurfaceRing<LoomShaderFrame> {
+    init() {
+        super.init(pool: LoomShaderSurfacePool.shared) { LoomShaders.shared.makeStillTarget(width: $0, height: $1, space: $2.copyPropertyList()).map { LoomShaderFrame(surface: $0.0, texture: $0.1) } }
     }
 }
 
-final class LoomShaderSurfacePool {
-    static let shared = LoomShaderSurfacePool()
-    static let byteLimit = 8 << 20
-    static let lifetime: TimeInterval = 1
-    private var idle: [(surface: IOSurface, texture: MTLTexture, space: CGColorSpace, since: TimeInterval)] = []
-    private var bytes = 0
-    private var draining = false
-    private(set) var reuses = 0
-    var count: Int { idle.count }
-
-    func take(width: Int, height: Int, space: CGColorSpace) -> (IOSurface, MTLTexture)? {
-        guard let i = idle.firstIndex(where: { $0.texture.width == width && $0.texture.height == height && $0.space === space && !$0.surface.isInUse }) else { return nil }
-        let entry = idle.remove(at: i)
-        bytes -= entry.surface.allocationSize
-        reuses += 1
-        return (entry.surface, entry.texture)
-    }
-
-    func put(_ frames: [(surface: IOSurface, texture: MTLTexture)], space: CGColorSpace) {
-        guard !frames.isEmpty else { return }
-        let now = CACurrentMediaTime()
-        for frame in frames where frame.surface.allocationSize <= LoomShaderSurfacePool.byteLimit {
-            idle.append((frame.surface, frame.texture, space, now))
-            bytes += frame.surface.allocationSize
-        }
-        while bytes > LoomShaderSurfacePool.byteLimit, !idle.isEmpty { bytes -= idle.removeFirst().surface.allocationSize }
-        scheduleDrain()
-    }
-
-    func removeAll() {
-        idle.removeAll()
-        bytes = 0
-    }
-
-    private func scheduleDrain() {
-        guard !draining, !idle.isEmpty else { return }
-        draining = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + LoomShaderSurfacePool.lifetime) { [weak self] in
-            guard let self else { return }
-            self.draining = false
-            let cutoff = CACurrentMediaTime() - LoomShaderSurfacePool.lifetime
-            self.idle.removeAll { $0.since <= cutoff }
-            self.bytes = self.idle.reduce(0) { $0 + $1.surface.allocationSize }
-            self.scheduleDrain()
-        }
-    }
-}
-
-final class LoomStillShaderCache {
-    static let shared = LoomStillShaderCache()
-    static let idleLimit = 8 << 20
-    private struct Entry {
-        let surface: IOSurface
-        var users: Int
-    }
-    private var entries: [Int: Entry] = [:]
-    private var idle: [Int] = []
-    private(set) var idleBytes = 0
-    private(set) var renders = 0
-
-    static func cost(_ surface: IOSurface) -> Int { surface.allocationSize }
-
-    var count: Int { entries.count }
-
-    func acquire(_ key: Int) -> IOSurface? {
-        guard var entry = entries[key] else { return nil }
-        if entry.users == 0, let i = idle.firstIndex(of: key) {
-            idle.remove(at: i)
-            idleBytes -= Self.cost(entry.surface)
-        }
-        entry.users += 1
-        entries[key] = entry
-        return entry.surface
-    }
-
-    func insert(_ key: Int, _ surface: IOSurface) -> IOSurface {
-        if let existing = acquire(key) { return existing }
-        renders += 1
-        entries[key] = Entry(surface: surface, users: 1)
-        return surface
-    }
-
-    func release(_ key: Int) {
-        guard var entry = entries[key], entry.users > 0 else { return }
-        entry.users -= 1
-        guard entry.users == 0 else {
-            entries[key] = entry
-            return
-        }
-        entries[key] = entry
-        idle.append(key)
-        idleBytes += Self.cost(entry.surface)
-        while idleBytes > Self.idleLimit, !idle.isEmpty {
-            let oldest = idle.removeFirst()
-            if let gone = entries.removeValue(forKey: oldest) { idleBytes -= Self.cost(gone.surface) }
-        }
-    }
-
-    func drain() {
-        for key in idle { entries[key] = nil }
-        idle.removeAll()
-        idleBytes = 0
-    }
+enum LoomStillShaderCache {
+    static let shared = LoomStillImages<IOSurface> { $0.allocationSize }
 }
 
 final class LoomShaderState {
@@ -1135,7 +1017,7 @@ final class LoomShaderState {
                 DispatchQueue.main.async { self?.framesInFlight -= 1 }
             }
         } else {
-            guard let frame = frames.next(width: pw, height: ph, space: drawSpace, resizable: plain) else {
+            guard let (index, frame) = frames.next(width: pw, height: ph, space: drawSpace, resizable: plain) else {
                 skippedFrames += 1
                 retryDraw()
                 return
@@ -1148,8 +1030,8 @@ final class LoomShaderState {
             #endif
             buffer.waitUntilScheduled()
             dropStill()
-            frames.show(frame.index)
-            showFrame(frame.surface, owner: owner, scale: scale, visible: CGRect(x: 0, y: 0, width: CGFloat(pw) / CGFloat(frame.texture.width), height: CGFloat(ph) / CGFloat(frame.texture.height)))
+            frames.show(index)
+            showFrame(frame.surface, owner: owner, scale: scale, visible: CGRect(x: 0, y: 0, width: CGFloat(pw) / CGFloat(frame.width), height: CGFloat(ph) / CGFloat(frame.height)))
         }
         drawnSize = size
         needsDraw = false
