@@ -98,6 +98,25 @@ final class DeveloperSessionTests: DeveloperTestCase {
         XCTAssertTrue(main.contains(".color(.blue)"))
     }
 
+    func testUndoDropsTheCancelledTextOfAQueuedFile() throws {
+        startPanel()
+        let id = try XCTUnwrap(session.projectID), path = "tests/main.test.loom", original = studio.draftText(id, path: path)
+        session.streamer.tick = 0.005
+        for stops in [false, true] {
+            let next = main + "\n// " + String(repeating: "longer ", count: 60)
+            var seq = 0
+            studio.call("addon_write", ["id": id, "files": ["documents/main.loom": next]]) { self.ok($0) }
+            studio.call("addon_write", ["id": id, "files": [path: "test \"cancelled\" {\n}\n"]]) { seq = $0["edit_seq"] as? Int ?? 0 }
+            XCTAssertEqual(session.streamer.currentPath, "documents/main.loom")
+            session.undo(seq)
+            if stops { session.stop() }
+            idle()
+            XCTAssertEqual(editor.source, next)
+            XCTAssertEqual(session.currentPath, "documents/main.loom")
+            XCTAssertEqual(studio.draftText(id, path: path), original)
+        }
+    }
+
     func testSelfRepairFixesCompileErrorAndExhaustsOnPersistentTestFailure() throws {
         startPanel()
         model.append([.say("Adding a chart. "), .write("documents/main.loom") { $0.replacingOccurrences(of: "    SectionGap()\n", with: "    Chartt(type: .bars)\n    SectionGap()\n") }])

@@ -658,9 +658,10 @@ public final class StudioDeveloperSession: StudioModelSink {
 
     private func refresh(before: [String: Data], after: [String: Data]) {
         let changedPaths = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
+        streamer.drop(changedPaths)
         if let surface, let path = surface.path {
             if let data = after[path] {
-                if changedPaths.contains(path) { streamer.enqueue(path: path, from: surface.text, text: String(decoding: data, as: UTF8.self)) }
+                if changedPaths.contains(path) { streamer.enqueue(path: path, from: surface.text, text: String(decoding: data, as: UTF8.self)) { [weak self] in self?.currentPath = path } }
             } else if let main = after.keys.sorted(by: { Self.fileOrder($0) < Self.fileOrder($1) }).first {
                 currentPath = main
                 surface.show(path: main, text: String(decoding: after[main]!, as: UTF8.self))
@@ -669,6 +670,7 @@ public final class StudioDeveloperSession: StudioModelSink {
                 surface.show(path: currentPath, text: StudioWorkbench.placeholder)
             }
         }
+        streamer.resume()
         changed()
     }
 

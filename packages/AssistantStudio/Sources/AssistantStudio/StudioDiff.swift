@@ -120,6 +120,17 @@ public final class StudioEditStreamer {
         if active == nil { next() }
     }
 
+    func drop(_ paths: Set<String>) {
+        jobs.removeAll { paths.contains($0.path) }
+        guard let active, paths.contains(active.path) else { return }
+        generation += 1
+        self.active = nil
+    }
+
+    func resume() {
+        if active == nil, currentPath != nil { next() }
+    }
+
     public func finishNow() {
         generation += 1
         let pending = (active.map { [$0] } ?? []) + jobs
