@@ -72,7 +72,7 @@ final class Screen: LoomRuntimeDelegate {
     let title: String
     let initialSize: CGSize
 
-    private var runtime: LoomRuntime { session.runtime }
+    var runtime: LoomRuntime { session.runtime }
 
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
         guard let screenURL = options.screen else { throw Failure(Options.usage) }
