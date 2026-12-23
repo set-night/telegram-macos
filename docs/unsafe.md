@@ -32,7 +32,7 @@ Lines of Swift in `Sources/` that use an unsafe API or touch a raw base address,
 | Module | Lines | What they are |
 |---|---:|---|
 | `Loom3D` | 6 | Mapped instances, uniforms and bone matrices, RGBA model texture uploads and locked IOSurface panel rasterization |
-| `Loom2D` | 4 | World storage and the particle instance buffer |
+| `Loom2D` | 3 | World storage |
 | `LoomUI` | 3 | The synchronous window capture bridge ([below](#loomui)) |
 | `Loom3DPhysics` | 3 | World storage ([below](#physics-2d-game-and-3d)) |
 | `LoomTools` | 2 | FSEvents path array and flags. The queue owns the weak registry context. Only the reported event count is examined. |
