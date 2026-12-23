@@ -112,6 +112,7 @@ public final class LoomLayoutSession {
                 if needsEstimate { break }
                 index += 1
             }
+            if let header = rows.headerPin?.index, !rows.isLazyRowRealized(header), runtime.realize(rows, row: header) != nil { changed = true }
         }
         return changed
     }
@@ -124,8 +125,9 @@ public final class LoomLayoutSession {
             let first = window.firstBuiltRow(from: window.top - window.length * 1.5)
             let end = max(first, rows.rowOffsets.upperBound(of: window.top + window.length * 2.5))
             guard span.lowerBound < first || span.upperBound >= end else { continue }
+            let header = rows.headerPin?.index
             for row in rows.children {
-                guard let index = row.locals.last?.asInt, index < first || index >= end else { continue }
+                guard let index = row.locals.last?.asInt, index < first || index >= end, index != header else { continue }
                 if kept == nil {
                     var built = Set<ObjectIdentifier>()
                     for element in keptElements {
@@ -323,7 +325,7 @@ public extension Element {
     }
 }
 
-private struct RowWindow {
+struct RowWindow {
     let rows: Element
     let scroll: Element?
     let horizontal: Bool

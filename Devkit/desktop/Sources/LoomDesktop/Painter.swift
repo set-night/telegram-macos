@@ -107,11 +107,12 @@ final class Painter {
     static func pose(_ e: Element) -> Affine { Turn(e.style).pose(e.frame) }
 
     static func window(_ e: Element) -> Affine {
-        var pose = pose(e), parent = e.parent
-        while let x = parent {
+        var pose = pose(e), child = e
+        while let x = child.parent {
+            pose = pose.pinned(child, in: x)
             if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
             if !x.kind.isTransparent { pose = pose.then(self.pose(x)) }
-            parent = x.parent
+            child = x
         }
         return pose
     }
@@ -147,17 +148,25 @@ final class Painter {
             if e === reorder.container { gap(reorder, canvas) }
             if e === reorder.loop { return drawRows(reorder, canvas, visible) }
         }
+        let pin = PinnedRow(e)
         forEachShown(e) { child, look in
-            draw(child, look, canvas, visible)
+            if child !== pin?.row { draw(child, look, canvas, visible) }
             return true
         }
+        if let pin { draw(pin, canvas, visible) }
+    }
+
+    private func draw(_ pin: PinnedRow, _ canvas: Canvas, _ visible: Area) {
+        let look = look(pin.row)
+        if !look.skipped { draw(pin.row, look, pin.canvas(canvas), visible) }
     }
 
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
+        let pin = PinnedRow(reorder.loop)
         forEachShown(reorder.loop) { row, look in
             if row === reorder.row {
                 liftedCanvas = canvas
-            } else {
+            } else if row !== pin?.row {
                 var slid = canvas
                 let shift = reorder.slide(of: row, at: time)
                 slid.t = canvas.t.moved(Double(shift.x), Double(shift.y))
@@ -165,6 +174,7 @@ final class Painter {
             }
             return true
         }
+        if let pin, pin.row !== reorder.row { draw(pin, canvas, visible) }
     }
 
     private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {

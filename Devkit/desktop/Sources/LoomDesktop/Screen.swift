@@ -288,8 +288,13 @@ final class Screen: LoomRuntimeDelegate {
 
     private func hitChildren(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         var found: (element: Element, local: CGPoint)?
+        let pin = PinnedRow(e)
+        if let pin {
+            found = hit(pin.row, pin.content(p), match)
+            if found != nil || pin.covers(p) { return found }
+        }
         painter.forEachShown(e, backwards: true) { child, look in
-            found = hit(child, look, p, match)
+            if child !== pin?.row { found = hit(child, look, p, match) }
             return found == nil
         }
         return found
@@ -1411,11 +1416,12 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func window(_ e: Element) -> Affine {
-        var pose = painter.pose(e), parent = e.parent
-        while let x = parent {
+        var pose = painter.pose(e), child = e
+        while let x = child.parent {
+            pose = pose.pinned(child, in: x)
             if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
             if !x.kind.isTransparent { pose = pose.then(painter.pose(x)) }
-            parent = x.parent
+            child = x
         }
         return pose
     }
