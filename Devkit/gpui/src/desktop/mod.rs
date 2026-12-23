@@ -1,4 +1,5 @@
 mod access;
+mod blur;
 #[cfg(target_os = "windows")]
 mod appearance;
 #[cfg(target_os = "windows")]
