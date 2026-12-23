@@ -4868,6 +4868,8 @@ public final class LoomRuntime {
 
     public func clearDirty(_ e: Element) { e.dirty = [] }
 
+    var animatesNextFlush: Bool { pendingAnimation > 0 }
+
     private func registerScrollTarget(_ element: Element) {
         var parent = element.parent
         while let ancestor = parent {

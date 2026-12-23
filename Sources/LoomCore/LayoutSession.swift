@@ -5,6 +5,7 @@ public final class LoomLayoutSession {
     public let engine: LayoutEngine
     public var keptElements: [Element] = []
     public var matchedElements: LoomMatchedElements?
+    public var updateMotion: LoomUpdateMotion?
     public private(set) var rowGeneration = 0
     private let visibleRowsOnly: Bool
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
@@ -32,6 +33,7 @@ public final class LoomLayoutSession {
         }
         layoutScale = engine.scale
         update()
+        updateMotion?.layoutStarts(runtime.root, engine)
         let visible = visibleRowsByScroll()
         engine.layout(runtime.root, in: viewport)
         let anchors = stableAnchors(among: visible, in: viewport).filter { restore($0, in: viewport, keepsNewOffset: true) }
@@ -39,6 +41,7 @@ public final class LoomLayoutSession {
             settleVisibleRows(in: viewport, holding: anchors)
             recordPlacedRows(in: viewport)
         }
+        if let structural = updateMotion?.layoutEnded(runtime, engine) { matchedElements?.note(structural) }
         return runtime.root
     }
 
@@ -71,8 +74,10 @@ public final class LoomLayoutSession {
     }
 
     private func flush() {
-        let result = runtime.flush()
-        matchedElements?.note(result)
+        updateMotion?.updateStarts(runtime)
+        let hierarchy = runtime.hierarchyGeneration, result = runtime.flush()
+        matchedElements?.note(result.animation)
+        updateMotion?.note(result, restructured: runtime.hierarchyGeneration != hierarchy)
     }
 
     @discardableResult
@@ -131,7 +136,7 @@ public final class LoomLayoutSession {
                 if needsEstimate { break }
                 index += 1
             }
-            if let header = rows.headerPin?.index, !rows.isLazyRowRealized(header), runtime.realize(rows, row: header) != nil { changed = true }
+            if let header = rows.headerPin?.index, !rows.isLazyRowRealized(header), realize(rows, row: header) != nil { changed = true }
         }
         return changed
     }
