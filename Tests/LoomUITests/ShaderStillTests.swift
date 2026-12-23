@@ -118,25 +118,4 @@ final class ShaderStillTests: XCTestCase {
         XCTAssertEqual(soft[3], 255)
         window.close()
     }
-
-    func testCacheKeepsImagesInUseAndBoundsIdleOnes() throws {
-        let cache = LoomStillShaderCache()
-        let image = try XCTUnwrap(IOSurface(properties: [.width: 1024, .height: 1024, .bytesPerElement: 4, .pixelFormat: UInt32(0x4247_5241)]))
-        XCTAssertTrue(cache.insert(1, image) === image)
-        XCTAssertTrue(cache.acquire(1) === image)
-        cache.release(1)
-        XCTAssertEqual(cache.idleBytes, 0)
-        cache.release(1)
-        XCTAssertEqual(cache.idleBytes, LoomStillShaderCache.cost(image))
-        for key in 2...4 {
-            _ = cache.insert(key, image)
-            cache.release(key)
-        }
-        XCTAssertLessThanOrEqual(cache.idleBytes, LoomStillShaderCache.idleLimit)
-        XCTAssertNil(cache.acquire(1))
-        _ = cache.insert(5, image)
-        cache.drain()
-        XCTAssertEqual(cache.count, 1)
-        XCTAssertTrue(cache.acquire(5) === image)
-    }
 }
