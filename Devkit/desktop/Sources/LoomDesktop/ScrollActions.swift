@@ -107,7 +107,7 @@ final class ScrollActions {
             return nil
         }
         if let element = match(root) { return element }
-        guard let row = session.realizeRow(withId: id) else { return nil }
+        guard let row = session.runtime.realizeRow(withId: id) else { return nil }
         session.keptElements.append(row)
         _ = session.layout(in: size)
         return match(row)
