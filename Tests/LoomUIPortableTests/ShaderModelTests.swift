@@ -21,8 +21,8 @@ final class ShaderModelTests: XCTestCase {
         return model
     }
 
-    private func refresh(_ model: inout LoomShaderModel, size: CGSize? = nil, hasTexture: Bool = true, signature: Int = 1) -> LoomShaderModel.Step {
-        model.refresh(size: size ?? self.size, hasTexture: hasTexture) { signature }
+    private func refresh(_ model: inout LoomShaderModel, size: CGSize? = nil, hasTexture: Bool = true, isTooLarge: Bool = false, signature: Int = 1) -> LoomShaderModel.Step {
+        model.refresh(size: size ?? self.size, hasTexture: hasTexture, isTooLarge: isTooLarge) { signature }
     }
 
     func testAShaderTakesItsLookFromTheRequest() {
@@ -143,12 +143,35 @@ final class ShaderModelTests: XCTestCase {
         XCTAssertEqual(refresh(&model), .capture)
         XCTAssertEqual(refresh(&model, signature: 2), .wait)
         model.captured(2)
-        model.requestCapture()
+        XCTAssertTrue(model.requestCapture(width: 10, height: 5))
         XCTAssertTrue(model.needsCapture)
         var fill = drawn(request("wave", ["fill": .bool(true)]))
         _ = fill.apply(request(), arguments: arguments(0), curve: nil)
         fill.drew(size: size)
         XCTAssertEqual(refresh(&fill), .capture, "a fill leaves no signature behind")
+    }
+
+    func testAViewTooLargeToCaptureWaitsForAnotherSize() {
+        XCTAssertTrue(LoomShaderModel.canCapture(width: 8192, height: 8192))
+        XCTAssertFalse(LoomShaderModel.canCapture(width: 8193, height: 1))
+        XCTAssertFalse(LoomShaderModel.canCapture(width: 1, height: 8193))
+        var model = LoomShaderModel()
+        _ = model.apply(request(), arguments: arguments(1), curve: nil)
+        XCTAssertEqual(refresh(&model, hasTexture: false, isTooLarge: true), .capture, "it is looked at once")
+        model.captured(1)
+        XCTAssertFalse(model.requestCapture(width: 10_000, height: 40))
+        XCTAssertFalse(model.needsCapture)
+        XCTAssertEqual(refresh(&model, hasTexture: false, isTooLarge: true), .wait)
+        XCTAssertFalse(model.needsCapture)
+        XCTAssertTrue(model.needsDraw, "it is still to be drawn")
+        XCTAssertEqual(refresh(&model, hasTexture: false, signature: 2), .capture, "a smaller view is captured again")
+        XCTAssertTrue(model.needsCapture)
+        model.captured(2)
+        XCTAssertEqual(refresh(&model, signature: 2), .draw)
+        XCTAssertEqual(refresh(&model, isTooLarge: true, signature: 2), .draw, "a captured texture is still drawn")
+        var fill = drawn(request("wave", ["fill": .bool(true)]))
+        fill.redraw()
+        XCTAssertEqual(refresh(&fill, hasTexture: false, isTooLarge: true), .draw, "a fill needs no capture")
     }
 
     func testWhereAShaderIsDrawn() {

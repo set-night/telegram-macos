@@ -588,11 +588,16 @@ final class LoomShaderState {
         guard let owner = owner else { return }
         refreshes += 1
         mirror(owner)
-        switch model.refresh(size: owner.bounds.size, hasTexture: texture != nil, signature: currentSignature) {
+        switch model.refresh(size: owner.bounds.size, hasTexture: texture != nil, isTooLarge: isTooLarge(owner), signature: currentSignature) {
         case .wait: break
         case .draw: draw()
         case .capture: LoomShaders.scheduleCaptures()
         }
+    }
+
+    private func isTooLarge(_ owner: LoomLayer) -> Bool {
+        guard !software, let (width, height) = LoomShaderUniforms.pixels(owner.bounds.size, scale: owner.contentsScale) else { return false }
+        return !LoomShaderModel.canCapture(width: width, height: height)
     }
 
     func captureIfNeeded() {
@@ -694,7 +699,7 @@ final class LoomShaderState {
         }
         let scale = owner.contentsScale
         let shaders = LoomShaders.shared
-        guard let (pw, ph) = LoomShaderUniforms.pixels(owner.bounds.size, scale: scale), pw <= 8192, ph <= 8192, let queue = shaders.queue else {
+        guard let (pw, ph) = LoomShaderUniforms.pixels(owner.bounds.size, scale: scale), LoomShaderModel.canCapture(width: pw, height: ph), let queue = shaders.queue else {
             texture = nil
             renderer = nil
             return
@@ -786,8 +791,7 @@ final class LoomShaderState {
         let size = owner.bounds.size
         guard let (pw, ph) = LoomShaderUniforms.pixels(size, scale: scale) else { return }
         if !fill && texture == nil {
-            model.requestCapture()
-            LoomShaders.scheduleCaptures()
+            if model.requestCapture(width: pw, height: ph) { LoomShaders.scheduleCaptures() }
             return
         }
         #if DEBUG || LOOM_TEST_CLOCK

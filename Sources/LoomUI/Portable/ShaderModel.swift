@@ -75,6 +75,8 @@ struct LoomShaderModel {
         case still, live, once
     }
 
+    static let largestCapture = 8192
+
     private(set) var name = ""
     private(set) var arguments = [Float](repeating: 0, count: LoomShaderUniforms.floats)
     private(set) var fill = false
@@ -146,17 +148,27 @@ struct LoomShaderModel {
         needsDraw = true
     }
 
-    mutating func refresh(size: CGSize, hasTexture: Bool, signature: () -> Int) -> Step {
+    static func canCapture(width: Int, height: Int) -> Bool { max(width, height) <= largestCapture }
+
+    mutating func refresh(size: CGSize, hasTexture: Bool, isTooLarge: Bool, signature: () -> Int) -> Step {
         if fill {
             if size != drawnSize { needsDraw = true }
-        } else if signature() != self.signature || needsDraw && !hasTexture {
-            needsCapture = true
-            return .capture
+        } else {
+            let lacksTexture = needsDraw && !hasTexture
+            if signature() != self.signature || lacksTexture && !isTooLarge {
+                needsCapture = true
+                return .capture
+            }
+            if lacksTexture { return .wait }
         }
         return needsDraw ? .draw : .wait
     }
 
-    mutating func requestCapture() { needsCapture = true }
+    mutating func requestCapture(width: Int, height: Int) -> Bool {
+        guard Self.canCapture(width: width, height: height) else { return false }
+        needsCapture = true
+        return true
+    }
 
     mutating func captured(_ signature: Int) {
         needsCapture = false
