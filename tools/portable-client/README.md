@@ -20,7 +20,7 @@ CLIENT_NATIVE_LIBRARY=$PWD/native/target/release LOOM_HOST_LIBRARY=$PWD/host/gpu
 
 `host/gpui` is Loom's window library. On Windows also copy `loom_gpui.dll.lib` to `loom_gpui.lib` in its release folder, and put `loom_gpui.dll` next to `ClientApp.exe`.
 
-The Loom sources come from the commit in `LOOM_COMMIT` (`stage.py`), not from the `packages/Loom` checkout, so the client and the Mac app can move to a new Loom separately.
+The compiler and runtime come from `packages/Loom` so they understand the same language features as the shared app documents. `LOOM_COMMIT` in `stage.py` pins the desktop host and its native libraries to the revision used by `Patches/client.patch`.
 
 On Linux install a C compiler and the development packages of ALSA (`libasound2-dev`), fontconfig, Wayland, X11-xcb, xcb-randr, xcb-xfixes, xkbcommon and xkbcommon-x11, plus a Vulkan driver (`mesa-vulkan-drivers` draws without a GPU). Tested on Ubuntu 24.04 with Swift 6.2.3.
 
@@ -72,7 +72,7 @@ Warnings go to `<root>/logs` and to the error output if there is one: a windowed
 
 ## Test
 
-`swift test` in the tree, with the same variables as `swift build`, runs `ClientAppTests` and `ClientDownloadsTests` on Windows and Linux. On Windows put `host/gpui/target/release` on the `PATH` first.
+`swift test` in the tree, with the same variables as `swift build`, runs `ClientAppTests`, `ClientDownloadsTests` and `ClientSessionTests` on Windows and Linux. On Windows put `host/gpui/target/release` on the `PATH` first.
 
 A real window drains only the main dispatch queue, not the run loop, so use `ClientTimer` and never `Foundation.Timer`. `--shot` pumps the run loop too and hides the difference.
 
