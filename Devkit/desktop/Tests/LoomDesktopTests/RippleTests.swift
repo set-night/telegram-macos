@@ -128,7 +128,7 @@ final class RippleTests: XCTestCase {
     }
 
     func testTheRippleIsDrawnAndGoesAway() throws {
-        func shot(_ ripple: String, _ steps: (Screen) -> Void) throws -> Data {
+        func shot(_ ripple: String, wait: String = "1", _ steps: (Screen) -> Void) throws -> Data {
             let screen = try open(ripple + ".onTap {}")
             steps(screen)
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png"), ahead = Desktop.ahead
@@ -136,7 +136,7 @@ final class RippleTests: XCTestCase {
                 try? FileManager.default.removeItem(at: file)
                 Desktop.ahead = ahead
             }
-            XCTAssertTrue(try Desktop.run(screen, Options(["ripple.loom", "--wait", "1", "--shot", file.path])))
+            XCTAssertTrue(try Desktop.run(screen, Options(["ripple.loom", "--wait", wait, "--shot", file.path])))
             return try Data(contentsOf: file)
         }
         let rest = try shot(".ripple(.accent)") { _ in }
@@ -146,5 +146,8 @@ final class RippleTests: XCTestCase {
             self.press($0)
             self.release($0)
         })
+        let shape = ".mask(path: \"M0 0 L80 0 L0 40 Z\").ripple(.accent)", still = try shot(shape) { _ in }
+        XCTAssertEqual(still, try shot(shape, wait: "0.05", press))
+        XCTAssertNotEqual(still, try shot(shape, press))
     }
 }
