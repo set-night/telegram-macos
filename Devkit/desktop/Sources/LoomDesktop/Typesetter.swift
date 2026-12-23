@@ -33,10 +33,8 @@ final class TextBlock {
     private let rightToLeft: [Bool]
     var stamp = 0
 
-    fileprivate init(_ key: Typesetter.Key, shaper: HostTextShaper) {
-        let text = LoomClusterText(key.spans.map { span in
-            .init(span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment, gap: span.gap))
-        }, shaper: shaper)
+    fileprivate init(_ key: Typesetter.Key, shaper: HostTextShaper, cuts: TextCuts) {
+        let (text, breaker) = cuts.cut(key.spans)
         let face = key.base ?? key.spans.first?.face ?? Face(family: "", size: 13, weight: 400)
         let metrics = shaper.metrics(face)
         ascent = metrics.ascent
@@ -52,7 +50,6 @@ final class TextBlock {
         indent = min(key.indent, max(0, key.width - 1))
         let width = CGFloat(key.width), shortens = key.truncation == .middle || key.truncation == .start
         let limit = key.limit > 0 ? key.limit : shortens ? 1 : Int.max
-        let breaker = text.breaker()
         var flow = LoomTextFlow<LoomClusterLine>(grid: grid, width: width)
         flow.wrap(breaker, breakWidth: key.truncation == .balance && limit == .max ? breaker.balancedWidth(width) : width,
                   indent: CGFloat(indent), limit: limit, clips: key.truncation == .clip) { start, count, room in
@@ -199,7 +196,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     var palette: Palette { didSet { generation += 1 } }
     private(set) var generation = 0
     let images: Images
-    let shaper = HostTextShaper()
+    let shaper: HostTextShaper
+    let cuts: TextCuts
     let spoilers = Spoilers()
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
     var edges: (TextBlock, [Int]) -> [Double]? = { block, bytes in
@@ -215,6 +213,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     init(palette: Palette, images: Images) {
         self.palette = palette
         self.images = images
+        shaper = HostTextShaper()
+        cuts = TextCuts(shaper: shaper)
     }
 
     func sweep() {
@@ -246,7 +246,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             known.stamp = frame
             return known
         }
-        let made = TextBlock(key, shaper: shaper)
+        let made = TextBlock(key, shaper: shaper, cuts: cuts)
         made.stamp = frame
         blocks[key] = made
         return made

@@ -171,6 +171,17 @@ final class TextFlowTests: XCTestCase {
         XCTAssertEqual(shaper.shaped, ["a👨🏽‍💻bcd", "bc", "cd", "👨🏽‍💻"])
     }
 
+    func testAGapWidensTheLastClusterOfItsRun() {
+        var padded = LoomClusterStyle(font: font), image = LoomClusterStyle(font: font)
+        padded.gap = 4
+        image.attachment = 24
+        image.gap = 3
+        let text = LoomClusterText([.init("ab", style: padded), .init("cd", style: LoomClusterStyle(font: font)), .init("x", style: image)], shaper: shaper)
+        XCTAssertEqual(text.breaker().rest(at: 0).glyphs.map(\.advance), [10, 14, 10, 10, 27])
+        XCTAssertEqual(text.breaker().line(at: 0, count: 1).glyphs.map(\.advance), [10])
+        XCTAssertEqual(shaper.shaped, ["abcd", "abcd", "a"])
+    }
+
     func testBreaksFollowTheLastCharacterOfACluster() {
         for (text, width, counts) in [("ab\r\ncd", 45, [4, 2]), ("ab\u{2028}cd", 45, [3, 2]), ("字字𠮷字", 25, [2, 3]), ("字字。", 25, [1, 2]), ("ab-cd", 45, [3, 2]),
                                       ("ab-12", 45, [4, 1]), ("ab\u{a0}cd ef", 65, [6, 2]), ("x字\u{fe00}cc", 35, [4, 1]), ("x𠮷yyy", 35, [3, 3])] as [(String, CGFloat, [Int])] {
