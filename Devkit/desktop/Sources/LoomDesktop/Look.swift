@@ -52,6 +52,7 @@ final class Look {
     var checkmark: Checkmark?
     var matched = false
     var moving: Radii?
+    var style: Style?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll

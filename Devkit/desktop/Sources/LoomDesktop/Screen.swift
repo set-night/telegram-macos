@@ -225,6 +225,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
         made.matchedElements = painter.matches
+        made.updateMotion = painter.updates
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
         SystemDisplay.adopt(made.runtime, given: state)

@@ -63,6 +63,7 @@ public final class LayoutEngine {
     private var movesOverflowed = false
     private var movesShifted = false
     private var movedElements: [Element] = []
+    var trace: LayoutTrace?
 
     public func recordMoves() {
         movesRecorded = true
@@ -80,6 +81,7 @@ public final class LayoutEngine {
 
     @inline(__always)
     private func noteMove(_ e: Element, to origin: CGPoint) {
+        trace?.moves(e)
         guard movesRecorded else { return }
         if e.frame.origin != origin { movesShifted = true }
         if movedElements.count < LayoutEngine.movedLimit { movedElements.append(e) } else { movesOverflowed = true }
@@ -601,6 +603,7 @@ public final class LayoutEngine {
         }
         let previousWidth = e.frame.width
         let previousHeight = e.frame.height
+        trace?.scrolls(e)
         e.frame = frame
         let padding = e.storedStyle.padding
         let inner = CGSize(width: max(0, frame.width - padding.horizontal), height: max(0, frame.height - padding.vertical))
@@ -918,6 +921,7 @@ public final class LayoutEngine {
             let (choice, chosen) = measureFit(e, children, inner)
             if place {
                 if e.fitsChoice != choice {
+                    trace?.chooses(e)
                     e.fitsChoice = choice
                     alternativeSwitchCount &+= 1
                 }

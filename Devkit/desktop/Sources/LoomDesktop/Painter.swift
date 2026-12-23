@@ -10,6 +10,7 @@ final class Painter {
     let tilts: PointerTilts
     let cubes: Cubes
     let matches: LoomMatchedElements?
+    let updates: LoomUpdateMotion
     private(set) var intoScreen = Affine()
     var displaced = 0
     var palette: Palette { type.palette }
@@ -36,7 +37,10 @@ final class Painter {
     var selection: TextSelection?
     var reorder: Reorder?
     private var liftedCanvas: Canvas?
+    private var pinned: [ObjectIdentifier: CGFloat] = [:]
+    private var lastPinned: [ObjectIdentifier: CGFloat] = [:]
     private var hidesDividers = false
+    private var isPainting = false
     var timeEntry: TimeEntry?
     var stepChoice: StepChoice?
     var toggleDrag: ToggleDrag?
@@ -94,12 +98,20 @@ final class Painter {
         cubes = Cubes(document)
         matches = LoomMatchedElements(document)
         if let matches { animations.follow(matches.nodes) }
+        updates = LoomUpdateMotion(document)
+        updates.keep = { [weak self] e in
+            guard let self, e.renderObject is Look, self.animations.keeps(e) else { return }
+            _ = self.shown(e)
+        }
+        if updates.answersChanges { updates.drawnStyle = { ($0.renderObject as? Look)?.style } }
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
 
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas()) -> Double? {
         wake = nil
+        isPainting = true
+        defer { isPainting = false }
         (showsGuarded, isGuarded) = (false, false)
         strips.removeAll(keepingCapacity: true)
         presses.removeSettled(at: time)
@@ -109,10 +121,12 @@ final class Painter {
         tilts.begin(at: time, reducesMotion: reducesMotion)
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
+        animations.update = updates.take()
+        swap(&pinned, &lastPinned)
+        pinned.removeAll(keepingCapacity: true)
         if let matches {
             intoScreen = canvas.t.inverse ?? Affine()
             matches.begin(root)
-            animations.update = matches.updateCurve
         }
         turn &+= 1
         fireTimers.removeAll(keepingCapacity: true)
@@ -143,7 +157,8 @@ final class Painter {
         let kept = e.renderObject
         if let known = (kept as? Look) ?? StoryRingState.of(e)?.look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
-        if kept == nil || kept is Look { e.renderObject = made }
+        if updates.answersChanges { made.style = e.style.snapshot }
+        if kept == nil || kept is Look, isPainting || !updates.answersChanges { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
         if let matches, matches.covers(e) { made.matched = true }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
@@ -223,7 +238,20 @@ final class Painter {
             draw(child, look, canvas, visible)
             return true
         }
-        for pin in pins(in: e) { draw(pin.row, look(pin.row), pin.canvas(canvas), visible) }
+        for pin in pins(in: e) {
+            pinned[ObjectIdentifier(pin.row)] = pin.dy
+            draw(pin.row, look(pin.row), pin.canvas(canvas), visible)
+        }
+    }
+
+    private func unpinned(_ e: Element) -> CGFloat {
+        var node = pinned.isEmpty && lastPinned.isEmpty ? nil : e.parent
+        while let row = node, row.kind.isTransparent {
+            let id = ObjectIdentifier(row), before = lastPinned[id], now = pinned[id]
+            if before != nil || now != nil { return (before ?? 0) - (now ?? 0) }
+            node = row.parent
+        }
+        return 0
     }
 
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
@@ -252,6 +280,9 @@ final class Painter {
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         var c = canvas
         if look.matched { arrive(e, in: canvas) }
+        let shift = animations.shift
+        defer { animations.shift = shift }
+        if animations.update != nil { animations.shift.y += unpinned(e) }
         let shown = animated(e), swipe = swipes.swipe(e)
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
         let frame = shown?.frame ?? e.frame, side = cubes.face(e), turned = side?.face.pose(frame)
@@ -259,6 +290,7 @@ final class Painter {
             if side.moving { again(1.0 / 60) }
             guard side.face.shows(turned) else { return }
         }
+        if animations.shift != .zero, animations.update?.holdsRows(e) != true { animations.shift = .zero }
         if shown != nil { displaced += 1 }
         defer { if shown != nil { displaced -= 1 } }
         c.alpha *= side?.face.opacity ?? shown?.opacity ?? look.opacity
@@ -364,10 +396,14 @@ final class Painter {
                 func descend(_ clipped: Canvas, _ area: Area, source: Bool = false) {
                     var inner = clipped
                     if scrolls { inner.t = clipped.t.moved(-e.scrollOffset.x.native, -e.scrollOffset.y.native) }
-                    let carried = animations.carried
-                    if scrolls { animations.carried = animations.scrolled(e) }
+                    let carried = animations.carried, shift = animations.shift
+                    if scrolls {
+                        animations.carried = animations.scrolled(e)
+                        animations.shift = animations.update?.shift(in: e) ?? .zero
+                    }
                     drawChildren(e, inner, source ? area : visible.shared(area))
                     animations.carried = carried
+                    animations.shift = shift
                 }
                 if e.kind == .scroll, e.style.bendsBottom, !e.isPager, blurDepth == 0,
                    let bend = ScrollBend(bounds.size, c, look.clips ? c.rounding(bounds, radii) : c.clips) {

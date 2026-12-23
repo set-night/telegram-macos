@@ -5,6 +5,7 @@ public final class LoomLayoutSession {
     public let engine: LayoutEngine
     public var keptElements: [Element] = []
     public var matchedElements: LoomMatchedElements?
+    public var updateMotion: LoomUpdateMotion?
     public private(set) var rowGeneration = 0
     private let visibleRowsOnly: Bool
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
@@ -32,6 +33,7 @@ public final class LoomLayoutSession {
         }
         layoutScale = engine.scale
         update()
+        updateMotion?.layoutStarts(engine)
         let visible = visibleRowsByScroll()
         engine.layout(runtime.root, in: viewport)
         let anchors = stableAnchors(among: visible, in: viewport).filter { restore($0, in: viewport, keepsNewOffset: true) }
@@ -39,6 +41,7 @@ public final class LoomLayoutSession {
             settleVisibleRows(in: viewport, holding: anchors)
             recordPlacedRows(in: viewport)
         }
+        if let structural = updateMotion?.layoutEnded(runtime, engine) { matchedElements?.note(structural) }
         return runtime.root
     }
 
@@ -71,21 +74,28 @@ public final class LoomLayoutSession {
     }
 
     private func flush() {
-        let result = runtime.flush()
-        matchedElements?.note(result)
+        updateMotion?.updateStarts(runtime)
+        let hierarchy = runtime.hierarchyGeneration, result = runtime.flush()
+        matchedElements?.note(result.animation)
+        updateMotion?.note(result, restructured: runtime.hierarchyGeneration != hierarchy)
     }
 
     @discardableResult
     public func realize(_ rows: Element, row index: Int) -> Element? {
         guard let row = runtime.realize(rows, row: index) else { return nil }
-        matchedElements?.noteRealized(row)
+        noteRealized(row)
         return row
     }
 
     public func realizeRow(withId id: String, in rows: Element? = nil) -> Element? {
         guard let row = runtime.realizeRow(withId: id, in: rows) else { return nil }
-        matchedElements?.noteRealized(row)
+        noteRealized(row)
         return row
+    }
+
+    private func noteRealized(_ row: Element) {
+        matchedElements?.noteRealized(row)
+        updateMotion?.noteRealized(row)
     }
 
     private func realizeRevealedRows() -> Bool {
@@ -131,7 +141,7 @@ public final class LoomLayoutSession {
                 if needsEstimate { break }
                 index += 1
             }
-            if let header = rows.headerPin?.index, !rows.isLazyRowRealized(header), runtime.realize(rows, row: header) != nil { changed = true }
+            if let header = rows.headerPin?.index, !rows.isLazyRowRealized(header), realize(rows, row: header) != nil { changed = true }
         }
         return changed
     }
@@ -318,6 +328,7 @@ public final class LoomLayoutSession {
         let clamped = window.scrollOffset <= anchor.offset && window.scrollOffset >= anchor.scroll.maxScrollOffset - 0.5
         if keepsNewOffset, window.scrollOffset != anchor.offset, !clamped, !anchor.scroll.sticksToBottom { return false }
         let target = anchor.offset + moved + anchor.mirroredWidth - window.mirroredWidth
+        engine.trace?.scrolls(anchor.scroll)
         if window.horizontal {
             anchor.scroll.scrollOffset.x = min(max(0, target), max(0, anchor.scroll.contentSize.width - anchor.scroll.frame.width))
         } else {
