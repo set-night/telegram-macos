@@ -264,8 +264,13 @@ final class ClientMain {
 
     private func obstacle(_ caption: String, _ peerId: PeerId) -> String? {
         let files = attachments.items(peerId).compactMap(\.ready)
-        if files.isEmpty { return nil }
-        if header.isSlow, files.count + (drafts[peerId]?.forward.count ?? 0) > 1 { return labels.text("SlowMode.Multiple.Error") }
+        let forwards = drafts[peerId]?.forward.count ?? 0
+        if files.isEmpty {
+            guard header.isSlow else { return nil }
+            if ClientMarkup.messages(caption, []).count > 1 { return labels.text("SlowMode.TooLong.Error") }
+            return forwards > (caption.isEmpty ? 1 : 0) ? labels.text("SlowMode.ForwardComment.Error") : nil
+        }
+        if header.isSlow, files.count + forwards > 1 { return labels.text("SlowMode.Multiple.Error") }
         if caption.utf16.count > Int(limits.maxCaptionLength) { return labels.text("Premium.Limit.Locked.Caption.Info", String(limits.maxCaptionLength)).replacingOccurrences(of: "**", with: "") }
         if header.photosBanned, files.contains(where: { $0.photo != nil }) { return labels.text("Channel.Persmission.Denied.SendPhoto.DefaultRestrictedText") }
         if header.filesBanned, files.contains(where: { $0.photo == nil }) { return labels.text("Channel.Persmission.Denied.SendFile.DefaultRestrictedText") }
@@ -326,7 +331,11 @@ final class ClientMain {
         let draft = drafts[peerId] ?? Draft()
         if let id = draft.edit?.id {
             let sent = draft.outgoing(text), made = ClientMarkup(sent.text, sent.entities)
-            guard !made.text.isEmpty, history.message(id) != nil else { return showDraft() }
+            guard !made.text.isEmpty, let message = history.message(id) else { return showDraft() }
+            guard made.text.utf16.count <= (media.item(message) == nil ? ClientMarkup.longest : Int(limits.maxCaptionLength)) else {
+                showDraft()
+                return notice("ChatSend.Failure.MessageTooLong")
+            }
             let _ = (engine.messages.requestEditMessage(messageId: id, text: made.text, media: .keep, entities: made.entities.isEmpty ? nil : TextEntitiesMessageAttribute(entities: made.entities), richText: nil, inlineStickers: [:])
                 |> deliverOnMainQueue).start(error: { [weak self] _ in self?.failed() })
             drafts[peerId]?.edit = nil
@@ -336,8 +345,13 @@ final class ClientMain {
                 return app.ask(ClientDialog(text: obstacle, single: true)) { _ in }
             }
             guard let files = attachments.take(peerId) else { return showDraft() }
-            let sent = draft.outgoing(text), made = ClientMarkup(sent.text, sent.entities)
-            if !files.isEmpty { history.send(Attachments.messages(files, caption: made.text, entities: made.entities, reply: sent.reply)) } else if !made.text.isEmpty { history.send(made.text, made.entities, reply: sent.reply) }
+            let sent = draft.outgoing(text)
+            if files.isEmpty {
+                for part in ClientMarkup.messages(sent.text, sent.entities) { history.send(part.text, part.entities, reply: sent.reply) }
+            } else {
+                let caption = ClientMarkup(sent.text, sent.entities)
+                history.send(Attachments.messages(files, caption: caption.text, entities: caption.entities, reply: sent.reply))
+            }
             if !draft.forward.isEmpty { history.forward(draft.forward) }
             drafts[peerId] = nil
             keepDraft()
