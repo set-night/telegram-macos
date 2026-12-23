@@ -16,6 +16,7 @@
   "PlatformLoom -> LoomGlassHosting": "Owner 2026-12-20: the Loom glass bridge moves into PlatformLoom with liquid glass and hosts glass through Loom's glass hosting interfaces",
   "LockdownMode -> PlatformServices": "Apply the image allowlist and web policy without importing ImageIO or WebKit in LockdownMode",
   "ImageDecodeXPC -> PlatformServices": "Read clipboard content through the platform protocols without a dependency on AppKit services",
+  "TelegramMediaImages -> small package": "Sharing the avatar, preview and import encoder brings this existing package below 3,000 lines. ChatHistoryModel, PeerMediaUI and PreviewSenderUI all use its image pipeline.",
   "BusinessUI -> small package": "Telegram Business screens (hours, location, intro, links, quick replies, greeting and away messages, chatbot) opened through the registry by settings and premium; the move onto the Loom API deleted its libraries and the rest of its Swift follows",
   "PeerModerationUI -> small package": "The shared group moderation and reporting screens serve chat and peer info through the registry. Moving restrictions, removed users and permissions to app data removed their libraries.",
   "InviteLinksUI -> small package": "Invite link, join and join request screens opened through the registry by the chat, profile and link handlers; the move onto the Loom API deleted its libraries and the rest of its Swift follows",

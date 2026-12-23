@@ -17,18 +17,21 @@ public func decodeTinyThumbnail(data: Data) -> Data? {
 
 #if canImport(ImageIO)
 import ImageIO
+import LoomCore
 import Mozjpeg
-public func compressImageToJPEG(_ cgImage: CGImage, quality: Float) -> Data? {
-    if let result = compressJPEGData(cgImage, Int32(quality * 100.0)) {
-        return result
-    }
+public func compressImageToJPEG(_ image: LoomPixelImage, quality: Float) -> Data? {
+    if let jpeg = compressJPEGData(image, Int32(quality * 100)), !jpeg.isEmpty { return jpeg }
+    return encodedMediaImage(image, type: "public.jpeg", quality: Double(quality))
+}
+
+public func encodedMediaImage(_ image: LoomPixelImage, type: String, quality: Double? = nil, maxPixelSize: Int? = nil) -> Data? {
     let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, "public.jpeg" as CFString, 1, nil) else {
-        return nil
-    }
-    let options = [kCGImageDestinationLossyCompressionQuality: quality as NSNumber] as CFDictionary
-    CGImageDestinationAddImage(destination, cgImage, options)
-    CGImageDestinationFinalize(destination)
-    return data.length == 0 ? nil : data as Data
+    guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type as CFString, 1, nil) else { return nil }
+    var options: [CFString: NSNumber] = [:]
+    if let quality { options[kCGImageDestinationLossyCompressionQuality] = quality as NSNumber }
+    if let maxPixelSize { options[kCGImageDestinationImageMaxPixelSize] = maxPixelSize as NSNumber }
+    CGImageDestinationAddImage(destination, image, options.isEmpty ? nil : options as CFDictionary)
+    guard CGImageDestinationFinalize(destination), data.length > 0 else { return nil }
+    return data as Data
 }
 #endif
