@@ -1,11 +1,6 @@
 import AppKit
 import LoomCore
-
-extension CGRect {
-    func inset(by p: Insets) -> CGRect {
-        CGRect(x: minX + p.leading, y: minY + p.top, width: max(0, width - p.horizontal), height: max(0, height - p.vertical))
-    }
-}
+import LoomCoreAnimation
 
 struct ThemeBits: OptionSet {
     let rawValue: UInt16
@@ -142,7 +137,7 @@ final class Renderer {
     var blendingGlassGroupCount = 0
     lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
     let revivableLayers = NSHashTable<CALayer>.weakObjects()
-    var gradientSpaces = LoomGradientSpaces()
+    let gradientSpaces = LoomGradientSpaces<LoomGradientLayer>()
 
     func reviveAnimations() {
         for layer in revivableLayers.allObjects {
@@ -2689,7 +2684,11 @@ final class Renderer {
         e.walkStatic = false
         let layoutFrame = e.frame.offsetBy(dx: offset.x, dy: offset.y)
         let preservesFractionalFrame = (fractionalFrames && e.style.fractionalFrame) || (!fractionalLayerFrameIDs.isEmpty && fractionalLayerFrameIDs.contains(e.style.id))
-        let frame = preservesFractionalFrame && LoomRuntimeLimits.isSane(layoutFrame) ? layoutFrame : snap(layoutFrame)
+        var frame = preservesFractionalFrame && LoomRuntimeLimits.isSane(layoutFrame) ? layoutFrame : snap(layoutFrame)
+        if !preservesFractionalFrame, layoutFrame.origin == .zero, e.style.maxWidth == .infinity, e.style.maxHeight == .infinity,
+           let tile = (host as? LoomLayer)?.owner, tile.frame.size == layoutFrame.size, tile.isLazyGridCell {
+            frame.size = host.bounds.size
+        }
         var childRevisit = revisit
         var still = false
         var shift = rowLevel ? pendingShift : 0
@@ -2809,14 +2808,15 @@ final class Renderer {
             let oldSize = l.bounds.size
             let sizeChanged = oldSize != box.size
             let grouped = zoomGroup != nil
-            let zoomCandidate = sizeChanged && zoomPreEligible(e, layer: l, animated: l.animating, created: created, still: still)
-            let oldVisualRoot = (grouped || zoomCandidate) ? visualFrameInRoot(l) : nil
-            let zooming = zoomCandidate && oldVisualRoot.map { zoomEligible(e, layer: l, oldVisual: $0, newSize: box.size, animated: l.animating, created: created, still: still) } == true
+            let zoomCandidate = sizeChanged && zoomPreEligible(e, layer: l, animated: l.animating, created: created)
+            let oldVisualRoot = grouped || (zoomCandidate && !still) ? visualFrameInRoot(l) : nil
+            let zooming = zoomCandidate && oldVisualRoot.map { zoomEligible(l, oldVisual: $0, newSize: box.size) } == true
+            let settleGeometry = grouped || zooming || (zoomCandidate && still)
             let recordsGlassMotion = l.curve != nil && !rowMotion && blendingGlassGroupCount > 0
             let previousGlassMotionRecording = recordsGlassMotion ? Renderer.glassMotionRecording : nil
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
             if sizeChanged {
-                if zooming || grouped {
+                if settleGeometry {
                     withoutLayerActions { l.bounds = CGRect(origin: .zero, size: box.size) }
                 } else {
                     l.bounds = CGRect(origin: .zero, size: box.size)
@@ -2851,7 +2851,7 @@ final class Renderer {
                 counters.moved &+= 1
                 noteHostGeometry(e, l, fresh: created && !promoted)
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
-                if zooming || grouped {
+                if settleGeometry {
                     withoutLayerActions { l.position = center }
                 } else {
                     l.position = center
@@ -2890,7 +2890,7 @@ final class Renderer {
                 let newRoot = modelFrameInRoot(l)
                 let oldHost = root.convert(oldVisualRoot, to: host)
                 applyZoomFlip(l, from: oldHost, to: l.frame, curve: zoomCurve, anchor: anchor, compensateRadius: true)
-                startedZoom = LoomZoomGroup(scale: oldVisualRoot.width / max(newRoot.width, 0.0001), oldFrame: oldVisualRoot, newFrame: newRoot)
+                startedZoom = LoomZoomGroup(oldFrame: oldVisualRoot, newFrame: newRoot)
             } else if grouped {
                 settleZoomDescendant(l, oldVisual: created ? nil : oldVisualRoot, host: host, curve: zoomCurve ?? (animation > 0 ? structuralCurve : nil), created: created)
             }
