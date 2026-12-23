@@ -20,7 +20,7 @@ final class Painter {
     private var dustTime = 0.0
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
-    private var window = CGRect.zero
+    private(set) var window = CGRect.zero
     var hovered: Element?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
@@ -56,6 +56,7 @@ final class Painter {
     var segmented: [ObjectIdentifier: SegmentedGlass] = [:]
     var lenses: [ObjectIdentifier: LensGlass] = [:]
     var grouped: Set<ObjectIdentifier> = []
+    var shimmering: Element?
     var flatPanels = 0
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
@@ -185,6 +186,7 @@ final class Painter {
     func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        if case .custom = look.surface, shimmers(e, look, canvas, visible) { return }
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
@@ -466,10 +468,11 @@ final class Painter {
         let sides = s.borderSides.fields
         let border = sides == nil && e.kind != .segments ? shown?.border ?? Double(s.borderWidth) : 0
         let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
+        let filling = shimmer(s.gradient, c, bounds) ?? gradient
         if let look {
-            glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
+            glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: filling, border: 0, borderInk: .clear)
         } else {
-            c.fill(bounds, radii, ink, gradient: gradient)
+            c.fill(bounds, radii, ink, gradient: filling)
         }
         guard let sides else {
             guard border > 0 else { return nil }
