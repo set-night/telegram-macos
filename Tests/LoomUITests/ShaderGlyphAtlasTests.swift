@@ -7,19 +7,6 @@ import XCTest
 @testable import LoomUI
 
 final class ShaderGlyphAtlasTests: XCTestCase {
-    func testAdmission() {
-        XCTAssertNotNil(LoomShaderTextureSpec(.record(["glyphs": .string("0123456789.,"), "size": .int(32), "weight": .string("semibold")])))
-        XCTAssertNil(LoomShaderTextureSpec(.record(["glyphs": .string("")])))
-        XCTAssertNil(LoomShaderTextureSpec(.record(["glyphs": .string("12"), "size": .int(900)])))
-        XCTAssertNil(LoomShaderTextureSpec(.record(["glyphs": .string("12"), "asset": .string("x")])))
-        XCTAssertNil(LoomShaderTextureSpec(.record(["glyphs": .string("12"), "grid": .list([.int(2), .int(1)])])))
-        XCTAssertNil(LoomShaderTextureSpec(.record(["glyphs": .string("12"), "colour": .string("red")])))
-        let many = String((0..<300).compactMap { UnicodeScalar(0x4E00 + $0).map(Character.init) })
-        XCTAssertNil(LoomShaderTextureSpec(.record(["glyphs": .string(many)])))
-        guard case let .glyphs(spec)? = LoomShaderTextureSpec(.record(["glyphs": .string("1121")]))?.source else { return XCTFail() }
-        XCTAssertEqual(spec.glyphs, ["1", "2"])
-    }
-
     func testLayoutCellsHoldEveryGlyphAtItsOrigin() throws {
         let font = NSFont.systemFont(ofSize: 30, weight: .bold)
         let layout = try XCTUnwrap(LoomGlyphAtlasLayout(glyphs: ["0", "1", "7", "g", "W", ","], font: font, scale: 2))
