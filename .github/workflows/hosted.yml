@@ -1,0 +1,63 @@
+name: Hosted row identity on macOS
+on:
+  push:
+    branches: [ci/row-selection-identity]
+
+permissions:
+  contents: read
+
+jobs:
+  rows:
+    if: github.repository == 'set-night/telegram-macos' && github.ref == 'refs/heads/ci/row-selection-identity'
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Check native macOS and Swift
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 26.6'
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+          swift --version | grep -F 'Swift version 6.3.3'
+          python3 --version
+      - name: Assemble the isolated row package from pinned public trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q service
+          fork=https://github.com/set-night/telegram-macos.git
+          git -C service fetch --no-recurse-submodules --no-tags --depth=1 "$fork" "$GITHUB_SHA"
+          test "$(git -C service rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git -C service checkout -q FETCH_HEAD -- check
+          git init -q source
+          cd source
+          upstream=2315a86404809cec27e08be9bb398306e72f8acb
+          signal=3b61cf56557a2160e5970203b237fe5340559d88
+          probe=0fd0ec6771a47b347bbd8aaf64da848b1696f2bd
+          git config core.autocrlf false
+          git config gc.auto 0
+          git fetch --no-recurse-submodules --no-tags --depth=1 https://github.com/TelegramMessenger/telegram-macos.git "$upstream"
+          test "$(git rev-parse FETCH_HEAD)" = "$upstream"
+          git fetch --no-recurse-submodules --no-tags --depth=1 "$fork" "$signal" "$probe"
+          git read-tree "$upstream"
+          echo "3f642325970a6dab371c4650727133e55a86e68e57b4d433c1a88dd70505119d  ../service/check/rows.patch" | shasum -a 256 -c -
+          git apply --cached --whitespace=error-all ../service/check/rows.patch
+          git diff --cached --stat "$upstream"
+          git diff --cached --check "$upstream"
+          test "$(git write-tree)" = 7610f8e0bd6800fab07f9d5fd68c7fb39210ff30
+          python3 -I -B ../service/check/assemble.py "$RUNNER_TEMP/rows" | tee "$RUNNER_TEMP/assembly.log"
+          grep -Fx 'Fixture digest e880f98eec201eae9dc16281edbd658e5aa855dc352efcbad90d185118e91241' "$RUNNER_TEMP/assembly.log"
+      - name: Verify sticky subclasses, weak tables, selection and callbacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path "$RUNNER_TEMP/rows" --disable-automatic-resolution --jobs 3 2>&1 | tee "$RUNNER_TEMP/rows.log"
+          python3 -I -B service/check/verify.py "$RUNNER_TEMP/rows/cases.txt" "$RUNNER_TEMP/rows.log"

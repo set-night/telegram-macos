@@ -1,0 +1,109 @@
+diff --git a/packages/ChatCore/Sources/ChatCore/ChatHistoryRowActions.swift b/packages/ChatCore/Sources/ChatCore/ChatHistoryRowActions.swift
+index d5387687144851843e793e4fbe70eaaf2324774d..9bca98895822a9ad9895d37d1eee97e781c3ac90 100644
+--- a/packages/ChatCore/Sources/ChatCore/ChatHistoryRowActions.swift
++++ b/packages/ChatCore/Sources/ChatCore/ChatHistoryRowActions.swift
+@@ -12,7 +12,6 @@ import TelegramCore
+ import TelegramMedia
+ import TelegramTheme
+ import TelegramUtils
+-import Quartz.ImageKit
+
+ public struct ChatHistoryRowActions {
+     public var isSelectable: Bool
+diff --git a/packages/ChatUI/Sources/ChatUI/ChatLoomHistoryStickyHeaders.swift b/packages/ChatUI/Sources/ChatUI/ChatLoomHistoryStickyHeaders.swift
+index 29e20936f2f9a3785708ec0b9fa30b1f61b8db03..57cca132ef3c64ca58e8f65f8230255f788d0d6b 100644
+--- a/packages/ChatUI/Sources/ChatUI/ChatLoomHistoryStickyHeaders.swift
++++ b/packages/ChatUI/Sources/ChatUI/ChatLoomHistoryStickyHeaders.swift
+@@ -6,6 +6,10 @@ import PlatformServices
+ import HostedRows
+ import LoomUI
+
++private extension HostedRowItem {
++    static func matchesStickyClass(_ item: HostedRowItem) -> Bool { item is Self }
++}
++
+ struct ChatLoomStickyHeaderLayout: Equatable {
+     struct Header: Equatable {
+         let row: Int
+@@ -336,11 +340,8 @@ struct ChatLoomStickyHeaderLayout: Equatable {
+     }
+
+     static func stickRows(in items: [HostedRowItem], of cls: AnyClass) -> [Int] {
+-        var rows: [Int] = []
+-        for (index, item) in items.enumerated() where item.isKind(of: cls) {
+-            rows.append(index)
+-        }
+-        return rows
++        guard let rowClass = cls as? HostedRowItem.Type else { return [] }
++        return items.indices.filter { rowClass.matchesStickyClass(items[$0]) }
+     }
+ }
+
+diff --git a/packages/ChatUI/Tests/ChatUITests/ChatCompactSendingStatesTests.swift b/packages/ChatUI/Tests/ChatUITests/ChatCompactSendingStatesTests.swift
+index cfdc2a4236c665d2d668acbbb63e3684b7656fb9..79460b4192f45e30ce9d6d3a9fc11204c2f6373b 100644
+--- a/packages/ChatUI/Tests/ChatUITests/ChatCompactSendingStatesTests.swift
++++ b/packages/ChatUI/Tests/ChatUITests/ChatCompactSendingStatesTests.swift
+@@ -57,6 +57,18 @@ extension ChatHistoryMediaModeTests {
+         }
+     }
+
++    func testCompactActionsRespectMessageRowSelection() throws {
++        try cardContext { _, peer, interaction in
++            for (namespace, selectable) in [(Namespaces.Message.Cloud, true), (Namespaces.Message.EphemeralAnchored, false)] {
++                let message = deliveryMessage(namespace: namespace, chat: peer, media: [TelegramMediaDice(emoji: "🎲")])
++                let row: any ChatHistoryMessageRow = try XCTUnwrap(ChatCompactStickerItem.make(
++                    CGSize(width: 460, height: 0), entry: cardEntry(message), interaction: interaction, presentation: theme))
++                XCTAssertEqual(row.isSelectable, selectable)
++                XCTAssertEqual(row.historyRowActions.isSelectable, selectable)
++            }
++        }
++    }
++
+     func testOutgoingMediaAlbumDiceLocationAndCardSendingStates() throws {
+         try cardContext { _, peer, interaction in
+             let size = CGSize(width: 460, height: 0)
+diff --git a/packages/ChatUI/Tests/ChatUITests/ChatHistoryStickRowTests.swift b/packages/ChatUI/Tests/ChatUITests/ChatHistoryStickRowTests.swift
+index 27358829a7f0d05a1664db5c12cfeaa87ff41fde..55127e6dbfd9e2433f7584d6634a31ab29cc4a4e 100644
+--- a/packages/ChatUI/Tests/ChatUITests/ChatHistoryStickRowTests.swift
++++ b/packages/ChatUI/Tests/ChatUITests/ChatHistoryStickRowTests.swift
+@@ -22,6 +22,13 @@ private final class LabeledStickItem: ChatHistoryStickItem {
+ }
+
+ final class ChatHistoryStickRowTests: XCTestCase {
++    func testStickyRowsIncludeSubclassesAndPreserveTheirOrder() {
++        let rows = [LabeledStickItem(.zero, title: "a"), ChatHistoryStickItem(.zero), LabeledStickItem(.zero, title: "b")]
++        XCTAssertEqual(ChatLoomStickyHeaderLayout.stickRows(in: rows, of: ChatHistoryStickItem.self), [0, 1, 2])
++        XCTAssertEqual(ChatLoomStickyHeaderLayout.stickRows(in: rows, of: LabeledStickItem.self), [0, 2])
++        XCTAssertTrue(ChatLoomStickyHeaderLayout.stickRows(in: rows, of: LoomView.self).isEmpty)
++    }
++
+     func testStickItemsAreIdentitiesThatNeverAnchor() {
+         let first = LabeledStickItem(CGSize(width: 320, height: 30), title: "a")
+         let second = LabeledStickItem(CGSize(width: 320, height: 30), title: "a")
+diff --git a/packages/HostedRows/Sources/HostedRows/HostedRowItem.swift b/packages/HostedRows/Sources/HostedRows/HostedRowItem.swift
+index b1f66ba4f8e11fedc96876c7fe168dae9370fc53..7b37f1e95039ae13f73c13f3ad50b3af3b1bc5fc 100644
+--- a/packages/HostedRows/Sources/HostedRows/HostedRowItem.swift
++++ b/packages/HostedRows/Sources/HostedRows/HostedRowItem.swift
+@@ -10,16 +10,15 @@ public protocol HostedRowOwner: AnyObject {
+     func rowOwnerView(for item: HostedRowItem, makeIfNecessary: Bool) -> HostedRowView?
+ }
+
+-open class HostedRowItem: NSObject {
++open class HostedRowItem: Equatable {
++    public static func == (lhs: HostedRowItem, rhs: HostedRowItem) -> Bool { lhs.isEqual(rhs) }
+
+-    open override func isEqual(_ object: Any?) -> Bool {
+-        if let object = object as? HostedRowItem {
+-            return self.stableId == object.stableId
+-        } else {
+-            return false
+-        }
++    open func isEqual(_ object: Any?) -> Bool {
++        (object as? HostedRowItem).map { stableId == $0.stableId } ?? false
+     }
+
++    open var isSelectable: Bool { true }
++
+     public weak var owner: HostedRowOwner? {
+         didSet {
+             ownerDidUpdate()
