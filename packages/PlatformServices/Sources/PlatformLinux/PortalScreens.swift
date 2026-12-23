@@ -154,7 +154,11 @@ public struct LinuxDisplayLayout: Equatable {
     private static func displayIDs(_ monitors: [LinuxMonitor]) -> [UInt32] {
         var ids = [UInt32](repeating: 0, count: monitors.count)
         var used: Set<UInt32> = []
-        for index in monitors.indices.sorted(by: { monitors[$0].name < monitors[$1].name }) {
+        func collisionOrder(_ index: Int) -> (String, Double, Double, Double, Double, Double) {
+            let monitor = monitors[index], frame = monitor.geometry
+            return (monitor.name, frame.x, frame.y, frame.width, frame.height, monitor.scale)
+        }
+        for index in monitors.indices.sorted(by: { collisionOrder($0) < collisionOrder($1) }) {
             var id = monitors[index].name.lowercased().utf8.reduce(2_166_136_261 as UInt32) { ($0 ^ UInt32($1)) &* 16_777_619 }
             while !used.insert(id).inserted { id &+= 1 }
             ids[index] = id

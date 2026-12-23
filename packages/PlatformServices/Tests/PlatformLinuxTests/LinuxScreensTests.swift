@@ -71,8 +71,18 @@ final class LinuxScreensTests: XCTestCase {
         let moved = LinuxDisplayLayout([first, LinuxMonitor(name: "dp-2", geometry: LinuxRect(x: -1920, y: 0, width: 1920, height: 1080))])
         XCTAssertEqual(before.screens[1].displayID, moved.screens[1].displayID)
 
-        let twins = LinuxDisplayLayout([first, LinuxMonitor(name: "eDP-1", geometry: LinuxRect(x: 1920, y: 0, width: 1920, height: 1080))])
-        XCTAssertEqual(Set(twins.screens.map(\.displayID)).count, 2)
+        func ids(_ monitors: LinuxMonitor...) -> [UInt32?] { LinuxDisplayLayout(monitors).screens.map(\.displayID) }
+        for (a, b) in [("eDP-1", "eDP-1"), ("Virtual-25035", "DisplayPort-06290")] {
+            let left = LinuxMonitor(name: a, geometry: LinuxRect(x: -1920, y: -120, width: 1920, height: 1080))
+            let right = LinuxMonitor(name: b, geometry: first.geometry)
+            let primaryLeft = LinuxMonitor(name: a, geometry: left.geometry, isPrimary: true)
+            let primaryRight = LinuxMonitor(name: b, geometry: right.geometry, isPrimary: true)
+            let pair = ids(primaryLeft, right)
+            XCTAssertEqual(ids(left), ids(right))
+            XCTAssertNotEqual(pair[0], pair[1])
+            XCTAssertEqual(ids(right, primaryLeft), pair)
+            XCTAssertEqual(ids(primaryRight, left), pair.reversed())
+        }
     }
 
     func testInitialLayoutIncludesAnOutputConnectedBeforeSubscription() {
