@@ -119,6 +119,11 @@ extension Canvas {
     private func shape(_ c: VectorContent, _ n: VectorNode, _ current: Ink, _ tint: Ink?) {
         func paint(_ paint: VectorPaint, _ opacity: Float) -> (ink: Ink, gradient: Bool)? {
             let k = Double(opacity) * alpha
+            if let stencil, !paint.isNone {
+                var weight = 1.0
+                if case let .color(v) = paint { weight = Double(v & 0xff) / 255 }
+                return (stencil.pour(weight * k, over: c.box(n).map(t.bounds)), true)
+            }
             switch paint {
             case .none: return nil
             case let .color(v): return ((tint.map { $0.faded(Double(v & 0xff) / 255) } ?? Ink(rgba: v)).faded(k), false)
@@ -164,7 +169,7 @@ extension Canvas {
         guard abs(to - from) > 0.001, radius > 0 else { return }
         loom_path_begin()
         addArc(center, radius, from, to)
-        loom_path_stroke(ink.faded(alpha).packed, Float(width * t.magnitude), round ? 1 : 0, 1)
+        loom_path_stroke((stencil?.tint(ink) ?? ink).faded(alpha).packed, Float(width * t.magnitude), round ? 1 : 0, 1)
     }
 
     func addArc(_ center: CGPoint, _ radius: Double, _ from: Double, _ to: Double) {

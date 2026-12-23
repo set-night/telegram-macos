@@ -93,6 +93,8 @@ extension Painter {
             guard let vector = images.path(data), let node = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }),
                   let path = GlassPath(vector.content, node, into: rect, frame: frame) else { return nil }
             made.path = path
+        } else if let mask = glassMask(e, rect) {
+            (made.path, made.look.clip) = (mask, true)
         }
         return made
     }
@@ -134,7 +136,7 @@ extension Painter {
                     resting = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(resting)
                     factor *= press.scale
                 }
-                if let look = glassLook(child), glassSegments(child) == nil, let made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl, frame: shown?.pathFrame) {
+                if s.mask == .null, let look = glassLook(child), glassSegments(child) == nil, let made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl, frame: shown?.pathFrame) {
                     members.append(made)
                 }
                 guard s.glassGroup < 0 else { continue }
