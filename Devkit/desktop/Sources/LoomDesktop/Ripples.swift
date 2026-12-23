@@ -26,7 +26,7 @@ struct Ripples {
 
     mutating func begin(_ e: Element, at p: CGPoint, time: Double) {
         end(at: time)
-        guard e.style.ripple != nil, !e.style.disabled, e.kind != .toggle, e.frame.width > 0, e.frame.height > 0 else { return }
+        guard time < 0, e.style.ripple != nil, !e.style.disabled, e.kind != .toggle, e.frame.width > 0, e.frame.height > 0 else { return }
         let reach = hypot(max(p.x, e.frame.width - p.x), max(p.y, e.frame.height - p.y))
         target = e
         waves.append(Wave(element: e, center: p, reach: max(1, Double(reach)), start: time))

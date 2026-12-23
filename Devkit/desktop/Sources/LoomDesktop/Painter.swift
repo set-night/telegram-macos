@@ -174,7 +174,7 @@ final class Painter {
             guard tilt.visible else { return }
         }
         var beside = c
-        if pressed === e, e.style.pressOpacity < 1, e.style.ripple == nil, !PressScales.replacesDimming(e) { c.alpha *= Double(e.style.pressOpacity) }
+        if pressed === e, e.style.pressOpacity < 1, !PressScales.replacesDimming(e) { c.alpha *= Double(e.style.pressOpacity) }
         guard c.alpha > 0.001 else { return }
         let frame = shown?.frame ?? e.frame
         if shown != nil || swipe != nil || look.moves(e) {
