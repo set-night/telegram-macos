@@ -86,7 +86,7 @@ public final class LoomAudioSession {
     var musicLoop = true
     var musicFade: (start: Double, length: Double, from: [Float], to: [Float])?
     var listener2D = SIMD3<Float>(0, 0, 0)
-    var listener3D = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
+    var listener3D = LoomAudioListener.resting
     var serial = 0
     var attached = false
     var closed = false
@@ -174,7 +174,7 @@ public final class LoomAudioSession {
     }
 
     private func applyDistance() {
-        graph.setDistance(maximum: settings.range > 0 ? settings.range : 60, rolloff: max(0, settings.rolloff))
+        graph.setDistance(LoomAudioDistance(range: settings.range, rolloff: settings.rolloff))
     }
 
     private func makeVoice(spatial: Bool) -> LoomAudioVoice {

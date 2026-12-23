@@ -124,9 +124,8 @@ final class LoomAudioMixerGraph: LoomAudioGraph {
     private var master = LoomAudioRamp(1)
     private var effects = LoomAudioRamp(1)
     private var music = LoomAudioRamp(1)
-    private var maximumDistance: Float = 60
-    private var rolloff: Float = 1
-    private var listener = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
+    private var distance = LoomAudioDistance()
+    private var listener = LoomAudioListener.resting
     private var effectsBlock = [SIMD2<Float>](repeating: .zero, count: LoomAudioMixer.blockFrames)
     private var musicBlock = [SIMD2<Float>](repeating: .zero, count: LoomAudioMixer.blockFrames)
 
@@ -154,8 +153,8 @@ final class LoomAudioMixerGraph: LoomAudioGraph {
         }
     }
 
-    func setDistance(maximum: Float, rolloff: Float) {
-        locked { (maximumDistance, self.rolloff) = (maximum, rolloff) }
+    func setDistance(_ distance: LoomAudioDistance) {
+        locked { self.distance = distance }
     }
 
     func setListener(_ listener: LoomAudioListener) {
@@ -196,13 +195,12 @@ final class LoomAudioMixerGraph: LoomAudioGraph {
     private func gains(for player: LoomAudioMixerPlayer) -> SIMD2<Float> {
         guard player.kind == .spatial else { return Self.balance(player.panned) }
         let offset = player.placed - listener.position
-        let distance = simd_length(offset)
-        guard distance > 1e-4 else { return Self.equalPower(0) }
+        let away = simd_length(offset)
+        guard away > 1e-4 else { return Self.equalPower(0) }
         let right = simd_cross(listener.forward, listener.up)
         let length = simd_length(right)
-        let side = length > 1e-6 ? simd_dot(offset, right) / (distance * length) : 0
-        let reach = min(max(distance, 1), max(1, maximumDistance))
-        return Self.equalPower(side) / (1 + rolloff * (reach - 1))
+        let side = length > 1e-6 ? simd_dot(offset, right) / (away * length) : 0
+        return Self.equalPower(side) * distance.gain(at: away)
     }
 
     static func balance(_ pan: Float) -> SIMD2<Float> { SIMD2(min(1, 1 - pan), min(1, 1 + pan)) }
@@ -299,24 +297,20 @@ final class LoomAudioMixerPlayer: LoomAudioPlayer {
 final class LoomAudioReader {
     static let chunk = 1024
 
-    private let clip: LoomAudioClip
-    private let loop: Bool
     private let mono: Bool
     private let ratio: Double
     private var fraction = 0.0
     private var frames: (SIMD2<Float>, SIMD2<Float>, SIMD2<Float>, SIMD2<Float>) = (.zero, .zero, .zero, .zero)
-    private var cursor: Int
+    private var cursor: LoomAudioCursor
     private var tail = 0
     private var scratch: [[Float]]
     private var filled = 0
     private var used = 0
 
     init(_ clip: LoomAudioClip, loop: Bool, from offset: Double, mono: Bool) {
-        self.clip = clip
-        self.loop = loop
         self.mono = mono
         ratio = Double(clip.sourceRate) / LoomAudioEngine.sampleRate
-        cursor = min(clip.sourceFrames, max(0, Int(offset * Double(clip.sourceRate))))
+        cursor = LoomAudioCursor(clip, loop: loop, from: offset)
         scratch = [[Float]](repeating: [Float](repeating: 0, count: Self.chunk), count: clip.channels)
         frames.1 = pull()
         frames.2 = pull()
@@ -350,20 +344,15 @@ final class LoomAudioReader {
         }
         defer { used += 1 }
         let left = scratch[0][used]
-        guard clip.channels > 1 else { return SIMD2(left, left) }
+        guard scratch.count > 1 else { return SIMD2(left, left) }
         let right = scratch[1][used]
         return mono ? SIMD2(repeating: (left + right) * 0.5) : SIMD2(left, right)
     }
 
     private func refill() {
         (used, filled) = (0, 0)
-        if cursor >= clip.sourceFrames {
-            guard loop, clip.sourceFrames > 0 else { return }
-            cursor = 0
-        }
-        let count = min(Self.chunk, clip.sourceFrames - cursor)
-        for channel in 0..<clip.channels { clip.read(channel: channel, from: cursor, count: count, into: &scratch[channel], at: 0) }
-        cursor += count
-        filled = count
+        guard let part = cursor.next(Self.chunk) else { return }
+        for channel in scratch.indices { cursor.clip.read(channel: channel, from: part.lowerBound, count: part.count, into: &scratch[channel], at: 0) }
+        filled = part.count
     }
 }

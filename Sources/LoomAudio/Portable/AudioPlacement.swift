@@ -1,5 +1,6 @@
 import Foundation
 import LoomSIMD
+import LoomUI
 
 struct LoomAudioPlacement: Equatable {
     let pan: Float
@@ -23,6 +24,26 @@ struct LoomAudioPlacement: Equatable {
         let angle = pan * .pi / 2
         return listener + right * sin(angle) + simd_normalize(forward) * cos(angle)
     }
+}
+
+struct LoomAudioDistance: Equatable {
+    static let reference: Float = 1
+    let maximum: Float
+    let rolloff: Float
+
+    init(range: Float = 0, rolloff: Float = 1) {
+        maximum = range > 0 ? range : 60
+        self.rolloff = max(0, rolloff)
+    }
+
+    func gain(at distance: Float) -> Float {
+        let reach = min(max(distance, Self.reference), max(Self.reference, maximum))
+        return Self.reference / (Self.reference + rolloff * (reach - Self.reference))
+    }
+}
+
+extension LoomAudioListener {
+    static let resting = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
 }
 
 @inline(__always) func clamp<T: Comparable>(_ v: T, _ lo: T, _ hi: T) -> T { min(max(v, lo), hi) }

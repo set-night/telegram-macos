@@ -25,7 +25,7 @@ protocol LoomAudioGraph: AnyObject {
     func attach()
     func detach()
     func setVolumes(master: Float, effects: Float, music: Float)
-    func setDistance(maximum: Float, rolloff: Float)
+    func setDistance(_ distance: LoomAudioDistance)
     func setListener(_ listener: LoomAudioListener)
     func makePlayer(_ kind: LoomAudioVoiceKind) -> LoomAudioPlayer
 }

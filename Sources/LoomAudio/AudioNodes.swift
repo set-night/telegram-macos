@@ -2,35 +2,10 @@ import AVFoundation
 import LoomSIMD
 import LoomUI
 
-struct LoomAudioInputs {
-    private var free: [AVAudioNodeBus]
-    private var count: Int
-
-    init(count: Int) {
-        free = Array(0..<count)
-        self.count = count
-    }
-
-    var isFull: Bool { free.isEmpty }
-
-    mutating func takeHighest() -> AVAudioNodeBus {
-        if free.isEmpty {
-            free = Array(count..<count * 2)
-            count *= 2
-        }
-        return free.removeLast()
-    }
-
-    mutating func giveBack(_ bus: AVAudioNodeBus) {
-        free.append(bus)
-    }
-}
-
 final class LoomAudioNodeDriver: LoomAudioDriver {
     static let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: LoomAudioEngine.sampleRate, channels: 2)!
     static let monoFormat = AVAudioFormat(standardFormatWithSampleRate: LoomAudioEngine.sampleRate, channels: 1)!
     static let mainInputCount = 32
-    static let renderStallSeconds = 0.25
 
     let engine = AVAudioEngine()
     let offline: Bool
@@ -40,7 +15,7 @@ final class LoomAudioNodeDriver: LoomAudioDriver {
     var resumed: (() -> Void)?
     private var observer: NSObjectProtocol?
     private var mainInputs = LoomAudioInputs(count: LoomAudioNodeDriver.mainInputCount)
-    private var renderBaseline: UInt64?
+    private var watch = LoomAudioRenderWatch()
 
     init(offline: Bool) {
         self.offline = offline
@@ -71,7 +46,7 @@ final class LoomAudioNodeDriver: LoomAudioDriver {
         engine.prepare()
         do {
             try engine.start()
-            renderBaseline = engine.outputNode.lastRenderTime.flatMap { $0.isHostTimeValid ? $0.hostTime : nil }
+            watch.started(after: lastRender)
             return true
         } catch {
             return false
@@ -82,12 +57,10 @@ final class LoomAudioNodeDriver: LoomAudioDriver {
 
     func stop() { engine.stop() }
 
+    private var lastRender: UInt64? { engine.outputNode.lastRenderTime.flatMap { $0.isHostTimeValid ? $0.hostTime : nil } }
+
     func isRendering() -> Bool {
-        guard engine.isRunning, let time = engine.outputNode.lastRenderTime, time.isHostTimeValid, time.hostTime != renderBaseline else {
-            return false
-        }
-        renderBaseline = nil
-        return AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: time.hostTime) < Self.renderStallSeconds
+        engine.isRunning && watch.isRendering(last: lastRender) { AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: $0) }
     }
 
     func renderOffline(_ frames: Int) -> Int? {
@@ -127,8 +100,8 @@ final class LoomAudioNodeGraph: LoomAudioGraph {
     private var effectsInputs = LoomAudioInputs(count: LoomAudioSession.voiceLimit + 1)
     private var musicInputs = LoomAudioInputs(count: LoomAudioSession.deckCount)
     private var environmentInputs = LoomAudioInputs(count: LoomAudioSession.voiceLimit)
-    private var distance: (maximum: Float, rolloff: Float) = (60, 1)
-    private var listener = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
+    private var distance = LoomAudioDistance()
+    private var listener = LoomAudioListener.resting
 
     init(_ driver: LoomAudioNodeDriver) {
         self.driver = driver
@@ -152,8 +125,8 @@ final class LoomAudioNodeGraph: LoomAudioGraph {
         musicMixer.outputVolume = music
     }
 
-    func setDistance(maximum: Float, rolloff: Float) {
-        distance = (maximum, rolloff)
+    func setDistance(_ distance: LoomAudioDistance) {
+        self.distance = distance
         if let environment { applyDistance(to: environment) }
     }
 
@@ -204,7 +177,7 @@ final class LoomAudioNodeGraph: LoomAudioGraph {
     private func applyDistance(to environment: AVAudioEnvironmentNode) {
         let parameters = environment.distanceAttenuationParameters
         parameters.distanceAttenuationModel = .inverse
-        parameters.referenceDistance = 1
+        parameters.referenceDistance = LoomAudioDistance.reference
         parameters.maximumDistance = distance.maximum
         parameters.rolloffFactor = distance.rolloff
         environment.reverbParameters.enable = false
@@ -323,14 +296,9 @@ final class LoomAudioStream {
     let player: AVAudioPlayerNode
     let format: AVAudioFormat
     let offline: Bool
-    private var ring: [AVAudioPCMBuffer] = []
-    private var slotEnds: [AVAudioFramePosition] = []
-    private var scheduledEnd: AVAudioFramePosition = 0
-    private var generation = 0
-    private var clip: LoomAudioClip?
-    private var loop = false
-    private var cursor = 0
-    private var ended = true
+    private var buffers: [AVAudioPCMBuffer] = []
+    private var ring = LoomAudioRing()
+    private var cursor: LoomAudioCursor?
     private var converter: AVAudioConverter?
     private var input: AVAudioPCMBuffer?
     private var scratch: [Float] = []
@@ -342,7 +310,7 @@ final class LoomAudioStream {
     }
 
     var bufferBytes: Int {
-        let ringBytes = ring.reduce(0) { $0 + Int($1.frameCapacity) * Int($1.format.channelCount) * 4 }
+        let ringBytes = buffers.reduce(0) { $0 + Int($1.frameCapacity) * Int($1.format.channelCount) * 4 }
         let inputBytes = input.map { Int($0.frameCapacity) * Int($0.format.channelCount) * 4 } ?? 0
         return ringBytes + inputBytes + scratch.count * 4
     }
@@ -352,53 +320,40 @@ final class LoomAudioStream {
     }
 
     func start(_ clip: LoomAudioClip, loop: Bool, from offset: Double = 0) {
-        serial { generation += 1 }
+        serial { ring.expireTickets() }
         player.stop()
         serial {
             prepare(for: clip)
-            self.clip = clip
-            self.loop = loop
-            cursor = min(clip.sourceFrames, max(0, Int(offset * Double(clip.sourceRate))))
-            ended = false
-            scheduledEnd = 0
-            for slot in 0..<ring.count {
-                slotEnds[slot] = -1
-                schedule(slot)
-            }
+            cursor = LoomAudioCursor(clip, loop: loop, from: offset)
+            ring.start(slots: buffers.count)
+            for slot in buffers.indices { schedule(slot) }
         }
     }
 
     func stop() {
         serial {
-            generation += 1
-            clip = nil
-            ended = true
+            ring.expireTickets()
+            ring.end()
+            cursor = nil
         }
         player.stop()
     }
 
     func service() {
-        guard offline, !ended, player.isPlaying, let now = player.lastRenderTime, let time = player.playerTime(forNodeTime: now) else { return }
-        let played = time.sampleTime
-        for slot in 0..<ring.count where slotEnds[slot] >= 0 && slotEnds[slot] <= played {
-            slotEnds[slot] = -1
-            scheduledEnd = max(scheduledEnd, played)
-            schedule(slot)
-            if ended { break }
-        }
+        guard offline, !ring.isEnded, player.isPlaying, let now = player.lastRenderTime, let time = player.playerTime(forNodeTime: now) else { return }
+        while let slot = ring.takeFinished(at: Int(time.sampleTime)) { schedule(slot) }
     }
 
     private func consumed(_ slot: Int, _ ticket: Int) {
-        guard ticket == generation, !ended else { return }
+        guard ring.accepts(ticket) else { return }
         schedule(slot)
     }
 
     private func prepare(for clip: LoomAudioClip) {
-        if ring.isEmpty {
+        if buffers.isEmpty {
             for _ in 0..<Self.slots {
-                if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.chunkFrames) { ring.append(buffer) }
+                if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.chunkFrames) { buffers.append(buffer) }
             }
-            slotEnds = [AVAudioFramePosition](repeating: -1, count: ring.count)
         }
         if let converter, let input, Int(converter.inputFormat.sampleRate) == clip.sourceRate, Int(input.format.channelCount) == clip.channels {
             converter.reset()
@@ -419,27 +374,21 @@ final class LoomAudioStream {
     }
 
     private func schedule(_ slot: Int) {
-        guard slot < ring.count, !ended else { return }
-        let buffer = ring[slot]
-        guard fill(buffer), buffer.frameLength > 0 else {
-            ended = true
-            return
-        }
+        let buffer = buffers[slot]
+        guard ring.refill(slot, { fill(buffer) }) else { return }
         if offline {
-            scheduledEnd += AVAudioFramePosition(buffer.frameLength)
-            slotEnds[slot] = scheduledEnd
             player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
             return
         }
-        let ticket = generation
+        let ticket = ring.ticket
         player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataConsumed) { [weak self] _ in
             Self.queue.async { self?.consumed(slot, ticket) }
         }
     }
 
-    private func fill(_ out: AVAudioPCMBuffer) -> Bool {
+    private func fill(_ out: AVAudioPCMBuffer) -> (frames: Int, isLast: Bool) {
         out.frameLength = 0
-        guard let converter, let input else { return false }
+        guard let converter, let input else { return (0, true) }
         var error: NSError?
         var finished = false
         let status = converter.convert(to: out, error: &error) { requested, state in
@@ -452,29 +401,20 @@ final class LoomAudioStream {
             state.pointee = .haveData
             return input
         }
-        if status == .error || status == .endOfStream || finished { ended = true }
-        return status != .error && out.frameLength > 0
+        return (status == .error ? 0 : Int(out.frameLength), status == .error || status == .endOfStream || finished)
     }
 
     private func read(into buffer: AVAudioPCMBuffer, max wanted: Int) -> Int {
-        guard let clip, clip.sourceFrames > 0 else { return 0 }
+        guard let clip = cursor?.clip else { return 0 }
         let capacity = min(Int(buffer.frameCapacity), scratch.count, Swift.max(0, wanted))
         var filled = 0
-        var position = cursor
-        while filled < capacity {
-            if position >= clip.sourceFrames {
-                guard loop else { break }
-                position = 0
-            }
-            let n = min(capacity - filled, clip.sourceFrames - position)
+        while filled < capacity, let part = cursor?.next(capacity - filled) {
             for channel in 0..<clip.channels {
-                clip.read(channel: channel, from: position, count: n, into: &scratch, at: 0)
-                LoomAudioBufferWriter.store(scratch, count: n, into: buffer, channel: channel, offset: filled)
+                clip.read(channel: channel, from: part.lowerBound, count: part.count, into: &scratch, at: 0)
+                LoomAudioBufferWriter.store(scratch, count: part.count, into: buffer, channel: channel, offset: filled)
             }
-            filled += n
-            position += n
+            filled += part.count
         }
-        cursor = position
         buffer.frameLength = AVAudioFrameCount(filled)
         return filled
     }
