@@ -12,6 +12,37 @@ struct ClientMarkup: Equatable {
         trim()
     }
 
+    static func messages(_ text: String, _ entities: [MessageTextEntity]) -> [ClientMarkup] {
+        let units = Array(text.utf16)
+        var parts: [ClientMarkup] = [], start = 0
+        while start < units.count {
+            let end = Self.cut(units[start ..< min(units.count, start + longest + 64)])
+            let part = Self(cutting: start ..< end, from: Self(text: text, entities: entities))
+            let made = Self(part.text, part.entities)
+            if !made.text.isEmpty { parts.append(made) }
+            start = end
+        }
+        return parts
+    }
+
+    static let longest = 4096
+
+    private static func cut(_ part: ArraySlice<UInt16>) -> Int {
+        guard part.count > longest else { return part.endIndex }
+        let first = part.prefix(longest)
+        let lines = Set("\n\r\u{2028}\u{2029}".utf16), spaces = Set(" \t\u{a0}".utf16)
+        if let gap = first.indices.dropFirst().last(where: { first[$0] == 10 && first[$0 - 1] == 10 }) { return gap + 1 }
+        if let place = first.lastIndex(where: lines.contains) ?? first.lastIndex(where: spaces.contains) { return place + 1 }
+        var end = part.startIndex
+        for letter in String(decoding: part, as: UTF16.self) {
+            guard end + letter.utf16.count <= part.startIndex + longest else { break }
+            end += letter.utf16.count
+        }
+        return end > part.startIndex ? end : part.startIndex + longest
+    }
+
+    private init(text: String, entities: [MessageTextEntity]) { (self.text, self.entities) = (text, entities) }
+
     private static let limit = 16_384
     private static let kinds: [String: MessageTextEntityType] = ["`": .Code, "**": .Bold, "__": .Italic, "~~": .Strikethrough, "||": .Spoiler]
 
