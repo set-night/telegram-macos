@@ -1,0 +1,2 @@
+drafts-Day --theme Day --wait 6 --click 150,435 --wait 3 --type "I will bring the maps and" --wait 3 --click 150,155 --wait 4 --scroll 700,400,0,1 --wait 1
+search-Day --theme Day --wait 6 --click 274,25 --wait 2 --click 150,65 --wait 1 --type priv --wait 2 --click 150,115 --wait 3 --scroll 700,400,0,-1 --wait 1
