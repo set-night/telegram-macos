@@ -102,7 +102,7 @@ struct Canvas {
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
-    private func points(_ r: CGRect) -> Area {
+    func points(_ r: CGRect) -> Area {
         Area(left: Double(r.minX) / scale, top: Double(r.minY) / scale, right: Double(r.maxX) / scale, bottom: Double(r.maxY) / scale)
     }
 

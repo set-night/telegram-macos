@@ -336,7 +336,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.pressed = nil
             buttonPressCancelled = true
         }
-        if let e = painter.presses.target, e.style.disabled || isBusy(e) { painter.presses.end(at: time) }
+        if let e = painter.presses.target ?? painter.ripples.target, e.style.disabled || isBusy(e) { endPress() }
         if let selection = painter.selection {
             let e = selection.element
             if !fieldIsVisible(e) || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
@@ -762,8 +762,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pull(to: p, modifiers: modifiers)
             dragRow(to: p)
         }
-        if let e = painter.presses.target {
-            if held { painter.presses.track(inside: hit(p, { $0 === e }) != nil, at: clock.now) } else { painter.presses.end(at: clock.now) }
+        if let e = painter.presses.target ?? painter.ripples.target {
+            let inside = held && hit(p, { $0 === e }) != nil
+            if held { painter.presses.track(inside: inside, at: clock.now) } else { painter.presses.end(at: clock.now) }
+            if !inside { painter.ripples.end(at: clock.now) }
         }
         if !held {
             painter.pressed = nil
@@ -797,7 +799,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelGlass()
         gesture = nil
         painter.pressed = nil
-        painter.presses.end(at: clock.now)
+        endPress()
         release(at: reorder.pointer)
         loom_host_redraw()
         return true
@@ -894,7 +896,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.reorder = nil
         }
         painter.pressed = nil
-        painter.presses.end(at: clock.now)
+        endPress()
         painter.followsPointer = true
         runtime.perform(action: action, on: e, arguments: values)
     }
@@ -951,6 +953,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         scrollRouter.reset()
         painter.presses.track(inside: false, at: clock.now)
         painter.leftPress = painter.pressed
+        painter.ripples.end(at: clock.now)
         painter.swipes.lift(cancelled: true)
         hover(nil, leavingAt: point)
     }
@@ -959,7 +962,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelLongPress()
         cancelGlass()
         painter.pressed = nil
-        painter.presses.end(at: clock.now)
+        endPress()
         endGlide()
         releaseBar()
         release(at: pressedPoint)
@@ -973,6 +976,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let child = pressedChild
         pressedChild = nil
         child?.settlePress()
+    }
+
+    var ripples: Ripples { painter.ripples }
+
+    private func endPress() {
+        painter.presses.end(at: clock.now)
+        painter.ripples.end(at: clock.now)
     }
 
     private func cancelLongPress() {
@@ -1034,7 +1044,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         buttonPressCancelled = false
         selectingText = false
         (painter.pressed, painter.leftPress) = (nil, nil)
-        painter.presses.end(at: clock.now)
+        endPress()
         release(at: pressedPoint)
         pressedPoint = p
         pressStart = p
@@ -1154,7 +1164,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if e.kind == .segments, !e.style.disabled { painter.holdTitles(e, at: local) }
-        if !selectingText, pressedLink == nil { painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion) }
+        if !selectingText, pressedLink == nil {
+            painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion)
+            painter.ripples.begin(e, at: local, time: clock.now)
+        }
         if let action = e.style.onLongPress, !e.style.disabled, pressedLink == nil {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e, !e.style.disabled else { return }
@@ -1177,8 +1190,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return hover(p)
         }
         painter.bar.isFrozen = false
-        if button == 0, painter.presses.target != nil {
-            painter.presses.end(at: clock.now)
+        if button == 0, painter.presses.target != nil || painter.ripples.target != nil {
+            endPress()
             loom_host_redraw()
         }
         if let menu = painter.hostMenu {
