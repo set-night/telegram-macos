@@ -1,0 +1,18 @@
+mkdir -p libs && : > libs/prelude.loom
+cat > libs/TelegramLibraries.json <<'J'
+[{"name": "ui", "summary": "Host", "functions": [{"name": "menu", "summary": "Menu", "kind": "action", "access": "user", "parameters": ["event", "items", "hoverEvent", "options"], "parameterTypes": ["string", "[any]", "string", "record"], "optional": 2}]}]
+J
+cat > menu.loom <<'L'
+import ui
+on picked(id) { emit("picked", id) }
+VStack(spacing: 14, alignment: .leading) {
+    Text("Saved Messages").font(size: 20, weight: 700)
+    Text("Right click for the menu").color(.secondary)
+}.padding(24).fillWidth().fillHeight().onMenu {
+    ui.menu("picked", ["Reply", ["title": "Copy", "id": "copy", "key": "⌘C"], ["title": "Pin", "id": "pin", "enabled": false], ["title": "Notifications", "id": "on", "checked": true], ["title": "Mute", "id": "mute", "items": [["title": "For 1 Hour", "id": 1], ["title": "For 1 Day", "id": 24], ["title": "Forever", "id": 0]]], ["separator": true], ["title": "Delete", "id": "delete", "destructive": true]])
+}
+L
+for t in Day Night; do
+  LoomDesktop menu.loom --prelude libs/prelude.loom --size 420x300 --scale 2 --theme $t --menu 40,60 --shot "$OUT/menu-$t.png"
+  LoomDesktop menu.loom --prelude libs/prelude.loom --size 420x300 --scale 2 --theme $t --menu 40,60 --key up --key up --key right --shot "$OUT/submenu-$t.png"
+done
