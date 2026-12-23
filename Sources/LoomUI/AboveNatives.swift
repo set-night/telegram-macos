@@ -669,3 +669,63 @@ extension LoomView {
         }
     }
 }
+
+public final class LoomPresentationHost: NSView {
+    public var followsElementFrame = false
+    private(set) var loadedForeground: CALayer?
+    weak var owner: LoomView?
+    weak var element: Element?
+
+    var foreground: CALayer {
+        if let loadedForeground { return loadedForeground }
+        let created = CALayer()
+        created.zPosition = 1
+        layer?.addSublayer(created)
+        loadedForeground = created
+        return created
+    }
+
+    public override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    public required init?(coder: NSCoder) { fatalError() }
+
+    public override var isFlipped: Bool { true }
+    public override var wantsUpdateLayer: Bool { true }
+    public override func updateLayer() {}
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, let owner, let element, element.rendered else { return nil }
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        let inParent = CGPoint(x: local.x + element.frame.minX, y: local.y + element.frame.minY)
+        if Renderer.foregroundHit(element, inParent) { return owner }
+        if let hit = owner.resolveNativeHit(super.hitTest(point), point: point, root: self, rootHit: nil), hit !== self { return hit }
+        return nil
+    }
+    public override func isAccessibilityElement() -> Bool { false }
+}
+
+extension Renderer {
+    static func foregroundHit(_ e: Element, _ p: CGPoint) -> Bool {
+        LoomPresentationPlan.foregroundHit(e, p, painted: paintedHit)
+    }
+}
+
+final class LoomHostedPresentation {
+    weak var element: Element?
+    weak var host: LoomPresentationHost?
+    weak var originalLayer: CALayer?
+    var originalOffset: CGPoint = .zero
+
+    init(element: Element, host: LoomPresentationHost) {
+        self.element = element
+        self.host = host
+    }
+
+    func originalFrame(in root: CALayer) -> CGRect? {
+        guard let element, let originalLayer, Renderer.reaches(originalLayer, root) else { return nil }
+        return originalLayer.convert(element.frame.offsetBy(dx: originalOffset.x, dy: originalOffset.y), to: root)
+    }
+}
