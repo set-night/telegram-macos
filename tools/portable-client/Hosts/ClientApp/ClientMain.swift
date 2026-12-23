@@ -30,6 +30,7 @@ final class ClientMain {
     private var drafts: [PeerId: Draft] = [:]
     private var forwarding: [MessageId] = []
     private let resolving = MetaDisposable()
+    private let exporting = MetaDisposable()
     private let facts = MetaDisposable()
     private lazy var saver = FileSaver(media.downloads) { [weak self] in self?.saved($0) }
 
@@ -42,17 +43,20 @@ final class ClientMain {
         let pictures = ClientPictures(account)
         avatars = ClientAvatars(labels, pictures: pictures)
         media = ClientMedia(account, engine: engine, pictures: pictures)
-        pages = ClientPages(app, account: ClientAccount(account, labels: labels, avatars: avatars, sample: app.sample, proxy: app.proxies?.summary ?? .single(.null)), labels: labels, avatars: avatars)
+        pages = ClientPages(app, account: ClientAccount(account, accounts: app.session.accounts, labels: labels, avatars: avatars, sample: app.sample, proxy: app.proxies?.summary ?? .single(.null)), labels: labels, avatars: avatars)
         pages.chat = { [weak self] in self?.open($0) }
         pages.leave = { [weak self] id in self?.chat(id) { self?.perform("leave", id, $0) } }
         let chats = try ClientChats(app, account: account, avatars: avatars, open: { [weak self] in self?.open($0) }, menu: { [weak self] id in self?.rowMenu(id) })
         self.chats = chats
         app.place(chats.screen, "chats")
-        app.show(["stage": "main", "chat": .null, "forwarding": "", "searching": false, "search": "", "settings": false, "page": .null, "modal": .null])
+        app.show(["stage": "main"])
     }
 
     deinit {
+        history?.type(false)
+        media.stop()
         resolving.dispose()
+        exporting.dispose()
         facts.dispose()
     }
 
@@ -270,9 +274,10 @@ extension ClientMain: ClientHistoryDelegate {
             app.focus("draft")
         case "copyLayout": _ = Screen.copy(message.text)
         case "copyLink":
-            let _ = (engine.messages.exportMessageLink(peerId: id.peerId, messageId: id) |> deliverOnMainQueue).start(next: { [weak self] link in
-                if let link { _ = Screen.copy(link) } else { self?.failed() }
-            })
+            exporting.set((engine.messages.exportMessageLink(peerId: id.peerId, messageId: id) |> deliverOnMainQueue).start(next: { [weak self] link in
+                guard let self else { return }
+                if let link { _ = Screen.copy(link) } else { self.failed() }
+            }))
         case "edit":
             draft { ($0.edit, $0.reply, $0.forward) = (id, nil, []) }
             setDraft(message.text)
