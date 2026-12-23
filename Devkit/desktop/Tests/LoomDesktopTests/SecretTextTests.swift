@@ -103,4 +103,24 @@ final class SecretTextTests: XCTestCase {
         XCTAssertFalse(holds(screen, "7"))
         XCTAssertFalse(holds(screen, "1734"))
     }
+
+    func testNoCacheKeepsTheTextOfASecretField() throws {
+        for limit in [1, 4] {
+            let screen = try open(#"VStack { TextField("Phrase").secretField("phrase").lineLimit(\#(limit)); TextField("Name").id("name").lineLimit(\#(limit)) }"#)
+            screen.setText("phrase", "abandon")
+            screen.setText("name", "Anna")
+            screen.frame(size, scale: 1, time: 1)
+            XCTAssertTrue(holds(screen, "Anna"))
+            XCTAssertFalse(holds(screen, "abandon"))
+        }
+    }
+
+    func testNoCacheKeepsTheDigitsOfASecretCode() throws {
+        let screen = try open(#"VStack { CodeField(count: 4).secretField("code"); CodeField(count: 4).id("open") }"#)
+        screen.setText("code", "1734")
+        screen.setText("open", "28")
+        screen.frame(size, scale: 1, time: 1)
+        for shown in ["28", "2", "8"] { XCTAssertTrue(holds(screen, shown), shown) }
+        for hidden in ["1734", "1", "7", "3", "4"] { XCTAssertFalse(holds(screen, hidden), hidden) }
+    }
 }

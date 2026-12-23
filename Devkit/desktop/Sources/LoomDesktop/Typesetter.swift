@@ -280,8 +280,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func keep(_ block: TextBlock) { block.stamp = frame }
 
-    func line(_ text: String, _ face: Face, _ ink: Ink, width: Double = .infinity) -> TextBlock {
-        block(Key(spans: [Span(text: text.isEmpty ? "\u{200b}" : text, face: face, ink: ink)], width: width, limit: 1))
+    func line(_ text: String, _ face: Face, _ ink: Ink, width: Double = .infinity, secret: Bool = false) -> TextBlock {
+        block(Key(spans: [Span(text: text.isEmpty ? "\u{200b}" : text, face: face, ink: ink)], width: width, limit: 1, secret: secret))
     }
 
     func content(_ e: Element, drawing: Bool = false) -> Content {

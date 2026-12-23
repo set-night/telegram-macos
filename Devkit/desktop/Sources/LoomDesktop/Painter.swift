@@ -1275,7 +1275,7 @@ final class Painter {
             let current = !e.style.disabled && index == active.map { min($0.edit.caret, Field.limit(e) - 1) }
             c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: current ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
             guard digits.indices.contains(index) else { continue }
-            let block = type.line(String(digits[index]), face, ink)
+            let block = type.line(String(digits[index]), face, ink, secret: !e.style.secretField.isEmpty)
             c.text(block, x: Double(cell.minX), y: Double(cell.midY - block.size.height / 2), width: Double(cell.width), align: .center)
         }
     }
