@@ -176,7 +176,7 @@ final class ChatLoomHistoryRowNode: PlatformAccessibilityNode {
     }
 }
 
-public final class ChatLoomHistoryModel: NSObject, HostedRowOwner, InteractionContentViewProtocol, QuickPreviewSource {
+public final class ChatLoomHistoryModel: HostedRowOwner, InteractionContentViewProtocol, QuickPreviewSource {
     public static let duration: Double = 0.2
     static let bottomPinTolerance: CGFloat = 0.01
 
@@ -384,13 +384,12 @@ public final class ChatLoomHistoryModel: NSObject, HostedRowOwner, InteractionCo
         ContainedViewLayoutTransition.immediate.updateFrame(view: view.view, frame: CGRect(origin: view.view.frame.origin, size: size))
     }
 
-    public override convenience init() {
+    public convenience init() {
         self.init(frame: Self.defaultViewportFrame)
     }
 
     public init(frame: NSRect) {
         initialViewportFrame = frame
-        super.init()
         _ = ChatLoomHistoryModel.installTwidgetResolver
     }
 
