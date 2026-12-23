@@ -1,7 +1,7 @@
-name: Document subject wire on Intel
+name: Document subject wire on current loom
 on:
   push:
-    branches: [ci/telegram-document-subject-wire-intel-20261223]
+    branches: [ci/telegram-document-wire-3c44385]
     paths: [r04/**, .github/workflows/subject-macos.yml]
 
 permissions:
@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-      TELEGRAM_BASE: e568d1c21b5c5932ef67fca61523e527dda14585
+      TELEGRAM_BASE: 3c44385e90cbad0b29531cb0e3bf9ff41a295abe
       R04_USE_SPARSE_INDEX: "1"
       R04_WIRE_ONLY: "1"
     steps:
@@ -44,3 +44,36 @@ jobs:
         run: |
           bash r04/subject-vision.sh stage "$RUNNER_TEMP/telegram-source" "$TELEGRAM_BASE" "$RUNNER_TEMP/patched" r04/candidate.patch
           bash r04/subject-vision.sh run "$RUNNER_TEMP/patched" --original
+
+  portable:
+    runs-on: ubuntu-latest
+    container: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+    timeout-minutes: 8
+    env:
+      TELEGRAM_BASE: 3c44385e90cbad0b29531cb0e3bf9ff41a295abe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run unchanged wire tests and candidate regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_git="$RUNNER_TEMP/telegram-source"
+          project="$RUNNER_TEMP/wire"
+          git init "$source_git"
+          git -C "$source_git" remote add telegram https://github.com/TelegramMessenger/telegram-macos.git
+          git -C "$source_git" config remote.telegram.promisor true
+          git -C "$source_git" config remote.telegram.partialclonefilter blob:none
+          git -C "$source_git" fetch --no-tags --depth=1 --filter=blob:none telegram "$TELEGRAM_BASE"
+          git -C "$source_git" sparse-checkout set packages/DocumentXPC/Sources/DocumentRecords packages/DocumentXPC/Sources/DocumentMessages packages/DocumentXPC/Tests/DocumentMessagesTests
+          git -C "$source_git" checkout --detach FETCH_HEAD
+          test "$(git -C "$source_git" rev-parse HEAD)" = "$TELEGRAM_BASE"
+          mkdir "$project"
+          cp linux/Package.swift "$project/"
+          cp -r "$source_git/packages/DocumentXPC/"{Sources,Tests} "$project/"
+          swift --version
+          swift test --package-path "$project" --jobs 2 -c release --filter DocumentMessagesTests
+          git -C "$source_git" apply --include='packages/DocumentXPC/Sources/DocumentMessages/*' --include='packages/DocumentXPC/Tests/DocumentMessagesTests/*' "$PWD/r04/candidate.patch"
+          cp -r "$source_git/packages/DocumentXPC/"{Sources,Tests} "$project/"
+          swift test --package-path "$project" --jobs 2 -c release --filter DocumentMessagesTests

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-base=e568d1c21b5c5932ef67fca61523e527dda14585
+base=3c44385e90cbad0b29531cb0e3bf9ff41a295abe
 ios_path=submodules/telegram-ios
 phone_path=submodules/libphonenumber
 
@@ -74,7 +74,7 @@ run)
     xcrun swift --version
     run_tests() {
         name=$1
-        log="$stage/$name.log"
+        log="$stage/$(printf '%s' "$name" | tr / _).log"
         if ! xcrun swift test --package-path "$stage/packages/DocumentXPC" --scratch-path "$stage/build" \
             --jobs 2 --filter "$name" 2>&1 | tee "$log"; then
             return 1

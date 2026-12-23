@@ -1,6 +1,6 @@
 diff --git a/packages/DocumentXPC/Sources/DocumentMessages/DocumentSubjectWire.swift b/packages/DocumentXPC/Sources/DocumentMessages/DocumentSubjectWire.swift
 new file mode 100644
-index 000000000..168f51865
+index 0000000000000000000000000000000000000000..168f518650d1e9742383d007cbc49e32f447c26b
 --- /dev/null
 +++ b/packages/DocumentXPC/Sources/DocumentMessages/DocumentSubjectWire.swift
 @@ -0,0 +1,55 @@
@@ -60,7 +60,7 @@ index 000000000..168f51865
 +    }
 +}
 diff --git a/packages/DocumentXPC/Sources/DocumentXPC/DocumentProtocol.swift b/packages/DocumentXPC/Sources/DocumentXPC/DocumentProtocol.swift
-index 1997aee35..a5e85790c 100644
+index ccd5b5717af9f91648a39a7a674d656cf3ffa748..05229a44e370b885d1cf5b4aa2d6083f76b9db0f 100644
 --- a/packages/DocumentXPC/Sources/DocumentXPC/DocumentProtocol.swift
 +++ b/packages/DocumentXPC/Sources/DocumentXPC/DocumentProtocol.swift
 @@ -18,7 +18,7 @@ extension DocumentLimits {
@@ -73,7 +73,7 @@ index 1997aee35..a5e85790c 100644
          if clear, !SurfaceBytes.zero(result) { return nil }
          return result
 diff --git a/packages/DocumentXPC/Sources/DocumentXPC/DocumentSubjectWire.swift b/packages/DocumentXPC/Sources/DocumentXPC/DocumentSubjectWire.swift
-index af8d95276..b9ef13f98 100644
+index af8d95276172628fb2a85d75df1ef6ad7da13fd3..0a7638665406ace69beae80f2ad19372bf9b1734 100644
 --- a/packages/DocumentXPC/Sources/DocumentXPC/DocumentSubjectWire.swift
 +++ b/packages/DocumentXPC/Sources/DocumentXPC/DocumentSubjectWire.swift
 @@ -1,7 +1,8 @@
@@ -141,7 +141,7 @@ index af8d95276..b9ef13f98 100644
          }
          guard let space, drawable(space) else { return nil }
          return space
-@@ -65,13 +58,16 @@ public enum DocumentSubjectWire {
+@@ -65,13 +58,14 @@ public enum DocumentSubjectWire {
  
      static func validPoint(_ point: CGPoint) -> CGPoint? { (0 ... 1).contains(point.x) && (0 ... 1).contains(point.y) ? point : nil }
  
@@ -150,9 +150,7 @@ index af8d95276..b9ef13f98 100644
 -        return metadata
 +    static func accepts(_ data: Data, surface: AnyObject) -> DocumentSubject? {
 +        guard let surface = MacRaster.surface(from: surface), validInput(width: surface.width, height: surface.height) else { return nil }
-+        let layout = DocumentSurfaceLayout(width: surface.width, height: surface.height, pixelBytes: surface.bytesPerElement, bytesPerRow: surface.bytesPerRow,
-+                                           allocationSize: surface.allocationSize, planeCount: surface.planeCount, pixelFormat: surface.pixelFormat)
-+        return DocumentSubjectReplyWire.accepts(data, layout: layout, maximumRowBytes: MacRaster.alignedSurfaceRowBytes(surface.width * 4))
++        return DocumentSubjectReplyWire.accepts(data, layout: DocumentLimits.surfaceLayout(surface), maximumRowBytes: MacRaster.alignedSurfaceRowBytes(surface.width * 4))
      }
  
 -    static func lifted(_ data: Data, surface: IOSurface) -> DocumentLiftedSubject? {
@@ -165,7 +163,7 @@ index af8d95276..b9ef13f98 100644
  }
 diff --git a/packages/DocumentXPC/Tests/DocumentMessagesTests/DocumentSubjectWireTests.swift b/packages/DocumentXPC/Tests/DocumentMessagesTests/DocumentSubjectWireTests.swift
 new file mode 100644
-index 000000000..ec337c584
+index 0000000000000000000000000000000000000000..ec337c584922c890fbf586c51423e95dba725cab
 --- /dev/null
 +++ b/packages/DocumentXPC/Tests/DocumentMessagesTests/DocumentSubjectWireTests.swift
 @@ -0,0 +1,76 @@
@@ -246,7 +244,7 @@ index 000000000..ec337c584
 +    }
 +}
 diff --git a/packages/PlatformMac/Sources/PlatformRasterMac/MacRaster.swift b/packages/PlatformMac/Sources/PlatformRasterMac/MacRaster.swift
-index 10da49b7f..ca2b37fba 100644
+index 3f19a49eeb7f301f391cdb6398cc9c17abd829bb..6f93d09d676fff700c4460f83dbe6a783bf2910a 100644
 --- a/packages/PlatformMac/Sources/PlatformRasterMac/MacRaster.swift
 +++ b/packages/PlatformMac/Sources/PlatformRasterMac/MacRaster.swift
 @@ -18,6 +18,14 @@ public struct MacRasterLayout {
