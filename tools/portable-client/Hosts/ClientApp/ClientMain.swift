@@ -64,6 +64,10 @@ final class ClientMain {
         showQuote()
     }
 
+    func settled() {}
+
+    func finish() {}
+
     func open(_ peerId: PeerId, message: MessageId? = nil) {
         if !forwarding.isEmpty {
             drafts[peerId, default: Draft()].forward = forwarding

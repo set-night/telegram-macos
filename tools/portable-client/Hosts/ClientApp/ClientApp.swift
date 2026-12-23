@@ -17,7 +17,7 @@ final class ClientApp {
     private let options: ClientOptions
     private let folder: URL
     private(set) var window: Screen?
-    private var screens: [String: Screen] = [:]
+    private(set) var screens: [String: Screen] = [:]
     private var auth: ClientAuth?
     private var wanted: String?
     private(set) var main: ClientMain?
