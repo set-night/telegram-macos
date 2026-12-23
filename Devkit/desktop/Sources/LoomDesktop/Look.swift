@@ -28,6 +28,7 @@ final class Look {
     let draws: Bool
     let clips: Bool
     let bounded: Bool
+    let masked: Bool
     let opacity: Double
     let padding: Insets
     let surface: Surface
@@ -47,6 +48,7 @@ final class Look {
         draws = Self.draws(e.kind)
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
+        masked = s.mask != .null
         opacity = Double(s.opacity)
         padding = s.padding
         surface = Self.surface(e, palette)
