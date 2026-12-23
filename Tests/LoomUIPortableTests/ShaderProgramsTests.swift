@@ -21,7 +21,7 @@ final class ShaderProgramsTests: XCTestCase {
     func testTheNewestBundleWinsAndBuiltInsHaveAPrefix() {
         let bench = Bench(), programs = bench.programs
         XCTAssertNil(programs.pipeline("wave"))
-        programs.add(["wave": "old wave", "loom_tint": "tint", "tint3": "t3"])
+        programs.add(["wave": "old wave", "loom_wave": "prefixed wave", "loom_tint": "tint"])
         XCTAssertEqual(programs.pipeline("wave"), "old wave", "a new bundle is searched for what was missing")
         XCTAssertEqual(programs.pipeline("tint"), "tint")
         programs.add(["wave": "new wave", "glow": "glow"])
@@ -82,10 +82,24 @@ final class ShaderProgramsTests: XCTestCase {
         XCTAssertEqual(programs.pipeline("wave", library: key, instanced: true), "own+instanced")
         XCTAssertEqual(programs.pipeline("wave"), "shared")
         XCTAssertEqual(programs.pipeline("tint", library: key), "tint", "the rest comes from the bundles")
+        XCTAssertEqual(programs.pipeline("tint", library: key, instanced: true), "tint+instanced")
         XCTAssertNil(programs.pipeline("hidden", library: key))
         XCTAssertEqual(programs.function("wave", library: key), "own")
         XCTAssertEqual(programs.function("loom_tint", library: key), "tint")
         XCTAssertEqual(programs.function("wave", library: 1), "shared")
+    }
+
+    func testADocumentThatWentAwayIsCompiledAgain() {
+        let bench = Bench()
+        let key = bench.request("a", as: "first")
+        bench.compiles[0](["own": "own a"], nil)
+        for i in 0..<16 { _ = bench.request("\(i)", embedded: [:]) }
+        XCTAssertNil(bench.programs.pipeline("own", library: key))
+        XCTAssertEqual(bench.request("a", as: "again"), key)
+        XCTAssertEqual(bench.compiles.count, 2)
+        bench.compiles[1](["own": "own a"], nil)
+        XCTAssertEqual(bench.ready, ["first", "again"])
+        XCTAssertEqual(bench.programs.pipeline("own", library: key), "own a")
     }
 
     func testSixteenDocumentsStayAndTheLongestUnusedGoes() {
@@ -96,7 +110,10 @@ final class ShaderProgramsTests: XCTestCase {
             XCTAssertNil(programs.pipeline("broken", library: key))
         }
         XCTAssertEqual(bench.request("0"), keys[0])
+        let before = bench.built.count
         let more = bench.request("16", embedded: ["own": "own 16"])
+        XCTAssertEqual(programs.pipeline("own", library: keys[0]), "own 0")
+        XCTAssertEqual(bench.built.count, before, "the pipelines of the others stay")
         XCTAssertNotNil(programs.pipeline("own", library: more))
         XCTAssertNil(programs.pipeline("own", library: keys[1]), "its pipelines go too")
         XCTAssertEqual(programs.pipeline("own", library: keys[0]), "own 0")

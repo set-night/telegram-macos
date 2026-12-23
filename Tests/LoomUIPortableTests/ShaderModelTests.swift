@@ -76,7 +76,9 @@ final class ShaderModelTests: XCTestCase {
     func testArgumentsMoveWhenTheRequestAsksForIt() {
         let moving = request("wave", ["animatesArgs": .bool(true)])
         var model = LoomShaderModel()
+        XCTAssertFalse(model.apply(moving, arguments: arguments(1), curve: linear).moves)
         XCTAssertFalse(model.apply(moving, arguments: arguments(2), curve: linear).moves, "nothing is shown yet")
+        XCTAssertNil(model.curve(linear))
         model.drew(size: size)
         XCTAssertFalse(model.apply(moving, arguments: arguments(2), curve: linear).moves)
         XCTAssertTrue(model.apply(moving, arguments: arguments(6), curve: linear).moves)

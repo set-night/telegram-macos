@@ -114,6 +114,8 @@ final class ShaderSurfacesTests: XCTestCase {
         XCTAssertEqual([pool.count, ring.surfaces.count], [1, 1])
         XCTAssertTrue(try XCTUnwrap(ring.next(width: 4, height: 3, space: space)).frame === first.frame, "the pool gives the old one back")
         XCTAssertEqual(made, 2)
+        XCTAssertEqual(ring.next(width: 4, height: 6, space: space)?.frame.height, 6, "another height alone is another size")
+        XCTAssertEqual(ring.next(width: 4, height: 3, space: space)?.frame.height, 3)
         let other = Area()
         XCTAssertFalse(try XCTUnwrap(ring.next(width: 4, height: 3, space: other)).frame === first.frame)
         XCTAssertEqual(ring.next(width: 4, height: 3, space: other)?.index, 0, "nothing of the new ring is shown yet")
