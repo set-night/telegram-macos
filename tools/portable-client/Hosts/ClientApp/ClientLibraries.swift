@@ -35,6 +35,7 @@ final class ClientLibraries: ScreenLibraries {
             }
         }
         LoomAppData.install(result, qrMatrix: { _ in .null }, formatPhone: ClientPhone.format, backend: { [weak self] _, scope in self?.backend(scope) })
+        LoomAppData.installTokenizer(result, ClientSettingsSearch.words)
         dialogs(result)
         extend(result)
         return result
