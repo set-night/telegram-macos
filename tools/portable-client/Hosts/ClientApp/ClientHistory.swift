@@ -15,6 +15,8 @@ struct ClientChatHeader {
     var filesBanned = false
     var isSlow = false
     var muted = false
+    var isAway = false
+    var unread = 0
 }
 
 protocol ClientHistoryDelegate: AnyObject {
@@ -120,6 +122,10 @@ final class ClientHistory {
                 self?.header.typing = labels.activity(active, group: labels.isGroup(peer))
                 self?.present()
             }))
+        disposables.add((engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.PeerUnreadCount(id: peerId)) |> deliverOnMainQueue).start(next: { [weak self] count in
+            self?.header.unread = count
+            self?.present()
+        }))
         disposables.add(engine.peers.fetchAndUpdateCachedPeerData(peerId: peerId).start())
         load(account.viewTracker.aroundMessageOfInterestHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), count: Self.page))
     }
@@ -178,14 +184,19 @@ final class ClientHistory {
         type(false)
         unread = nil
         let _ = enqueueMessages(account: account, peerId: peerId, messages: messages).start()
+        showLatest()
+    }
+
+    func showLatest() {
         goal = .bottom
-        if later != nil { load(around: .upperBound) }
+        if later != nil || loading { load(around: .upperBound) }
+        loom_host_redraw()
     }
 
     func forward(_ ids: [MessageId]) {
         let messages = ids.map { EnqueueMessage.forward(source: $0, threadId: nil, grouping: .auto, attributes: [], correlationId: nil) }
         let _ = enqueueMessages(account: account, peerId: peerId, messages: messages).start()
-        goal = .bottom
+        showLatest()
     }
 
     func type(_ active: Bool) {
@@ -261,6 +272,7 @@ final class ClientHistory {
     }
 
     private static let unreadKey = 4_999_999_999
+    private static let away: CGFloat = 60
 
     private lazy var list = screen.scroller
 
@@ -275,10 +287,20 @@ final class ClientHistory {
     }
 
     private func settle() -> Bool {
-        guard let list, !rows.isEmpty, list.contentSize.height > 0 else { return false }
+        guard let list, !rows.isEmpty, list.contentSize.height > 0 else {
+            place(away: false)
+            return false
+        }
         let moved = pursue(list)
         look(list)
+        place(away: later != nil || list.maxScrollOffset - list.scrollOffset.y > Self.away)
         return moved
+    }
+
+    private func place(away: Bool) {
+        guard away != header.isAway else { return }
+        header.isAway = away
+        present()
     }
 
     private func pursue(_ list: Element) -> Bool {
@@ -323,11 +345,16 @@ final class ClientHistory {
         guard !loading else { return }
         if earlier != nil, list.scrollOffset.y < 600, let first = entries.first?.index {
             loading = true
-            DispatchQueue.main.async { [weak self] in self?.load(around: .message(first)) }
+            DispatchQueue.main.async { [weak self] in self?.page(from: first) }
         } else if later != nil, list.maxScrollOffset - list.scrollOffset.y < 600, let last = entries.last?.index {
             loading = true
-            DispatchQueue.main.async { [weak self] in self?.load(around: .message(last)) }
+            DispatchQueue.main.async { [weak self] in self?.page(from: last) }
         }
+    }
+
+    private func page(from index: MessageIndex) {
+        if case .bottom? = goal { return }
+        load(around: .message(index))
     }
 
     private func markRead(_ index: MessageIndex) {
