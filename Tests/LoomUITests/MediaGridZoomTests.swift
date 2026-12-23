@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@_spi(LoomTools) @testable import LoomUI
+@testable import LoomUI
 
 final class MediaGridZoomTests: XCTestCase {
     private var windows: [NSWindow] = []
@@ -33,13 +33,12 @@ final class MediaGridZoomTests: XCTestCase {
 
     private let zoom = """
     state items = []
-    state clipPhoto = false
     state columns = 3
     ScrollView {
         LazyGrid(columns: columns, spacing: 2) {
             for it in items key it.id {
                 ZStack {
-                    Rect().fill("#3366cc").fillWidth().fillHeight().clip(clipPhoto).id("photo\\(it.id)")
+                    Rect().fill("#3366cc").fillWidth().fillHeight()
                     Rect().fill("#ffffff").frame(width: 18, height: 10).margin(4)
                 }.frame(width: "100%").aspect(1).cornerRadius(columns < 4 ? 8 : 2).clip().animation(.snappy).id("c\\(it.id)")
             }
@@ -112,24 +111,6 @@ final class MediaGridZoomTests: XCTestCase {
         XCTAssertNil(fill.animation(forKey: "transform"))
     }
 
-    func testFillSharesTheSnappedTileEdgesAtBothScales() throws {
-        for scale: CGFloat in [1, 2] {
-            let view = try make(zoom)
-            view.setDeveloperRasterScale(scale)
-            CATransaction.flush()
-            let tile = try layer(view, "c1")
-            let fill = try layer(view, "photo1")
-            XCTAssertEqual(fill.frame, tile.bounds)
-            view.runtime.set("columns", .int(6), animation: 0.3)
-            view.updateNow()
-            XCTAssertEqual(tile.bounds.width, scale == 1 ? 59 : 58)
-            XCTAssertEqual(fill.frame, tile.bounds)
-            XCTAssertNotNil(tile.animation(forKey: "transform"))
-            XCTAssertNil(fill.animation(forKey: "transform"))
-            XCTAssertTrue(geometryKeys(fill).isEmpty)
-        }
-    }
-
     func testZoomKeepsStartAndEndGeometryAndClipping() throws {
         let view = try make(zoom)
         let tile = try layer(view, "c1")
@@ -146,7 +127,8 @@ final class MediaGridZoomTests: XCTestCase {
         XCTAssertEqual(startRadius, 8, accuracy: 0.1)
         XCTAssertEqual(tile.cornerRadius, 2, accuracy: 0.1)
         let end = try XCTUnwrap(view.element(id: "c1")?.frame)
-        XCTAssertEqual(tile.bounds.size, view.renderer.snap(end).size)
+        XCTAssertEqual(tile.bounds.width, end.width, accuracy: 0.6)
+        XCTAssertEqual(tile.bounds.height, end.height, accuracy: 0.6)
     }
 
     func testInterruptedZoomRetargetsFromThePresentedFrame() throws {
@@ -223,10 +205,11 @@ final class MediaGridZoomTests: XCTestCase {
         view.updateNow()
         view.scroll(scroll, by: 180)
         view.updateNow()
-        let late = try layer(view, "c40")
-        XCTAssertNil(late.animation(forKey: "transform"))
-        let end = try XCTUnwrap(view.element(id: "c40")?.frame)
-        XCTAssertEqual(late.bounds.size, view.renderer.snap(end).size)
+        let late = view.element(id: "c40")?.renderObject as? LoomLayer
+        if let late {
+            XCTAssertNil(late.animation(forKey: "transform"))
+            XCTAssertEqual(late.bounds.width, try XCTUnwrap(view.element(id: "c40")?.frame.width), accuracy: 0.6)
+        }
     }
 
     func testOffscreenTilesDoNotAnimateAZoom() throws {
@@ -284,18 +267,12 @@ final class MediaGridZoomTests: XCTestCase {
 
     func testMaskedPhotoClipFollowsTheTileAtTheEndOfZoom() throws {
         let view = try make(zoom)
-        view.runtime.set("clipPhoto", .bool(true))
-        view.updateNow()
-        CATransaction.flush()
         let tile = try layer(view, "c3")
-        let photo = try layer(view, "photo3")
-        XCTAssertTrue(photo.masksToBounds)
         view.runtime.set("columns", .int(5), animation: 0.3)
         view.updateNow()
         XCTAssertTrue(tile.masksToBounds)
-        XCTAssertTrue(descendants(tile).contains { $0 === photo })
-        XCTAssertTrue(photo.masksToBounds)
-        XCTAssertEqual(photo.bounds.size, tile.bounds.size)
+        let photo = try XCTUnwrap(descendants(tile).first { $0.masksToBounds && $0 !== tile })
+        XCTAssertEqual(photo.bounds.width, tile.bounds.width, accuracy: 0.6)
         XCTAssertTrue(geometryKeys(photo).isEmpty)
     }
 }

@@ -86,7 +86,9 @@ func listen() {
     loom_host_access { id, part, action, value, text in
         Desktop.screen?.perform(id, part: part, action: action, value: value, text: String(cString: text))
     }
+    loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
     loom_host_on_lift { Desktop.screen?.lift() ?? false }
+    loom_host_on_scroll_cancel { Desktop.screen?.cancelScroll() }
     loom_host_on_pinch { kind, x, y, magnification in
         guard let phase = Screen.Pinch(rawValue: kind) else { return }
         Desktop.screen?.pinch(CGPoint(x: Double(x), y: Double(y)), by: Double(magnification), phase)

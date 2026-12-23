@@ -228,10 +228,34 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(links.map(\.range), expected.map { (text as NSString).range(of: $0) })
     }
 
+    func testKeycapEmojiAreNotHashtags() {
+        XCTAssertEqual(detected("Press #️⃣ now", hashtags: true), [])
+        XCTAssertEqual(detected("Press *️⃣ or 5️⃣", hashtags: true), [])
+        XCTAssertEqual(detected("Use #tag\u{fe0f}\u{20e3} now", hashtags: true), ["#tag"])
+        XCTAssertEqual(detected("Use #cafe\u{301} now", hashtags: true), ["#cafe\u{301}"])
+    }
+
     func testLinkRunsSplitTextAroundLinks() {
         let runs = textLinkRuns(in: "Site: https://example.com/a, mail john@example.com!")
         XCTAssertEqual(runs.map(\.text), ["Site: ", "https://example.com/a", ", mail ", "john@example.com", "!"])
         XCTAssertEqual(runs.map(\.linked), [false, true, false, true, false])
+    }
+
+    func testEarlierColonsDoNotHideLinksWithoutADot() {
+        XCTAssertEqual(detected("Wallet: tc://?domain=Alice"), ["tc://?domain=Alice"])
+        #if !canImport(ObjectiveC)
+        let cases: [(String, [String])] = [
+            ("Wiki: http://localhost/x", ["http://localhost/x"]),
+            (":) tg://settings", ["tg://settings"]),
+            ("From: Anna, re: the wiki: http://localhost/x", ["http://localhost/x"]),
+            ("cc:a/b tg://settings", ["tg://settings"]),
+            ("Wiki: a/b, note: c//d", []),
+        ]
+        for (text, expected) in cases { XCTAssertEqual(detected(text), expected, text) }
+        let runs = textLinkRuns(in: "Open: tg://resolve?domain=durov")
+        XCTAssertEqual(runs.map(\.text), ["Open: ", "tg://resolve?domain=durov"])
+        XCTAssertEqual(runs.map(\.linked), [false, true])
+        #endif
     }
 
     func testLongHostileTextScansInLinearTime() {
