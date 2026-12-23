@@ -7,6 +7,12 @@ struct LineOffsetIndex {
 
     var lineCount: Int { starts.count }
 
+    static func staysInLine(_ range: NSRange, replacement: String, in source: String) -> Bool {
+        let text = source as NSString
+        guard !replacement.contains(where: \.isNewline), range.location >= 0, range.length >= 0, range.location <= text.length - range.length else { return false }
+        return text.rangeOfCharacter(from: .newlines, options: [], range: range).location == NSNotFound
+    }
+
     mutating func rebuild(_ text: String) {
         let utf16 = text.utf16
         totalLength = utf16.count

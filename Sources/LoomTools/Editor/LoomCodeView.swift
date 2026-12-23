@@ -585,9 +585,7 @@ final class LoomCodeTextView: NSTextView {
     }
 
     private func screenAnchor(for range: NSRange) -> NSRect {
-        let ns = string as NSString
-        let clamped = NSRange(location: max(0, min(range.location, ns.length)), length: max(0, min(range.length, max(0, ns.length - max(0, range.location)))))
-        return firstRect(forCharacterRange: clamped, actualRange: nil)
+        firstRect(forCharacterRange: LoomCodeHover.anchor(range, in: (string as NSString).length), actualRange: nil)
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -666,29 +664,14 @@ final class LoomCodeTextView: NSTextView {
         super.mouseDown(with: event)
     }
 
-    private func diagnosticHover(at offset: Int) -> (NSRange, LoomDocEntry)? {
-        for mark in diagnosticMarks where NSLocationInRange(offset, mark.range) {
-            let title = mark.isError ? "Compile Error" : "Compiler Warning"
-            let sig = "Line \(mark.line), Column \(mark.column)"
-            let hint = mark.hasQuickFix ? "A quick fix is available in the Diagnostics panel." : nil
-            let entry = LoomDocEntry(name: title, qualifiedName: title, category: "Diagnostics", kind: .keyword,
-                                     signature: sig, summary: mark.message, detail: mark.message, example: hint)
-            return (mark.range, entry)
-        }
-        return nil
-    }
-
     private func previewAttachment(for doc: LoomDocEntry, range: NSRange) -> DocPreviewAttachment? {
         let theme = themeProvider?() ?? (isDarkAppearance ? .dark : .light)
         if doc.kind == .token, let cg = theme.colors[doc.name] {
-            let lightHex = LoomTheme.light.colors[doc.name].map(EditorDesign.hexString)
-            let darkHex = LoomTheme.dark.colors[doc.name].map(EditorDesign.hexString)
-            let subtitle = [lightHex.map { "Day \($0)" }, darkHex.map { "Night \($0)" }].compactMap { $0 }.joined(separator: "  ·  ")
-            return .color(NSColor(cgColor: cg) ?? .labelColor, title: "." + doc.name, detail: subtitle.isEmpty ? EditorDesign.hexString(cg) : subtitle)
+            let detail = LoomCodeHover.shades(day: LoomTheme.light.colors[doc.name].map(EditorDesign.hexString), night: LoomTheme.dark.colors[doc.name].map(EditorDesign.hexString),
+                                              or: EditorDesign.hexString(cg))
+            return .color(NSColor(cgColor: cg) ?? .labelColor, title: "." + doc.name, detail: detail)
         }
-        let ns = string as NSString
-        if NSMaxRange(range) <= ns.length {
-            let slice = ns.substring(with: range).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        if let slice = LoomCodeHover.literal(range, in: string) {
             if let hexColor = EditorDesign.parseHexColor(slice) {
                 return .color(hexColor, title: slice, detail: "Literal color")
             }
@@ -702,7 +685,7 @@ final class LoomCodeTextView: NSTextView {
     @discardableResult
     func showHoverDoc(at offset: Int) -> LoomDocEntry? {
         guard let window = window else { return nil }
-        if let (range, diag) = diagnosticHover(at: offset) {
+        if let (range, diag) = LoomCodeHover.diagnostic(at: offset, in: diagnosticMarks) {
             hoveredRange = range
             let anchor = screenAnchor(for: range)
             docPopover.show(diag, range: range, anchor: anchor, parent: window, preview: nil)
@@ -782,11 +765,8 @@ final class LoomCodeTextView: NSTextView {
             return
         }
         let (range, items) = provider(string, caret.location)
-        let partial = (string as NSString).substring(with: range)
-        let before = char(at: range.location - 1)
-        let trigger = (before == "." && !(char(at: range.location - 2)?.isNumber ?? false)) || before == "$" || (before == "\"" && LoomCompletion.isInString(string, at: caret.location))
-        let exact = items.count == 1 && items[0].label == partial
-        if items.isEmpty || exact || (!force && partial.isEmpty && !trigger) {
+        let listing = LoomCodeListing(range, in: string, caret: caret.location)
+        guard listing.opens(items.count, first: items.first?.label, asked: force) else {
             popup.hide()
             refreshSignatureHelp(forceShow: false)
             return
@@ -794,7 +774,7 @@ final class LoomCodeTextView: NSTextView {
         docPopover.hide()
         signaturePopover.hide()
         let anchor = firstRect(forCharacterRange: NSRange(location: range.location, length: 0), actualRange: nil)
-        popup.show(items: Array(items.prefix(300)), range: range, partial: partial, anchor: anchor, parent: window)
+        popup.show(items: Array(items.prefix(300)), range: range, partial: listing.partial, anchor: anchor, parent: window)
     }
 
     func refreshSignatureHelp(forceShow: Bool = false, resolving resolve: ((String, Int) -> LoomSignatureHelp?)? = nil) {
@@ -822,9 +802,7 @@ final class LoomCodeTextView: NSTextView {
     }
 
     func hideCompletionIfCaretLeft() {
-        guard popup.isVisible else { return }
-        let caret = selectedRange().location
-        if caret < popup.range.location || caret > NSMaxRange(popup.range) + 1 { popup.hide() }
+        if popup.isVisible, !LoomCodeListing.keeps(popup.range, caret: selectedRange().location) { popup.hide() }
     }
 
     func insertLibraryImport(_ library: String, preserving selection: NSRange) -> NSRange {
@@ -1123,13 +1101,10 @@ final class LoomCodeTextView: NSTextView {
 
     private func canReuseLayout(in ranges: [NSValue], replacements: [String]?) -> Bool {
         guard lineIndex.mayContainNonASCII, window != nil, !hasMarkedText(),
-              ranges.count == 1, let range = ranges.first?.rangeValue,
-              let replacement = replacements?.first, !replacement.contains(where: \.isNewline) else { return false }
+              ranges.count == 1, let range = ranges.first?.rangeValue, let replacement = replacements?.first else { return false }
         let viewport = visibleRect
         guard viewport.minY <= textContainerInset.height, viewport.maxY < bounds.maxY else { return false }
-        let text = string as NSString
-        guard range.location >= 0, range.length >= 0, range.location <= text.length - range.length else { return false }
-        return text.rangeOfCharacter(from: .newlines, options: [], range: range).location == NSNotFound
+        return LineOffsetIndex.staysInLine(range, replacement: replacement, in: string)
     }
 
     override func resignFirstResponder() -> Bool {
