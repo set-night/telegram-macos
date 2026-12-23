@@ -1,4 +1,6 @@
 import Foundation
+import LoomCoreAnimation
+import LoomCoreAnimationCA
 import Metal
 import QuartzCore
 
@@ -44,6 +46,11 @@ final class AnimationSurface {
         clearPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
     }
 
+    func clear() {
+        root.sublayers = nil
+        CATransaction.flush()
+    }
+
     func render() throws {
         hasFrame = false
         guard let clear = queue.makeCommandBuffer(), let encoder = clear.makeRenderCommandEncoder(descriptor: clearPass) else {
@@ -86,5 +93,69 @@ final class AnimationSurface {
         guard buffer.status == .completed else {
             throw SurfaceError("\(operation) failed: \(buffer.error?.localizedDescription ?? "Metal status \(buffer.status.rawValue)")")
         }
+    }
+}
+
+@available(macOS 10.15, *)
+final class AnimationScene {
+    let surface: AnimationSurface
+    private let clock = CALayer()
+    private let timeline: LoomAnimationTimeline?
+
+    init(_ mode: AnimationMode, layers: Int, surface: AnimationSurface) {
+        self.surface = surface
+        let renderer = mode == .loom ? LoomQuartzRenderer() : nil
+        timeline = renderer.map { LoomAnimationTimeline(render: $0.render) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clock.frame = surface.root.bounds
+        clock.speed = 0
+        clock.timeOffset = 1
+        surface.root.sublayers = [clock]
+        let timing = LoomAnimationTiming(kind: .timing("linear"), duration: 1, delay: 0)
+        var handles: [LoomAnimationLayer] = []
+        for i in 0..<layers {
+            let x = Double(8 + 40 * (i % 8))
+            let y = Double(8 + 48 * (i / 8))
+            let layer = CALayer()
+            layer.anchorPoint = .zero
+            layer.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
+            layer.backgroundColor = CGColor(srgbRed: 0.2, green: 0.6, blue: 1, alpha: 1)
+            clock.addSublayer(layer)
+            if let timeline, let renderer {
+                let handle = timeline.makeLayer(.init(positionX: x, positionY: y, opacity: 0.25))
+                handles.append(handle)
+                renderer.bind(handle, to: layer)
+            } else {
+                layer.position = CGPoint(x: x + 120, y: y)
+                layer.opacity = 1
+                for (key, from, to) in [("position.x", x, x + 120), ("opacity", 0.25, 1.0)] {
+                    let animation = CABasicAnimation(keyPath: key)
+                    animation.fromValue = from
+                    animation.toValue = to
+                    animation.timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3)
+                    animation.beginTime = 1
+                    animation.duration = 1
+                    layer.add(animation, forKey: key)
+                }
+            }
+        }
+        timeline?.commit(at: 0) { transaction in
+            for handle in handles {
+                transaction.set(handle, .positionX, to: handle.model.positionX + 120, timing: timing)
+                transaction.set(handle, .opacity, to: 1, timing: timing)
+            }
+        }
+        CATransaction.commit()
+        CATransaction.flush()
+    }
+
+    func draw(_ time: Double) throws {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clock.timeOffset = 1 + time
+        timeline?.advance(to: time)
+        CATransaction.commit()
+        try surface.render()
     }
 }
