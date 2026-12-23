@@ -19,12 +19,14 @@ final class ClientMain {
             }
         }
         var forward: [MessageId] = []
-        var edit: (id: MessageId, preview: String, text: String)?
+        var edit: (id: MessageId, preview: String, text: String)? { didSet { if edit?.id != oldValue?.id { edited = [] } } }
+        private var edited: [MessageTextEntity] = []
 
         var text: String {
             get { edit?.text ?? stored.text }
             set {
-                if edit != nil {
+                if let old = edit?.text {
+                    edited = ClientMain.carried(edited, from: old, to: newValue)
                     edit?.text = newValue
                     return
                 }
@@ -33,12 +35,18 @@ final class ClientMain {
             }
         }
 
+        mutating func change(_ id: MessageId, preview: String, _ text: String, _ entities: [MessageTextEntity]) {
+            edit = (id, preview, text)
+            edited = entities
+        }
+
         func outgoing(_ text: String) -> ClientDraft {
-            let start = stored.text.prefix(while: \.isWhitespace).utf16.count, range = start ..< start + text.utf16.count
-            guard stored.text.utf16.count >= range.upperBound, (stored.text as NSString).substring(with: NSRange(range)) == text else {
-                return ClientDraft(text: text, entities: ClientMain.carried(stored.entities, from: stored.text, to: text), reply: stored.reply)
+            let whole = self.text, marks = edit == nil ? stored.entities : edited
+            let start = whole.prefix(while: \.isWhitespace).utf16.count, range = start ..< start + text.utf16.count
+            guard whole.utf16.count >= range.upperBound, (whole as NSString).substring(with: NSRange(range)) == text else {
+                return ClientDraft(text: text, entities: ClientMain.carried(marks, from: whole, to: text), reply: stored.reply)
             }
-            let entities = stored.entities.compactMap { entity in
+            let entities = marks.compactMap { entity in
                 let kept = entity.range.clamped(to: range)
                 return kept.isEmpty ? nil : MessageTextEntity(range: kept.lowerBound - start ..< kept.upperBound - start, type: entity.type)
             }
@@ -69,7 +77,7 @@ final class ClientMain {
     private var search: ClientSearch?
     private(set) var history: ClientHistory?
     private var header = ClientChatHeader()
-    private var drafts: [PeerId: Draft] = [:]
+    private(set) var drafts: [PeerId: Draft] = [:]
     private let store: ClientDrafts
     private var pause: ClientTimer?
     private var isShowing = false
@@ -317,9 +325,9 @@ final class ClientMain {
         guard let history, let peerId else { return }
         let draft = drafts[peerId] ?? Draft()
         if let id = draft.edit?.id {
-            guard !text.isEmpty, let message = history.message(id) else { return showDraft() }
-            let entities = Self.carried(message.textEntitiesAttribute?.entities ?? [], from: message.text, to: text)
-            let _ = (engine.messages.requestEditMessage(messageId: id, text: text, media: .keep, entities: entities.isEmpty ? nil : TextEntitiesMessageAttribute(entities: entities), richText: nil, inlineStickers: [:])
+            let sent = draft.outgoing(text), made = ClientMarkup(sent.text, sent.entities)
+            guard !made.text.isEmpty, history.message(id) != nil else { return showDraft() }
+            let _ = (engine.messages.requestEditMessage(messageId: id, text: made.text, media: .keep, entities: made.entities.isEmpty ? nil : TextEntitiesMessageAttribute(entities: made.entities), richText: nil, inlineStickers: [:])
                 |> deliverOnMainQueue).start(error: { [weak self] _ in self?.failed() })
             drafts[peerId]?.edit = nil
         } else {
@@ -328,8 +336,8 @@ final class ClientMain {
                 return app.ask(ClientDialog(text: obstacle, single: true)) { _ in }
             }
             guard let files = attachments.take(peerId) else { return showDraft() }
-            let sent = draft.outgoing(text)
-            if !files.isEmpty { history.send(Attachments.messages(files, caption: sent.text, entities: sent.entities, reply: sent.reply)) } else if !sent.text.isEmpty { history.send(sent.text, sent.entities, reply: sent.reply) }
+            let sent = draft.outgoing(text), made = ClientMarkup(sent.text, sent.entities)
+            if !files.isEmpty { history.send(Attachments.messages(files, caption: made.text, entities: made.entities, reply: sent.reply)) } else if !made.text.isEmpty { history.send(made.text, made.entities, reply: sent.reply) }
             if !draft.forward.isEmpty { history.forward(draft.forward) }
             drafts[peerId] = nil
             keepDraft()
@@ -456,7 +464,7 @@ extension ClientMain: ClientHistoryDelegate {
                 if let link { _ = Screen.copy(link) } else { self.failed() }
             }))
         case "edit":
-            draft { $0.edit = (id, labels.preview(message), message.text) }
+            draft { $0.change(id, preview: labels.preview(message), message.text, message.textEntitiesAttribute?.entities ?? []) }
             app.focus("draft")
         case "pin":
             let update: PinnedMessageUpdate = message.tags.contains(.pinned) ? .clear(id: id) : .pin(id: id, silent: true, forThisPeerOnlyIfPossible: false)
