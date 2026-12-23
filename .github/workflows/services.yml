@@ -1,0 +1,23 @@
+name: PlatformServices check
+on: { push: { branches: ['ci/**'] } }
+permissions: { contents: read }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: swift:6.4.4
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: swift --version
+      - name: PlatformServicesTests, pull request
+        run: swift test --package-path ours/packages/PlatformServices 2>&1 | tee ours.txt | grep -E "error:|Executed|failed|Compiling|Build complete" | tail -60; exit ${PIPESTATUS[0]}
+        shell: bash
+      - name: InstantPageStateTests, pull request
+        if: ${{ !cancelled() }}
+        run: swift test --package-path ours/packages/InstantPageUI 2>&1 | grep -E "error:|Executed|passed|failed|Build complete"; exit ${PIPESTATUS[0]}
+        shell: bash
+      - name: PlatformServicesTests, untouched loom
+        if: ${{ failure() }}
+        run: swift test --package-path base/packages/PlatformServices 2>&1 | grep -E "error:|Executed|failed|Build complete" | tail -60; exit ${PIPESTATUS[0]}
+        shell: bash
