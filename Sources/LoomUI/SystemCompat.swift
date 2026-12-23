@@ -134,34 +134,3 @@ public extension NSImage {
         self.init(cgImage: cgImage, size: cgImage.systemSize)
     }
 }
-
-extension LoomHapticKind {
-    var feedbackPattern: NSHapticFeedbackManager.FeedbackPattern {
-        switch self {
-        case .generic: return .generic
-        case .alignment: return .alignment
-        case .levelChange: return .levelChange
-        }
-    }
-}
-
-extension LoomHapticTiming {
-    var performanceTime: NSHapticFeedbackManager.PerformanceTime {
-        switch self {
-        case .now: return .now
-        case .drawCompleted: return .drawCompleted
-        }
-    }
-}
-
-public final class LoomSystemHapticPerformer: LoomHapticPerformer {
-    public init() {}
-
-    public func perform(_ kind: LoomHapticKind, timing: LoomHapticTiming) {
-        NSHapticFeedbackManager.defaultPerformer.perform(kind.feedbackPattern, performanceTime: timing.performanceTime)
-    }
-}
-
-enum LoomApplicationActivity {
-    static var isActive: Bool { NSApplication.shared.isActive }
-}
