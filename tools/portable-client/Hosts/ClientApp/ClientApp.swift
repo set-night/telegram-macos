@@ -38,11 +38,20 @@ final class ClientApp {
         window.embedded = { [weak self] in $0.hasPrefix("screen:") ? self?.screens[String($0.dropFirst(7))] : nil }
         window.emitted = { [weak self] name, arguments in self?.handle(name, arguments) ?? false }
         window.settled = { [weak self] in
-            if let self, let field = self.wanted, self.window?.focus(on: field) == true { self.wanted = nil }
+            self?.placeFocus()
             return false
         }
         self.window = window
         Desktop.back = { [weak self] in self?.escape() ?? false }
+    }
+
+    private func placeFocus() {
+        guard let window else { return }
+        if let wanted {
+            if window.focus(on: wanted) { self.wanted = nil }
+        } else if !window.editing, levels.isEmpty, dialogs.isEmpty, window.value("chat") != .null, window.value("modal") == .null {
+            _ = window.focus(on: "draft")
+        }
     }
 
     private func escape() -> Bool {
