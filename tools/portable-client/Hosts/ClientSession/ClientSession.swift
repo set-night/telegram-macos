@@ -156,10 +156,10 @@ public final class ClientSession {
         records.set((snapshots |> deliverOnMainQueue).start(next: { [weak self] in self?.update($0) }))
     }
 
+    public var canAddAccount: Bool { !current.isEmpty && current.count < Self.normalAccountLimit + (current.contains { $0.user?.isPremium == true } ? 1 : 0) }
+
     public func beginAddingAccount() {
-        guard authorizing == nil, !current.isEmpty else { return }
-        let premium = current.contains { $0.user?.isPremium == true }
-        guard current.count < Self.normalAccountLimit + (premium ? 1 : 0) else { return }
+        guard authorizing == nil, canAddAccount else { return }
         beginSignIn(keeping: current.map { $0.account.id })
     }
 
