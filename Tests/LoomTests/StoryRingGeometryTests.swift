@@ -19,6 +19,15 @@ final class StoryRingGeometryTests: XCTestCase {
         XCTAssertEqual(ring(["count": .int(3), "unseen": .int(1), "active": .bool(false)]).ringWidth, 1)
     }
 
+    func testOnlyAChangeBetweenTwoUploadsMoves() {
+        let half = ring(["upload": .double(0.5)]), more = ring(["upload": .double(0.75)]), idle = ring(["loading": .bool(true)])
+        XCTAssertTrue(more.movesUpload(from: half))
+        XCTAssertFalse(half.movesUpload(from: half))
+        XCTAssertFalse(half.movesUpload(from: idle))
+        XCTAssertFalse(idle.movesUpload(from: half))
+        XCTAssertFalse(half.movesUpload(from: nil))
+    }
+
     func testShortArcsAndCloselySpacedStoriesUseOneOutline() {
         let many = ring(["count": .int(49)])
         XCTAssertNotNil(many.arcs(diameter: 120))

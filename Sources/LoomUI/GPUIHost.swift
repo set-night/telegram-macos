@@ -1,5 +1,8 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
+import LoomCore
+import LoomCoreAnimation
+import LoomCoreAnimationCA
 
 enum LoomGPUIRenderer {
     static var shared: ValueTransformer? = {
@@ -30,6 +33,97 @@ final class LoomGPUISurfaceLayer: CAMetalLayer {
 
 final class LoomGPUIPlainLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+final class LoomGPUIOverlay: CALayer {
+    static var enabled = ProcessInfo.processInfo.environment["LOOM_BACKEND"] == "gpui"
+    private(set) var drawing: GPUIRingDrawing? { didSet { GPUIMirrorChanges.shared.touch(self, .contents) } }
+    private var cancel: (() -> Void)?
+    private var started = 0.0
+    private var change: (time: Double, track: LoomScalarTrack)?
+    private var model: LoomStrokeLayer?
+    private var palette: (top: UInt32, bottom: UInt32) = (0, 0)
+    private var rotation: LoomScalarTrack?
+    private var trim: LoomScalarTrack?
+    private var failure: String?
+
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+    deinit { cancel?() }
+
+    private func unsupported(_ reason: String) {
+        if failure != reason { NSLog("Loom GPUI unsupported: %@", reason) }
+        failure = reason
+        drawing = nil
+        borderColor = NSColor.magenta.cgColor
+        borderWidth = 2
+        cancel?()
+        cancel = nil
+    }
+
+    func apply(_ next: LoomStrokeLayer, paint: LoomLinearGradient<[CGColor]>, scale: CGFloat,
+               rotation: LoomScalarTrack, trim: LoomScalarTrack?, animated: Bool, view: LoomView?) {
+        frame = next.bounds.cgRect
+        contentsScale = scale
+        let side = (bounds.width * scale).rounded()
+        guard (1...1024).contains(side), bounds.width == bounds.height, next.stroke.rect.size.width > 0,
+              next.stroke.rect.width == next.stroke.rect.height, next.stroke.rect.midX == bounds.midX, next.stroke.rect.midY == bounds.midY,
+              next.stroke.width >= 0, next.stroke.width <= bounds.width else {
+            unsupported("circular stroke outside 1...1024 pixels")
+            return
+        }
+        guard paint.start == .zero, paint.end == .init(x: 0, y: 1), paint.colors.count == 2 else {
+            unsupported("expected a vertical two-stop gradient, got \(paint.colors.count) stops")
+            return
+        }
+        let now = LoomFrameCommit.transaction.targetTime ?? (view?.frameClock?.manual == true ? view?.frameClock?.frameTarget : nil) ?? CACurrentMediaTime()
+        if model == nil || next.replicas != model?.replicas || failure != nil {
+            started = now
+            change = nil
+        } else if let old = model, next.end != old.end {
+            let from = end(at: now, default: old.end)
+            change = animated ? (now, LoomScalarTrack(.strokeEnd, .tween(from, next.end), duration: 0.3, curve: .easeInOut)) : nil
+        }
+        failure = nil
+        borderWidth = 0
+        model = next
+        palette = (GPUIColor.packed(paint.colors[0]), GPUIColor.packed(paint.colors[1]))
+        self.rotation = rotation
+        self.trim = trim
+        if cancel == nil {
+            cancel = view?.loomFrames(maxFps: 0) { [weak self] _ in
+                self?.draw(at: LoomFrameCommit.transaction.targetTime ?? CACurrentMediaTime())
+            }
+        }
+        draw(at: now)
+    }
+
+    private func end(at time: Double, default value: Double) -> Double {
+        guard let change else { return value }
+        return change.track.sample(elapsed: time - change.time) ?? value
+    }
+
+    private func draw(at time: Double) {
+        guard failure == nil, let model, let angle = rotation?.sample(elapsed: time - started) else { return }
+        var arcs = [GPUIRing.Arc]()
+        arcs.reserveCapacity(model.replicas?.count ?? 1)
+        LoomStoryRingMotion.arcs(angle: angle, end: end(at: time, default: model.end), copies: model.replicas,
+                                 trim: trim, elapsed: time - started) { from, sweep in
+            arcs.append(.init(start: Float(from), length: Float(sweep)))
+        }
+        let ring = GPUIRing(rect: bounds, radius: Float(model.stroke.rect.width / 2), width: Float(model.stroke.width),
+                            top: palette.top, bottom: palette.bottom, arcs: arcs)
+        drawing = GPUIRingDrawing(ring, side: bounds.width, scale: contentsScale)
+    }
+
+    override func render(in context: CGContext) {
+        guard let picture = drawing?.picture else { return super.render(in: context) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        contents = picture
+        super.render(in: context)
+        contents = nil
+        CATransaction.commit()
+    }
 }
 
 final class LoomGPUINativeMask {
