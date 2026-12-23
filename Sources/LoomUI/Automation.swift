@@ -1,6 +1,8 @@
 import AppKit
 import LoomCore
 
+extension CALayer: InspectionOutlineLayer {}
+
 extension LoomView {
     @_spi(LoomTools) public func tap(_ element: Element, at local: CGPoint? = nil) {
         activate(element, at: local)
@@ -41,6 +43,10 @@ extension LoomView {
         var rows = agentTree(limit: 5001, details: true, tokens: 64000, analysis: true)
         if rows.count == 5001 { rows.removeLast(); rows[4999]["more"] = true }
         return rows
+    }
+
+    @_spi(LoomTools) public func layoutFindings(safeArea: CGRect? = nil) -> [[String: Any]] {
+        LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
     }
 
     @_spi(LoomTools) public func agentTree(limit: Int, details: Bool = false, element: String? = nil, question: String? = nil, tokens: Int = 8000, analysis: Bool = false) -> [[String: Any]] {
@@ -231,6 +237,24 @@ extension LoomView {
             if drawsNativeControls { drawNativeControls(in: ctx, scale: scale) { $0.isDescendant(of: v) } }
         }
         return ctx.makeImage()
+    }
+
+    func drawInspectionOutlines(_ groups: [RenderedInspection.Group]) {
+        let host = content.sublayers?.first { $0.name == "loom.inspect" } ?? CALayer()
+        if host.superlayer == nil {
+            host.name = "loom.inspect"
+            host.zPosition = 2000
+            content.addSublayer(host)
+        }
+        LoomLayerTransaction.still {
+            host.frame = content.bounds
+            RenderedInspection.outline(groups, layers: host.sublayers ?? [], frame: renderedFrame) {
+                let layer = CALayer()
+                layer.borderWidth = 1
+                host.addSublayer(layer)
+                return layer
+            }
+        }
     }
 
     static func orderSublayersByZPosition(_ root: CALayer) -> [(CALayer, [CALayer])] {

@@ -163,7 +163,7 @@ final class SwipeTests: XCTestCase {
         swipe(screen, by: 260)
         XCTAssertEqual(events, ["swipe 0 archive", "swipe 0 read"])
         pass(screen, 3)
-        for cancel in [screen.exit, screen.cancelScroll] {
+        for cancel in [{ screen.exit() }, screen.cancelScroll] {
             swipe(screen, by: -260, lift: false)
             cancel()
             XCTAssertFalse(screen.lift())

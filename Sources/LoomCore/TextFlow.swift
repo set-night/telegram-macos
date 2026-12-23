@@ -144,21 +144,11 @@ extension LoomClusterLine: LoomFlowLine {
 }
 
 extension LoomClusterBreaker: LoomFlowBreaking {
-    public func count(at start: Int, width: CGFloat) -> Int { max(1, suggestedCount(at: start, width: width)) }
+    public func count(at start: Int, width: CGFloat) -> Int {
+        let count = suggestedCount(at: start, width: width)
+        return count > 0 ? count : clusterEnd(at: start, width: width) - start + 1
+    }
+
     public func line(at start: Int, count: Int) -> LoomClusterLine { line(at: start, count: count, offset: nil) }
     public func rest(at start: Int) -> LoomClusterLine { rest(at: start, offset: nil) }
 }
-
-#if canImport(AppKit) && canImport(CoreText)
-import CoreText
-
-extension CTLine: LoomFlowLine {
-    public var flowWidth: CGFloat { LoomTypesetter.lineWidth(self) }
-    public var flowsRightToLeft: Bool { containsRightToLeft }
-}
-
-extension LoomTypesetter.Breaker: LoomFlowBreaking {
-    public func line(at start: Int, count: Int) -> CTLine { line(at: start, count: count, offset: nil) }
-    public func rest(at start: Int) -> CTLine { rest(at: start, offset: nil) }
-}
-#endif

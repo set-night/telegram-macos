@@ -1,5 +1,6 @@
 import Foundation
 import LoomSIMD
+import LoomUI
 
 public enum DemoGLTF3D {
     public static let name = "robot.glb"
@@ -244,6 +245,20 @@ public enum DemoGLTF3D {
         return [c((hex >> 16) & 255), c((hex >> 8) & 255), c(hex & 255), 1]
     }
 
+    static func faceTexture() -> Data {
+        let w = 256, h = 128
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        LoomPortablePNG.fillRect(&pixels, width: w, height: h, x: 0, y: 0, w: w, h: h, hex: 0xDDE4EE)
+        LoomPortablePNG.fillRect(&pixels, width: w, height: h, x: 0, y: 0, w: w, h: Int((0.12 * Double(h)).rounded()), hex: 0xC5CEDB)
+        LoomPortablePNG.fillRect(&pixels, width: w, height: h, x: 0, y: Int((0.80 * Double(h)).rounded()), w: w, h: Int((0.06 * Double(h)).rounded()), hex: 0xFF8A3D)
+        LoomPortablePNG.fillRoundedRect(&pixels, width: w, height: h, x: 0.35 * Double(w), y: 0.30 * Double(h), w: 0.30 * Double(w), h: 0.34 * Double(h), radius: 14, hex: 0x1A2333)
+        for cu in [0.445, 0.555] {
+            LoomPortablePNG.fillRoundedRect(&pixels, width: w, height: h, x: (cu - 0.028) * Double(w), y: 0.39 * Double(h), w: 0.056 * Double(w), h: 0.11 * Double(h), radius: 4, hex: 0x4DE8FF)
+        }
+        LoomPortablePNG.fillRect(&pixels, width: w, height: h, x: Int((0.47 * Double(w)).rounded()), y: Int((0.555 * Double(h)).rounded()), w: Int((0.06 * Double(w)).rounded()), h: Int((0.02 * Double(h)).rounded()), hex: 0x2C9DB5)
+        return LoomPortablePNG.encodeRGBA(width: w, height: h, pixels: pixels).map { Data($0) } ?? Data()
+    }
+
     public static func writer() -> GLTFWriter {
         var w = GLTFWriter()
         w.extensionsUsed = ["KHR_materials_unlit"]
@@ -253,7 +268,7 @@ public enum DemoGLTF3D {
             ["name": "face", "pbrMetallicRoughness": ["baseColorTexture": ["index": 0], "metallicFactor": 0.1, "roughnessFactor": 0.4]],
             ["name": "glow", "pbrMetallicRoughness": ["baseColorFactor": lin(0x59F0FF), "metallicFactor": 0.0, "roughnessFactor": 1.0], "extensions": ["KHR_materials_unlit": [String: Any]()]],
         ]
-        _ = w.image(png: Data(PackageResources.RobotFace_png))
+        _ = w.image(png: faceTexture())
 
         var body = Prim(), accent = Prim(), face = Prim()
         capsule(&body, from: F3(0, 1.02, 0), to: F3(0, 1.40, 0), radius: 0.19, bones: [hips, spine, chest])
