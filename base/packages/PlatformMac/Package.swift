@@ -1,0 +1,70 @@
+// swift-tools-version:5.5
+
+import PackageDescription
+
+let package = Package(
+    name: "PlatformMac",
+    platforms: [.macOS(.v12)],
+    products: [
+        .library(name: "PlatformMac", targets: ["PlatformMac", "PlatformLoom"]),
+        .library(name: "IsolatedXPC", targets: ["IsolatedXPC"]),
+        .library(name: "ServiceSandbox", targets: ["ServiceSandbox"]),
+        .library(name: "PlatformFormulaMac", targets: ["PlatformFormulaMac"]),
+    ],
+    dependencies: [
+        .package(name: "Loom", path: "../Loom"),
+        .package(name: "PlatformIsolation", path: "../PlatformIsolation"),
+        .package(name: "PlatformServices", path: "../PlatformServices"),
+    ],
+    targets: [
+        .target(name: "MacKeyboardLayout"),
+        .target(name: "PlatformMacSystem"),
+        .target(
+            name: "IsolatedXPC",
+            dependencies: ["ServiceSandbox", .product(name: "PlatformServices", package: "PlatformServices")]),
+        .target(
+            name: "PlatformFormulaMac",
+            dependencies: [
+                .product(name: "PlatformServices", package: "PlatformServices"),
+            ]),
+        .testTarget(
+            name: "PlatformFormulaMacTests",
+            dependencies: [
+                "PlatformFormulaMac",
+                .product(name: "PlatformServices", package: "PlatformServices"),
+            ]),
+        .target(
+            name: "PlatformMac",
+            dependencies: [
+                "IsolatedXPC",
+                "PlatformMacSystem",
+                "MacKeyboardLayout",
+                "PlatformFormulaMac",
+                .product(name: "PlatformServices", package: "PlatformServices"),
+            ],
+            path: "Sources/PlatformMac"),
+        .target(
+            name: "PlatformLoom",
+            dependencies: [
+                "PlatformMac",
+                .product(name: "LoomGlassHosting", package: "Loom"),
+            ]),
+        .target(name: "ServiceSandbox", linkerSettings: [.linkedFramework("Security")]),
+        .testTarget(name: "ServiceSandboxTests", dependencies: ["ServiceSandbox"]),
+        .testTarget(
+            name: "IsolatedXPCTests",
+            dependencies: [
+                "IsolatedXPC",
+                .product(name: "IsolatedServiceChecks", package: "PlatformIsolation"),
+                .product(name: "PlatformServices", package: "PlatformServices"),
+            ]),
+        .testTarget(
+            name: "PlatformMacTests",
+            dependencies: [
+                "PlatformLoom",
+                "PlatformMac",
+                .product(name: "LoomUIShared", package: "Loom"),
+                .product(name: "LoomCompiler", package: "Loom"),
+            ]),
+    ]
+)
