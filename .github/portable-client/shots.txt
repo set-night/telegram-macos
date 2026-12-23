@@ -1,0 +1,6 @@
+page-Day --theme Day --wait 8 --click 150,435 --wait 2 --click 274,25 --wait 2 --click 150,352 --wait 3 --click 700,88 --wait 3
+typed-Day --theme Day --wait 8 --click 150,435 --wait 2 --click 274,25 --wait 2 --click 150,352 --wait 3 --click 700,88 --wait 3 --type secret --wait 1
+beside-Day --theme Day --wait 8 --click 150,435 --wait 2 --click 274,25 --wait 2 --click 150,352 --wait 3 --click 700,88 --wait 3 --type secret --wait 1 --click 700,650 --wait 1 --type more --wait 1
+beside-closed-Day --theme Day --wait 8 --click 150,435 --wait 2 --click 274,25 --wait 2 --click 150,352 --wait 3 --click 700,88 --wait 3 --type secret --wait 1 --click 700,650 --wait 1 --type more --wait 1 --click 325,25 --wait 1 --click 325,25 --wait 2
+escape-Day --theme Day --wait 8 --click 150,435 --wait 2 --click 274,25 --wait 2 --click 150,352 --wait 3 --click 700,88 --wait 3 --type secret --key escape --wait 2
+escape-twice-Day --theme Day --wait 8 --click 150,435 --wait 2 --click 274,25 --wait 2 --click 150,352 --wait 3 --click 700,88 --wait 3 --type secret --key escape --wait 2 --key escape --wait 2
