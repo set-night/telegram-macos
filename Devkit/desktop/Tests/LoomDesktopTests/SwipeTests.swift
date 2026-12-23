@@ -46,6 +46,7 @@ final class SwipeTests: XCTestCase {
     }
 
     private func swipe(_ screen: Screen, _ y: CGFloat = 25, x: CGFloat = 150, by dx: Double, lift: Bool = true) {
+        screen.touch()
         for _ in 0..<10 {
             now += 0.05
             screen.scroll(CGPoint(x: x, y: y), dx: dx / 10, dy: 0, precise: true)
@@ -141,6 +142,7 @@ final class SwipeTests: XCTestCase {
         swipe(screen, by: 20)
         pass(screen, 3)
         XCTAssertEqual(left(screen), 0)
+        screen.touch()
         for _ in 0..<4 {
             now += 0.01
             screen.scroll(CGPoint(x: 150, y: 25), dx: 5, dy: 0, precise: true)
@@ -287,6 +289,44 @@ final class SwipeTests: XCTestCase {
         }
     }
 
+    private func momentum(_ screen: Screen, by dx: Double) {
+        for _ in 0..<30 {
+            now += 1.0 / 60
+            screen.scroll(CGPoint(x: 150, y: 25), dx: dx, dy: 0, precise: true)
+        }
+        pass(screen, 0)
+    }
+
+    func testMomentumAfterALiftStartsNoSwipe() throws {
+        let pages = try open("Rect().frame(width: 300, height: 200).onSwipe { emit(\"page\", direction) }")
+        swipe(pages, by: -60)
+        momentum(pages, by: -10)
+        XCTAssertFalse(pages.lift())
+        XCTAssertEqual(events, ["page 1"])
+        swipe(pages, by: -60)
+        XCTAssertEqual(events, ["page 1", "page 1"])
+
+        let still = try list()
+        swipe(still, by: 60)
+        pass(still, 3)
+        let rows = try list()
+        swipe(rows, by: 60)
+        momentum(rows, by: 10)
+        pass(rows, 3)
+        XCTAssertFalse(rows.lift())
+        XCTAssertEqual(left(rows), left(still))
+        XCTAssertEqual(events, [])
+        swipe(rows, by: 260)
+        XCTAssertEqual(events, ["swipe 0 read"])
+    }
+
+    func testANewTouchEndsASwipeThatWasNeverLifted() throws {
+        let screen = try open("Rect().frame(width: 300, height: 200).onSwipe { emit(\"page\", direction) }")
+        swipe(screen, by: -60, lift: false)
+        swipe(screen, by: 60)
+        XCTAssertEqual(events, ["page -1"])
+    }
+
     func testOnSwipeDragReportsItsPhases() throws {
         let screen = try open("""
         Rect().frame(width: 300, height: 200).onSwipeDrag(leading: true) { emit("drag", phase, progress, translation) }
@@ -298,6 +338,7 @@ final class SwipeTests: XCTestCase {
         screen.scroll(p, dx: 30, dy: 0, precise: true)
         screen.scroll(p, dx: 45, dy: 0, precise: true)
         XCTAssertTrue(screen.lift())
+        screen.touch()
         screen.scroll(p, dx: 30, dy: 0, precise: true)
         screen.exit()
         XCTAssertEqual(events, ["drag began 0 0", "drag changed 0.1 30", "drag changed 0.25 75", "drag ended 0.25 75", "drag began 0 0", "drag changed 0.1 30", "drag cancelled 0.1 30"])
