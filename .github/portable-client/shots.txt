@@ -1,0 +1,3 @@
+arrow-Day --theme Day --wait 8 --click 150,435 --wait 3 --click 150,25 --wait 1 --type ada --wait 3 --click 26,25 --wait 2 --type hello --wait 1
+arrow-Night --theme Night --wait 8 --click 150,435 --wait 3 --click 150,25 --wait 1 --type ada --wait 3 --click 26,25 --wait 2 --type hello --wait 1
+settings-Day --theme Day --wait 8 --click 150,435 --wait 2 --click 274,25 --wait 4
