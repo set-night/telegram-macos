@@ -1,6 +1,5 @@
 #if DEBUG
 import Foundation
-import Darwin
 
 public final class DevInspectorServer {
     public typealias Handler = (DevInspectorRequest, @escaping (Data) -> Void) -> Void
@@ -24,10 +23,7 @@ public final class DevInspectorServer {
 
     public func start() throws {
         guard listener < 0 else { return }
-        let bytes = socketPath.utf8
-        guard !bytes.isEmpty, bytes.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path), !bytes.contains(0) else {
-            throw DevInspectorError("path_too_long", socketPath)
-        }
+        guard let address = DevInspectorExchange.address(socketPath) else { throw DevInspectorError("path_too_long", socketPath) }
         let directory = (socketPath as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         chmod(directory, 0o700)
@@ -39,9 +35,6 @@ public final class DevInspectorServer {
             throw posixError("socket")
         }
         CFSocketSetSocketFlags(socket, CFSocketGetSocketFlags(socket) & ~CFOptionFlags(kCFSocketCloseOnInvalidate))
-        var address = Data([UInt8(2 + bytes.count), UInt8(AF_UNIX)])
-        address.append(contentsOf: bytes)
-        address.count = MemoryLayout<sockaddr_un>.size
         let previous = umask(0o177)
         let bound = CFSocketSetAddress(socket, address as CFData)
         umask(previous)
@@ -54,7 +47,7 @@ public final class DevInspectorServer {
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         listener = fd
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        source.setEventHandler { [weak self] in self?.accept() }
+        source.setEventHandler { [weak self] in self?.acceptClients() }
         source.setCancelHandler { close(fd) }
         self.source = source
         source.resume()
@@ -77,8 +70,7 @@ public final class DevInspectorServer {
     private func writeInfo() throws {
         let directory = infoURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let body: [String: Any] = ["socket": socketPath, "token": token, "pid": Int(getpid()), "version": 1]
-        let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        let data = try DevInspectorExchange.info(socket: socketPath, token: token, process: Int(getpid()))
         let temporary = directory.appendingPathComponent(".inspector-\(getpid()).json")
         unlink(temporary.path)
         let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
@@ -91,9 +83,9 @@ public final class DevInspectorServer {
         }
     }
 
-    private func accept() {
+    private func acceptClients() {
         while true {
-            let client = Darwin.accept(listener, nil, nil)
+            let client = accept(listener, nil, nil)
             guard client >= 0 else { return }
             var peer = uid_t(0), group = gid_t(0)
             guard getpeereid(client, &peer, &group) == 0, peer == getuid() else {
@@ -110,24 +102,12 @@ public final class DevInspectorServer {
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var noSigPipe: Int32 = 1
         setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
-        while data.count <= DevInspectorRequest.maxSize {
-            let count = read(client, &buffer, buffer.count)
-            if count <= 0 { break }
-            data.append(buffer, count: count)
-            if buffer[count - 1] == 0x0A { break }
-        }
+        let data = DevInspectorExchange.receive { read(client, &$0, $0.count) }
         let token = self.token
         let inputAllowed = self.inputAllowed
         let handler = self.handler
         DispatchQueue.main.async {
-            switch DevInspectorRequest.parse(data, token: token, inputAllowed: inputAllowed()) {
-            case let .failure(error):
-                Self.reply(client, DevInspectorResponse.failure(error))
-            case let .success(request):
-                handler(request) { response in Self.reply(client, response) }
-            }
+            DevInspectorExchange.answer(data, token: token, inputAllowed: inputAllowed(), handler: handler) { Self.reply(client, $0) }
         }
     }
 
@@ -139,15 +119,7 @@ public final class DevInspectorServer {
     }
 
     private static func writeAll(_ data: Data, to fd: Int32) -> Bool {
-        var remaining = data
-        while !remaining.isEmpty {
-            let chunk = Array(remaining.prefix(64 * 1024))
-            let sent = write(fd, chunk, chunk.count)
-            if sent < 0 && errno == EINTR { continue }
-            guard sent > 0 else { return false }
-            remaining = remaining.dropFirst(sent)
-        }
-        return true
+        DevInspectorExchange.send(data, write: { write(fd, $0, $0.count) }, interrupted: { errno == EINTR })
     }
 
     private func posixError(_ call: String) -> DevInspectorError {
