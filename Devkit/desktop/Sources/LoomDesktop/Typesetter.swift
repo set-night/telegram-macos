@@ -31,6 +31,7 @@ final class TextBlock {
     private let bounds: [Range<Int>]
     private let rightToLeft: [Bool]
     let cut: Int?
+    private let mirrored: [Bool]
     var stamp = 0
 
     fileprivate init(_ key: Typesetter.Key, shaper: HostTextShaper) {
@@ -109,6 +110,7 @@ final class TextBlock {
         lines = bounds.count
         baselines = bounds.indices.map { Double(grid.baseline($0)) }
         let id = id
+        mirrored = bounds.indices.map { loom_text_right_to_left(id, UInt32($0)) }
         widths = bounds.indices.map { Double(loom_text_line_width(id, UInt32($0))) }
     }
 
@@ -135,24 +137,36 @@ final class TextBlock {
     }
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
-        (0..<lines).compactMap { line in
+        (0..<lines).flatMap { line -> [CGRect] in
             let last = end(line)
             let a = max(from, start(line)), b = min(to, last)
-            guard a < b else { return nil }
-            return rect(line, a..<b, lineEnd: last, at: origin(line))
+            guard a < b else { return [] }
+            guard mirrored[line] else { return [rect(line, a..<b, lineEnd: last, at: origin(line))] }
+            return extents(line, a..<b).map { rect(line, $0, at: origin(line)) }
         }
     }
 
     func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Double) -> Void) {
         Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, last, shown in
-            draw(name, rect(line, bytes, lineEnd: last, at: origin(line)), shown)
+            draw(name, mirrored[line] ? rect(line, extents(line, bytes).first ?? 0...0, at: origin(line)) : rect(line, bytes, lineEnd: last, at: origin(line)), shown)
         }
     }
 
     private func rect(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> CGRect {
         let left = x(line, bytes.lowerBound), right = bytes.upperBound == lineEnd ? widths[line] : x(line, bytes.upperBound)
-        return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent,
-                      width: abs(right - left), height: ascent + descent)
+        return rect(line, min(left, right)...max(left, right), at: at)
+    }
+
+    private func rect(_ line: Int, _ x: ClosedRange<Double>, at: CGPoint) -> CGRect {
+        CGRect(x: Double(at.x) + x.lowerBound, y: Double(at.y) + baselines[line] - ascent, width: x.upperBound - x.lowerBound, height: ascent + descent)
+    }
+
+    private func extents(_ line: Int, _ bytes: Range<Int>) -> [ClosedRange<Double>] {
+        let row = UInt32(line), from = UInt32(bytes.lowerBound), to = UInt32(bytes.upperBound)
+        return (0..<loom_text_extents(id, row, from, to)).map { i in
+            let left = Double(loom_text_extent_edge(id, row, from, to, i, false))
+            return left...max(left, Double(loom_text_extent_edge(id, row, from, to, i, true)))
+        }
     }
 }
 
