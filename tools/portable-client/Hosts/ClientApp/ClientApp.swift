@@ -53,6 +53,7 @@ final class ClientApp {
 
     private func placeFocus() {
         guard let window else { return }
+        if window.value("finding").isTruthy, !window.value("searching").isTruthy { window.key("escape", modifiers: 0) }
         if let wanted, window.focus(on: wanted) {
             self.wanted = nil
         } else if !isEditing {
