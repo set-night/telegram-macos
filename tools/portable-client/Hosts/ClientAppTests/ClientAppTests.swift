@@ -390,6 +390,21 @@ final class ClientAppTests: XCTestCase {
         withExtendedLifetime(app) {}
     }
 
+    func testTheMessageOfAJumpLightsUp() throws {
+        let (app, window, main, chats) = try opened(), id = MessageId(peerId: chats[0], namespace: Namespaces.Message.Cloud, id: 303)
+        main.open(chats[0], message: id)
+        let screen = try XCTUnwrap(main.history?.screen)
+        func marks() -> [Value] { screen.value("ix").fields?.map(\.value) ?? [] }
+        wait(window) { !marks().isEmpty }
+        XCTAssertEqual(marks().count, 1)
+        XCTAssertEqual(screen.value("ix").fields?.map(\.key).first, main.history?.message(id).map { String($0.stableId) })
+        XCTAssertEqual(marks().first?.fields?["mh"]?.asString?.hasPrefix("palette.focusAnimationColor@"), true)
+        wait(window) { marks().isEmpty }
+        XCTAssertTrue(marks().isEmpty)
+        XCTAssertEqual([0, 0.5, 1].map(ClientHistory.glow), [0, 0.32, 0])
+        withExtendedLifetime(app) {}
+    }
+
     func testEditingAMessageLeavesTheUnsentTextAlone() throws {
         let (app, window, main, chats) = try opened()
         main.open(chats[0])
