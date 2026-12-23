@@ -691,7 +691,7 @@ final class Painter {
     }
 
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect) {
-        let s = e.style, text = look.text(e, type, width: inner.width), content = text.content, block = text.block
+        let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil), content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         if let selection, selection.element === e {
@@ -766,17 +766,8 @@ final class Painter {
 
     func face(_ e: Element, _ name: String) -> ShownContent.Face {
         let s = e.style
-        var name = name, tint = palette.ink(s.tint)
-        if s.hasStateContent {
-            if pressLook != nil, below(pressLook, e) {
-                if !s.pressImage.isEmpty { name = s.pressImage }
-                tint = palette.ink(s.pressTint) ?? tint
-            } else if let hoverContent, !hoverContent.style.disabled, Self.stateTarget(e) === hoverContent {
-                if !s.hoverImage.isEmpty { name = s.hoverImage }
-                tint = palette.ink(s.hoverTint) ?? tint
-            }
-        }
-        return ShownContent.Face(name: name, tint: tint)
+        let state = state(of: e), image = state?.image ?? ""
+        return ShownContent.Face(name: image.isEmpty ? name : image, tint: state?.tint ?? palette.ink(s.tint))
     }
 
     func image(_ e: Element, _ face: ShownContent.Face, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
@@ -813,6 +804,14 @@ final class Painter {
             if loom_image_duration(id) > 0, loom_image_frame_count(id) > 1 { again(1.0 / 60) }
         case nil: placeholder(name, c, rect, radii)
         }
+    }
+
+    func state(of e: Element) -> (image: String, tint: Ink?)? {
+        let s = e.style
+        guard s.hasStateContent, let target = Self.stateTarget(e), !target.style.disabled else { return nil }
+        if pressLook === target { return (s.pressImage, s.pressImage.isEmpty ? palette.ink(s.pressTint) : nil) }
+        guard hoverContent === target else { return nil }
+        return (s.hoverImage, s.hoverImage.isEmpty ? palette.ink(s.hoverTint) : nil)
     }
 
     private static func takesState(_ e: Element) -> Bool { e.kind == .button || e.style.onTap != nil }
