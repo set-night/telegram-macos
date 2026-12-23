@@ -1,0 +1,181 @@
+diff --git a/packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift b/packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift
+index 9fc5966..05e8201 100644
+--- a/packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift
++++ b/packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift
+@@ -22,6 +22,7 @@ final class MacMediaControls: PlatformMediaControls {
+             MPNowPlayingInfoPropertyPlaybackRate: item.rate,
+         ]
+         info[MPMediaItemPropertyArtist] = item.artist
++        info[MPNowPlayingInfoPropertyExternalContentIdentifier] = item.trackIdentity?.uuidString
+         if item.kind == .video { info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.video.rawValue }
+         if #available(macOS 10.13.2, *), let artwork = item.artwork?.cgImage {
+             let image = NSImage(cgImage: artwork, size: CGSize(width: artwork.width, height: artwork.height))
+diff --git a/packages/PlatformMac/Tests/PlatformMacTests/MacMediaControlsTests.swift b/packages/PlatformMac/Tests/PlatformMacTests/MacMediaControlsTests.swift
+index cc7582b..dfc39a6 100644
+--- a/packages/PlatformMac/Tests/PlatformMacTests/MacMediaControlsTests.swift
++++ b/packages/PlatformMac/Tests/PlatformMacTests/MacMediaControlsTests.swift
+@@ -14,8 +14,8 @@ final class MacMediaControlsTests: XCTestCase {
+         super.tearDown()
+     }
+ 
+-    private func item(_ kind: PlatformNowPlaying.Kind, artist: String? = nil, state: PlatformNowPlaying.State = .playing) -> PlatformNowPlaying {
+-        PlatformNowPlaying(title: "Title", artist: artist, kind: kind, state: state, duration: 60, elapsed: 12, rate: 1.5)
++    private func item(_ kind: PlatformNowPlaying.Kind, artist: String? = nil, state: PlatformNowPlaying.State = .playing, trackIdentity: UUID? = nil) -> PlatformNowPlaying {
++        PlatformNowPlaying(title: "Title", artist: artist, kind: kind, state: state, duration: 60, elapsed: 12, rate: 1.5, trackIdentity: trackIdentity)
+     }
+ 
+     func testVideoIsMarkedAsVideoAndHasNoArtist() {
+@@ -40,6 +40,16 @@ final class MacMediaControlsTests: XCTestCase {
+         XCTAssertEqual(center.playbackState, .paused)
+     }
+ 
++    func testIdenticalMetadataCanRepresentDifferentTracks() {
++        let first = UUID(), second = UUID()
++        controls.publish(item(.audio, trackIdentity: first))
++        XCTAssertEqual(info?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String, first.uuidString)
++        controls.publish(item(.audio, trackIdentity: second))
++        XCTAssertEqual(info?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String, second.uuidString)
++        controls.publish(item(.audio))
++        XCTAssertNil(info?[MPNowPlayingInfoPropertyExternalContentIdentifier])
++    }
++
+     func testStoppingAndClearing() {
+         controls.publish(item(.audio, artist: "Artist", state: .stopped))
+         XCTAssertEqual(center.playbackState, .stopped)
+diff --git a/packages/PlatformServices/Sources/PlatformLinux/MprisMediaControls.swift b/packages/PlatformServices/Sources/PlatformLinux/MprisMediaControls.swift
+index 2083bd2..5ce1a32 100644
+--- a/packages/PlatformServices/Sources/PlatformLinux/MprisMediaControls.swift
++++ b/packages/PlatformServices/Sources/PlatformLinux/MprisMediaControls.swift
+@@ -94,7 +94,7 @@ public final class MprisMediaControls: PlatformMediaControls {
+     public func publish(_ item: PlatformNowPlaying?) {
+         lock.lock()
+         let wasPublished = pendingExport != nil || shown != nil
+-        if let item = item, self.item?.title != item.title || self.item?.artist != item.artist || self.item?.kind != item.kind { track += 1 }
++        if let item = item, isNewTrack(item) { track += 1 }
+         if let item = item, item.rate > 0 { rate = item.rate }
+         self.item = item
+         publishedAt = now()
+@@ -113,6 +113,12 @@ public final class MprisMediaControls: PlatformMediaControls {
+ 
+     public func observeCommands(_ handler: @escaping (PlatformMediaCommand) -> Bool) -> PlatformObservation { handlers.add(handler) }
+ 
++    private func isNewTrack(_ next: PlatformNowPlaying) -> Bool {
++        guard let item = item else { return true }
++        if item.trackIdentity != nil || next.trackIdentity != nil { return item.trackIdentity != next.trackIdentity }
++        return item.title != next.title || item.artist != next.artist || item.kind != next.kind
++    }
++
+     private func sync() {
+         lock.lock()
+         guard busAvailable, let player = player(), pendingExport == nil else {
+diff --git a/packages/PlatformServices/Sources/PlatformServices/PlatformMediaControls.swift b/packages/PlatformServices/Sources/PlatformServices/PlatformMediaControls.swift
+index 1090058..5ea023e 100644
+--- a/packages/PlatformServices/Sources/PlatformServices/PlatformMediaControls.swift
++++ b/packages/PlatformServices/Sources/PlatformServices/PlatformMediaControls.swift
+@@ -11,9 +11,10 @@ public struct PlatformNowPlaying {
+     public let duration: TimeInterval
+     public let elapsed: TimeInterval
+     public let rate: Double
++    public let trackIdentity: UUID?
+     public var artwork: PlatformImage?
+ 
+-    public init(title: String, artist: String? = nil, kind: Kind, state: State, duration: TimeInterval, elapsed: TimeInterval, rate: Double, artwork: PlatformImage? = nil) {
++    public init(title: String, artist: String? = nil, kind: Kind, state: State, duration: TimeInterval, elapsed: TimeInterval, rate: Double, artwork: PlatformImage? = nil, trackIdentity: UUID? = nil) {
+         let duration = duration.isFinite ? max(0, duration) : 0
+         self.title = title
+         self.artist = artist
+@@ -23,14 +24,15 @@ public struct PlatformNowPlaying {
+         self.elapsed = elapsed.isFinite ? min(duration, max(0, elapsed)) : 0
+         self.rate = rate.isFinite ? max(0, rate) : 0
+         self.artwork = artwork
++        self.trackIdentity = trackIdentity
+     }
+ 
+     public func advanced(by time: TimeInterval) -> PlatformNowPlaying {
+-        PlatformNowPlaying(title: title, artist: artist, kind: kind, state: state, duration: duration, elapsed: elapsed + max(0, time) * rate, rate: rate, artwork: artwork)
++        PlatformNowPlaying(title: title, artist: artist, kind: kind, state: state, duration: duration, elapsed: elapsed + max(0, time) * rate, rate: rate, artwork: artwork, trackIdentity: trackIdentity)
+     }
+ 
+     public func differsOnlyInPosition(from other: PlatformNowPlaying) -> Bool {
+-        title == other.title && artist == other.artist && kind == other.kind && state == other.state && duration == other.duration && rate == other.rate
++        trackIdentity == other.trackIdentity && title == other.title && artist == other.artist && kind == other.kind && state == other.state && duration == other.duration && rate == other.rate
+     }
+ }
+ 
+diff --git a/packages/PlatformServices/Tests/PlatformLinuxTests/MprisMediaControlsTests.swift b/packages/PlatformServices/Tests/PlatformLinuxTests/MprisMediaControlsTests.swift
+index c9f5911..622869b 100644
+--- a/packages/PlatformServices/Tests/PlatformLinuxTests/MprisMediaControlsTests.swift
++++ b/packages/PlatformServices/Tests/PlatformLinuxTests/MprisMediaControlsTests.swift
+@@ -51,8 +51,8 @@ final class MprisMediaControlsTests: XCTestCase {
+         }
+     }
+ 
+-    private func publish(_ title: String = "Song", artist: String? = "Artist", state: PlatformNowPlaying.State = .playing, duration: Double = 60, elapsed: Double = 0, rate: Double = 1) {
+-        controls.publish(PlatformNowPlaying(title: title, artist: artist, kind: .audio, state: state, duration: duration, elapsed: elapsed, rate: rate))
++    private func publish(_ title: String = "Song", artist: String? = "Artist", state: PlatformNowPlaying.State = .playing, duration: Double = 60, elapsed: Double = 0, rate: Double = 1, trackIdentity: UUID? = nil) {
++        controls.publish(PlatformNowPlaying(title: title, artist: artist, kind: .audio, state: state, duration: duration, elapsed: elapsed, rate: rate, trackIdentity: trackIdentity))
+     }
+ 
+     private func send(_ event: MprisEvent) -> [PlatformMediaCommand] {
+@@ -131,6 +131,29 @@ final class MprisMediaControlsTests: XCTestCase {
+         XCTAssertEqual(bus.player?.metadata.trackID, "/org/telegram/desktop/track/2")
+     }
+ 
++    func testIdenticalMetadataWithDifferentIdentitiesRejectsTheOldSetPosition() throws {
++        controls.setAvailable(.seek)
++        publish(trackIdentity: UUID())
++        let first = try XCTUnwrap(bus.player?.metadata.trackID)
++        publish(trackIdentity: UUID())
++        let second = try XCTUnwrap(bus.player?.metadata.trackID)
++        XCTAssertNotEqual(first, second)
++        XCTAssertEqual(bus.takeCalls(), ["export", "update Metadata"])
++        XCTAssertEqual(send(.setPosition(trackID: first, position: 2_000_000)), [])
++        XCTAssertEqual(send(.setPosition(trackID: second, position: 2_000_000)), [.seek(2)])
++    }
++
++    func testExplicitIdentitySurvivesSeekAndMetadataChanges() throws {
++        let identity = UUID()
++        publish(trackIdentity: identity)
++        let track = try XCTUnwrap(bus.player?.metadata.trackID)
++        publish(elapsed: 12, trackIdentity: identity)
++        XCTAssertEqual(bus.player?.metadata.trackID, track)
++        publish("Renamed", artist: "Updated", duration: 61, elapsed: 12, trackIdentity: identity)
++        XCTAssertEqual(bus.player?.metadata.trackID, track)
++        XCTAssertEqual(bus.takeCalls(), ["export", "seeked 12000000", "update Metadata"])
++    }
++
+     func testANewTrackThatResumesPartwayReportsItsPosition() {
+         publish()
+         clock += 5
+diff --git a/packages/PlatformServices/Tests/PlatformServicesTests/PlatformMediaControlsTests.swift b/packages/PlatformServices/Tests/PlatformServicesTests/PlatformMediaControlsTests.swift
+index 0677185..f1b6650 100644
+--- a/packages/PlatformServices/Tests/PlatformServicesTests/PlatformMediaControlsTests.swift
++++ b/packages/PlatformServices/Tests/PlatformServicesTests/PlatformMediaControlsTests.swift
+@@ -2,8 +2,8 @@ import XCTest
+ @testable import PlatformServices
+ 
+ final class PlatformMediaControlsTests: XCTestCase {
+-    private func item(_ title: String = "Song", state: PlatformNowPlaying.State = .playing, duration: Double = 60, elapsed: Double = 12, rate: Double = 1.5) -> PlatformNowPlaying {
+-        PlatformNowPlaying(title: title, artist: "Artist", kind: .audio, state: state, duration: duration, elapsed: elapsed, rate: rate)
++    private func item(_ title: String = "Song", state: PlatformNowPlaying.State = .playing, duration: Double = 60, elapsed: Double = 12, rate: Double = 1.5, trackIdentity: UUID? = nil) -> PlatformNowPlaying {
++        PlatformNowPlaying(title: title, artist: "Artist", kind: .audio, state: state, duration: duration, elapsed: elapsed, rate: rate, trackIdentity: trackIdentity)
+     }
+ 
+     func testTimesStayInsideTheItem() {
+@@ -29,6 +29,16 @@ final class PlatformMediaControlsTests: XCTestCase {
+         XCTAssertFalse(PlatformNowPlaying(title: "Song", artist: "Artist", kind: .video, state: .playing, duration: 60, elapsed: 12, rate: 1.5).differsOnlyInPosition(from: item()))
+     }
+ 
++    func testTrackIdentitySurvivesAdvancingAndDistinguishesIdenticalMetadata() {
++        let identity = UUID()
++        let original = item(trackIdentity: identity)
++        let advanced = original.advanced(by: 10)
++        XCTAssertEqual(advanced.trackIdentity, identity)
++        XCTAssertTrue(advanced.differsOnlyInPosition(from: original))
++        XCTAssertFalse(original.differsOnlyInPosition(from: item(trackIdentity: UUID())))
++        XCTAssertFalse(original.differsOnlyInPosition(from: item()))
++    }
++
+     func testMemoryControlsRefuseUnavailableCommandsAndStopAfterCancelling() {
+         let controls = MemoryMediaControls()
+         var received: [PlatformMediaCommand] = []

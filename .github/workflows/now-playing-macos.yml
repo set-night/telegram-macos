@@ -1,0 +1,54 @@
+name: Now Playing MediaPlayer verification
+on:
+  push:
+    branches: [ci/telegram-now-playing-20261223]
+permissions:
+  contents: read
+jobs:
+  now-playing:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage exact sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(cat base)
+          staged="$RUNNER_TEMP/now-playing"
+          git init "$staged"
+          git -C "$staged" remote add telegram https://github.com/TelegramMessenger/telegram-macos.git
+          git -C "$staged" config remote.telegram.promisor true
+          git -C "$staged" config remote.telegram.partialclonefilter blob:none
+          git -C "$staged" fetch --no-tags --depth=1 --filter=blob:none telegram "$base"
+          printf '%s\n' /packages/PlatformServices/ \
+            /packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift \
+            /packages/PlatformMac/Tests/PlatformMacTests/MacMediaControlsTests.swift |
+            git -C "$staged" sparse-checkout set --no-cone --stdin
+          git -C "$staged" checkout --detach FETCH_HEAD
+          test "$(git -C "$staged" rev-parse HEAD)" = "$base"
+          cp "$staged/packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift" "$RUNNER_TEMP/original-controls.swift"
+          git -C "$staged" apply --check "$PWD/adapter.patch"
+          git -C "$staged" apply "$PWD/adapter.patch"
+          cp "$staged/packages/PlatformMac/Sources/PlatformMac/MacMediaControls.swift" "$RUNNER_TEMP/candidate-controls.swift"
+          python3 -B stage.py "$staged/packages/PlatformMac"
+          sw_vers
+          uname -m
+          xcodebuild -version
+      - name: Run MediaPlayer regression before and after
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/now-playing/packages/PlatformMac"
+          adapter="$stage/Sources/PlatformMac/MacMediaControls.swift"
+          cp "$RUNNER_TEMP/original-controls.swift" "$adapter"
+          if xcrun swift test --package-path "$stage" --jobs 2 --filter MacMediaControlsTests 2>&1 | tee "$RUNNER_TEMP/red.log"; then
+            exit 1
+          fi
+          grep -q "testIdenticalMetadataCanRepresentDifferentTracks.*failed" "$RUNNER_TEMP/red.log"
+          grep -q "testAudioKeepsItsArtistAndArtwork.*passed" "$RUNNER_TEMP/red.log"
+          cp "$RUNNER_TEMP/candidate-controls.swift" "$adapter"
+          xcrun swift test --package-path "$stage" --jobs 2 --filter MacMediaControlsTests 2>&1 | tee "$RUNNER_TEMP/green.log"
+          grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/green.log"
