@@ -67,6 +67,7 @@ struct Gradient {
 
 struct Canvas {
     var t = Affine()
+    var shading: Shading?
     var alpha = 1.0
     var pressFactor = 1.0
     var clip: RoundedClip?
@@ -135,6 +136,7 @@ struct Canvas {
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
 
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: [Double] = []) {
+        if shading != nil { return fillShaded(rect, radii, ink, border: border, borderInk: borderInk) }
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
         #if !os(Android)
         if let g, let center = g.conic {

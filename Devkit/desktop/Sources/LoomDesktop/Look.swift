@@ -42,6 +42,10 @@ final class Look {
     let padding: Insets
     let blur: Double
     let surface: Surface
+    let copies: Replicas?
+    let masks: Bool
+    let path: LoomTextPathSpec?
+    var pathRun = TextPathRun()
     private let posed: Bool
     private let rounded: Bool
     private var corners: (size: CGSize, radii: Radii)?
@@ -67,6 +71,9 @@ final class Look {
         padding = s.padding
         blur = e.kind == .image ? min(200, max(0, Double(s.blur))) : 0
         surface = Self.surface(e, palette)
+        copies = Replicas(s.replicate)
+        masks = s.mask.asString == "content"
+        path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
         posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0
         rounded = s.cornerRadius != 0 || s.corners != .null
     }

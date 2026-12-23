@@ -50,6 +50,7 @@ enum Shape {
     Text(u32, u32, f32, f32, f32, f32, Option<Hsla>),
     Image(media::Draw),
     Glass(Glass),
+    Turned(u32, u32, u32, text::turned::Matrix, f32, Option<Hsla>),
 }
 
 #[derive(Clone)]
@@ -508,7 +509,7 @@ impl Item {
 }
 
 impl Scene {
-    pub fn paint(&self, window: &mut Window) {
+    pub fn paint(&self, window: &mut Window, cx: &gpui::App) {
         window.set_window_cursor_style(match self.cursor {
             1 => CursorStyle::PointingHand,
             2 => CursorStyle::IBeam,
@@ -523,13 +524,13 @@ impl Scene {
         };
         let stops = self.stops();
         for item in items {
-            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(stops, window));
+            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(stops, window, cx));
         }
     }
 }
 
 impl Shape {
-    fn paint(&self, stops: &[Stop], window: &mut Window) {
+    fn paint(&self, stops: &[Stop], window: &mut Window, cx: &gpui::App) {
         match self {
             Shape::Quad(bounds, radii, fill, edges, border) => {
                 let bounds = &keep_thin(*bounds, window.scale_factor());
@@ -573,6 +574,9 @@ impl Shape {
             }
             Shape::Image(draw) => draw.paint(window),
             Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
+            Shape::Turned(id, line, cluster, matrix, opacity, ink) => {
+                text::turned::paint_cluster(*id, *line, *cluster, matrix, *opacity, *ink, window, cx);
+            }
         }
     }
 }
@@ -852,6 +856,13 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
 pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, opacity: f32, tinted: bool, color: u32) {
     let ink = tinted.then(|| rgba(color).into());
     stage(|s| s.push(None, Shape::Text(id, line, finite(x), finite(baseline), finite(scale), finite(opacity), ink)));
+}
+
+#[ffi_export]
+pub fn loom_text_turned_paint(id: u32, line: u32, cluster: u32, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32, opacity: f32, tinted: bool, color: u32) {
+    let ink = tinted.then(|| rgba(color).into());
+    let matrix = text::turned::matrix([a, b, c, d, x, y]);
+    stage(|s| s.push(None, Shape::Turned(id, line, cluster, matrix, finite(opacity), ink)));
 }
 
 #[ffi_export]
@@ -1239,7 +1250,7 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 let scene = self.scene.clone();
                 let calls = Rc::clone(&self.calls);
-                canvas(|_, _, _| {}, move |_, _, window, _| {
+                canvas(|_, _, _| {}, move |_, _, window, cx| {
                     calls.borrow_mut().clear();
                     for item in scene.items() {
                         if let Shape::Quad(bounds, radii, fill, _, _) = &item.shape {
@@ -1248,7 +1259,7 @@ mod tests {
                             });
                         }
                     }
-                    scene.paint(window);
+                    scene.paint(window, cx);
                 })
                 .size_full()
             }
