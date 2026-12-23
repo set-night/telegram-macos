@@ -54,7 +54,7 @@ final class WaveformLayer: LoomLayer {
         var next = drawing
         if s.peaks != peaksSource {
             peaksSource = s.peaks
-            next.peaks = (s.peaks.asList ?? []).map { CGFloat(max(0, min(1, $0.asDouble ?? 0))) }
+            next.peaks = WaveformProgress.peaks(s.peaks.asList ?? [])
         }
         next.metrics = Metrics(s.bars)
         next.unplayed = theme.color(s.foreground, default: "accent")
