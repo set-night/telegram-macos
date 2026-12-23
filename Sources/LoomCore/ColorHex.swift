@@ -1,4 +1,4 @@
-import Foundation
+import LoomGeometry
 
 private let loomHexUpperDigits: [UInt8] = Array("0123456789ABCDEF".utf8)
 private let loomHexLowerDigits: [UInt8] = Array("0123456789abcdef".utf8)
@@ -9,7 +9,7 @@ private func loomColorByte(_ component: CGFloat) -> Int {
 }
 
 @inline(__always)
-func loomFormatRGBHex(red: CGFloat, green: CGFloat, blue: CGFloat, uppercase: Bool = false) -> String {
+package func loomFormatRGBHex(red: CGFloat, green: CGFloat, blue: CGFloat, uppercase: Bool = false) -> String {
     let r = loomColorByte(red)
     let g = loomColorByte(green)
     let b = loomColorByte(blue)
@@ -24,7 +24,7 @@ func loomFormatRGBHex(red: CGFloat, green: CGFloat, blue: CGFloat, uppercase: Bo
 }
 
 @inline(__always)
-func loomFormatRGBAHex(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat, uppercase: Bool = true) -> String {
+package func loomFormatRGBAHex(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat, uppercase: Bool = true) -> String {
     let r = loomColorByte(red)
     let g = loomColorByte(green)
     let b = loomColorByte(blue)
