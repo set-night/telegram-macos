@@ -20,7 +20,7 @@ final class ClientApp {
     private(set) var screens: [String: Screen] = [:]
     private var auth: ClientAuth?
     private var wanted: String?
-    private var main: ClientMain?
+    private(set) var main: ClientMain?
     private var walk: ClientWalk?
     private(set) var proxies: ClientProxies?
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -41,6 +41,8 @@ final class ClientApp {
         window.emitted = { [weak self] name, arguments in self?.handle(name, arguments) ?? false }
         window.draw { [weak self] in self?.art?($0, $1, $2) ?? false }
         window.settled = { [weak self] in
+            self?.window?.refill("draft")
+            self?.main?.settled()
             self?.placeFocus()
             return false
         }
@@ -118,10 +120,12 @@ final class ClientApp {
 
     func run() throws -> Bool {
         guard let window else { return false }
+        defer { main?.finish() }
         return try Desktop.run(window, settings("client.window"))
     }
 
     private func reset() {
+        main?.keepDraft()
         adopting.set(nil)
         proxies?.close()
         proxies = nil

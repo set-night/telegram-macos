@@ -20,6 +20,7 @@ final class ClientChats {
     private let activity = MetaDisposable()
     private var supported: Set<String> = []
     private var chosen: ((Value) -> Void)?
+    private var selected: PeerId?
 
     init(_ app: ClientApp, account: Account, avatars: ClientAvatars, open: @escaping (PeerId) -> Void, menu: @escaping (PeerId) -> Void) throws {
         (self.account, self.avatars) = (account, avatars)
@@ -74,7 +75,11 @@ final class ClientChats {
         screen.send("rowMenu", [.record(LoomRecord(facts))])
     }
 
-    func select(_ peerId: PeerId) { screen.show(["selected": .string("chat-\(peerId.toInt64())")]) }
+    func select(_ peerId: PeerId) {
+        selected = peerId
+        screen.show(["selected": .string("chat-\(peerId.toInt64())")])
+        if let latest { apply(latest) }
+    }
 
     private static func peer(_ id: String) -> PeerId? { id.hasPrefix("chat-") ? Int64(id.dropFirst(5)).map { PeerId($0) } : nil }
 
@@ -126,11 +131,14 @@ final class ClientChats {
         let group = labels.isGroup(peer)
         let service = message.map { labels.service($0) != nil } ?? false
         let sender = !group || service ? "" : incoming ? message?.author.map(labels.title) ?? "" : labels.text("ChatList.You")
+        let draft = id == selected ? "" : ClientDraft(entry.embeddedInterfaceState).text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200).replacingOccurrences(of: "\n", with: " ")
+        let preview: Value = draft.isEmpty ? [["text": .string(message.map { labels.preview($0).replacingOccurrences(of: "\n", with: " ") } ?? "")]]
+            : [["text": .string(labels.text("ChatList.Draft") + " "), "color": "red"], ["text": .string(draft)]]
         let badge = unread > 0 ? String(unread) : marked ? " " : ""
         var row: [String: Value] = [
             "id": .string("chat-\(id.toInt64())"), "kind": "chat", "peerId": .string(String(id.toInt64())), "avatar": peer.map { .string(avatars.name($0)) } ?? .string("avatar:" + title), "title": .string(title), "titleColor": "text",
-            "date": .string(message.map { labels.brief($0.timestamp) } ?? ""), "senderName": .string(sender),
-            "text": [["text": .string(message.map { labels.preview($0).replacingOccurrences(of: "\n", with: " ") } ?? "")]],
+            "date": .string(message.map { labels.brief($0.timestamp) } ?? ""), "senderName": .string(draft.isEmpty ? sender : ""),
+            "text": preview, "dateContext": draft.isEmpty ? .null : ["hasDraft": true],
             "typing": .string(typing[id] ?? ""), "badge": .string(badge), "label": .string(title), "tags": [], "timer": "", "topic": "", "topicIcon": "", "inset": 70, "canMove": false,
             "pinned": .bool(pinned), "muted": .bool(entry.isRemovedFromTotalUnreadCount), "failed": .bool(entry.hasFailed || message?.flags.contains(.Failed) == true), "online": .bool(online(entry.presence)),
             "peerStatus": status(peer),
