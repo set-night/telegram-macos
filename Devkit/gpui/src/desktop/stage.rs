@@ -513,6 +513,11 @@ fn strip(bounds: Bounds<Pixels>, angle: f32, from: f32, to: f32) -> Option<Bound
 }
 
 impl Item {
+    fn is_speck(&self) -> bool {
+        let Shape::Quad(bounds, radii, Fill::Solid(_), edges, _) = &self.shape else { return false };
+        bounds.size.width <= px(2.) && bounds.size.height <= px(2.) && *radii == Corners::default() && *edges == Edges::default()
+    }
+
     fn covers(&self, background: &Item) -> bool {
         let Shape::Quad(base, _, Fill::Solid(_), _, _) = &background.shape else { return false };
         let Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) = &self.shape else { return false };
@@ -536,8 +541,11 @@ impl Scene {
             items => items,
         };
         let stops = self.stops();
-        for item in items {
-            window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(stops, window));
+        for run in items.chunk_by(|a, b| a.is_speck() && b.is_speck() && a.clip == b.clip) {
+            window.with_content_mask(Some(ContentMask { bounds: run[0].clip }), |window| match run {
+                [item] => item.shape.paint(stops, window),
+                specks => window.paint_layer(|window| specks.iter().for_each(|speck| speck.shape.paint(stops, window))),
+            });
         }
     }
 }
@@ -1356,5 +1364,115 @@ mod tests {
         drop(cx);
         drop(scene);
         reset();
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod speck_tests {
+    use super::*;
+    use gpui::{AppContext, Context, HeadlessAppContext, IntoElement, Render, Styled, canvas};
+
+    #[derive(Clone, Copy)]
+    struct Page {
+        seed: u64,
+        grouped: bool,
+    }
+
+    fn draw(mut seed: u64) {
+        let mut below = |count: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % count
+        };
+        let plain = |x: f32, y: f32, side: f32, color: u32| loom_quad(x, y, side, side, 0., 0., 0., 0., color, 0., 0);
+        for _ in 0..40 {
+            loom_clip_push(below(60) as f32, below(60) as f32, 60., 60.);
+            for _ in 0..below(120) {
+                let (x, y) = (below(1200) as f32 * 0.1, below(1200) as f32 * 0.1);
+                plain(x, y, 10. / 9., [0x2060e0ff, 0xd02020a0, 0x10a04060][below(3) as usize]);
+            }
+            plain(below(100) as f32, below(100) as f32, 1. + below(20) as f32, 0xe0c02080);
+            loom_clip_pop();
+        }
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let Page { seed, grouped } = *self;
+            let paint = move |bounds, _, window: &mut Window, _: &mut gpui::App| {
+                begin(bounds, window.scale_factor());
+                draw(seed);
+                let scene = end();
+                if grouped {
+                    return scene.paint(window);
+                }
+                for item in scene.items() {
+                    window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(scene.stops(), window));
+                }
+            };
+            canvas(|_, _, _| {}, paint).size_full()
+        }
+    }
+
+    fn pixels(page: Page, scale: f32) -> Vec<u8> {
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            std::sync::Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let window = cx.open_window(size(px(120.), px(120.)), |_, cx| cx.new(|_| page)).unwrap();
+        cx.simulate_window_scale_factor_change(window.into(), scale);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        cx.capture_screenshot(window.into()).unwrap().into_bytes()
+    }
+
+    #[test]
+    fn a_run_of_specks_takes_one_place_in_the_draw_order() {
+        struct Dust;
+        impl Render for Dust {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let paint = |bounds, _, window: &mut Window, _: &mut gpui::App| {
+                    begin(bounds, window.scale_factor());
+                    loom_path_move(0., 0.);
+                    loom_path_line(60., 0.);
+                    loom_path_line(60., 120.);
+                    loom_path_line(0., 120.);
+                    loom_path_close();
+                    loom_path_fill(0x2060e0ff, false);
+                    for at in 0..50 {
+                        loom_quad(at as f32 * 2., 40., 1.5, 1.5, 0., 0., 0., 0., 0xd02020ff, 0., 0);
+                    }
+                    end().paint(window);
+                };
+                canvas(|_, _, _| {}, paint).size_full()
+            }
+        }
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            std::sync::Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let window = cx.open_window(size(px(120.), px(120.)), |_, cx| cx.new(|_| Dust)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let quads = window.painted_quads();
+            assert_eq!(quads.len(), 50);
+            assert!(quads.iter().all(|quad| quad.order == quads[0].order));
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn grouped_specks_look_like_specks_painted_one_by_one() {
+        for seed in 0..10 {
+            for scale in [1., 1.5, 2.] {
+                let [grouped, single] = [true, false].map(|grouped| pixels(Page { seed, grouped }, scale));
+                assert!(grouped.iter().any(|&byte| byte != grouped[0]), "nothing was painted");
+                assert!(grouped == single, "seed {seed}, scale {scale}");
+            }
+        }
     }
 }
