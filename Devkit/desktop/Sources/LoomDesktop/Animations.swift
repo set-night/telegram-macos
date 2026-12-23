@@ -264,26 +264,36 @@ final class Animations {
             edge = Track(look.edge)
         }
 
+        func aim(_ look: Shown, _ curve: LoomCurve, at time: Double) {
+            _ = center.aim(CGPoint(x: look.frame.midX, y: look.frame.midY), curve, at: time)
+            _ = size.aim(look.frame.size, curve, at: time)
+            _ = opacity.aim(look.opacity, curve, at: time)
+            _ = radii.aim(look.radii, curve, at: time)
+        }
+
         var running: Bool {
             center.running || size.running || padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running
         }
     }
 
-    private let nodes: Set<Int32>
+    private var nodes: Set<Int32>
     private var motions: [ObjectIdentifier: Motion] = [:]
     private var offsets: [ObjectIdentifier: CGPoint] = [:]
     private var lastOffsets: [ObjectIdentifier: CGPoint] = [:]
     private var paint = 0
     private var time = 0.0
-    private var still = false
+    private(set) var still = false
     private var tracking = false
     private var size = CGSize.zero
     var carried = false
     weak var reordered: Element?
+    var update: LoomCurve?
 
     init(_ document: Document) {
         nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .animation || $0.key == .colorAnimation || $0.key == .keyframes } }.map(Int32.init))
     }
+
+    func follow(_ more: Set<Int32>) { nodes.formUnion(more) }
 
     func covers(_ e: Element) -> Bool { !nodes.isEmpty && nodes.contains(e.node) }
 
@@ -298,6 +308,13 @@ final class Animations {
         swap(&offsets, &lastOffsets)
         offsets.removeAll(keepingCapacity: true)
         carried = false
+    }
+
+    func place(_ e: Element, _ look: Shown, from start: Shown, _ curve: LoomCurve) {
+        let motion = Motion(e, start)
+        motion.aim(look, curve, at: time)
+        motion.paint = paint
+        motions[ObjectIdentifier(e)] = motion
     }
 
     func moves(_ e: Element) -> Bool { motions[ObjectIdentifier(e)].map { $0.center.running || $0.size.running || $0.turn.running } ?? false }
@@ -322,14 +339,15 @@ final class Animations {
             return (output, playing || motion.running)
         }
         guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
-            let made = Motion(e, look)
+            let made = Motion(e, look.withCorners(of: e))
             made.paint = paint
             motions[id] = made
             return present(made, look)
         }
         motion.paint = paint
         let lands = still || tracking
-        let curve = lands || s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
+        let own = s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
+        let curve = lands ? nil : own ?? (motion.running ? update : nil)
         let recolor = lands ? nil : s.colorCurve ?? curve
         let center = CGPoint(x: look.frame.midX, y: look.frame.midY)
         let slides = reordered != nil && e.layoutParent === reordered
@@ -344,7 +362,7 @@ final class Animations {
         out.padding = motion.padding.aim(look.padding, curve, at: time)
         out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, curve, at: time)))
         out.turn = motion.turn.aim(look.turn, curve, at: time)
-        out.radii = motion.radii.aim(look.radii, curve, at: time)
+        out.radii = motion.radii.aim(look.withCorners(of: e).radii, curve, at: time)
         out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time)
         out.border = max(0, motion.border.aim(look.border, curve, at: time))
         out.edge = motion.edge.aim(look.edge, recolor, at: time)
