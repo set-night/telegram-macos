@@ -1,4 +1,4 @@
-import Foundation; import CoreGraphics
+import Foundation
 import ChatCore
 import ChatDrawnRows
 import ChatHistoryModel
@@ -29,8 +29,7 @@ extension ChatCompactChrome {
         public let chat: Chat
         public let peer: Peer
         public let date: ChatHostSelectableText
-        public let state: CGImage?
-        public let read: CGImage?
+        public let state, read: LoomPixelImage?
         public let look: ChatHistoryStatus.Look
         public let right: ChatCompactRowGeometry.RightFrames
         public let channel: Channel?
@@ -124,10 +123,8 @@ extension ChatCompactChrome {
                                   interactions: TextViewInteractions()) else { return nil }
             self.date = date
             self.look = look
-            let state = plan["sent"]?.isTruthy == true ? look.icon("stateIcon") : nil
-            let read = plan["read"]?.isTruthy == true ? look.icon("readIcon") : nil
-            self.state = state
-            self.read = read
+            self.state = plan["sent"]?.isTruthy == true ? look.icon("stateIcon") : nil
+            self.read = plan["read"]?.isTruthy == true ? look.icon("readIcon") : nil
             let channel = chat == .channel ? ChatCompactChrome.channel(message, interaction: interaction, presentation: presentation, isIncoming: incoming, isList: true) : nil
             if chat == .channel && channel == nil, message.attributes.contains(where: { $0 is ViewCountMessageAttribute }) { return nil }
             self.channel = channel
@@ -136,10 +133,11 @@ extension ChatCompactChrome {
             guard let paid = ChatCompactChrome.paid(message, presentation: presentation, isIncoming: incoming, lead: edit?.lead ?? channel?.rightLead ?? 0,
                                                     count: max(1, group.count), isList: true) else { return nil }
             self.paid = paid
+            let scale = System.backingScale
             let layout: Value = [
-                "date": ChatHistoryStatus.size(date.layoutSize), "state": ChatHistoryStatus.size(state?.backingSize),
-                "read": ChatHistoryStatus.size(read?.backingSize), "sending": .bool(delivery.sending),
-                "failed": ChatHistoryStatus.size(delivery.failed ? look.icon("failedIcon")?.backingSize : nil),
+                "date": ChatHistoryStatus.size(date.layoutSize), "state": ChatHistoryStatus.size(state?.pointSize(scale: scale)),
+                "read": ChatHistoryStatus.size(self.read?.pointSize(scale: scale)), "sending": .bool(delivery.sending),
+                "failed": ChatHistoryStatus.size(delivery.failed ? look.icon("failedIcon")?.pointSize(scale: scale) : nil),
                 "hidesDate": .bool(ChatCompactChrome.hidesTimestamp(message, mode: interaction.mode, isIncoming: incoming, isList: true)),
                 "hasEdit": .bool(edit?.label != nil), "editLead": edit.map { .double($0.lead) } ?? .null,
                 "paidLead": paid.map { .double($0.lead) } ?? .null, "channelLead": channel.map { .double($0.rightLead) } ?? .null,
