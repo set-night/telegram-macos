@@ -155,6 +155,30 @@ struct Canvas {
                   Float(border * t.magnitude), borderInk.faded(alpha).packed)
     }
 
+    static func ringCount(_ radius: Double) -> Int { max(16, min(96, Int((radius / 3).rounded(.up)))) }
+
+    static func overlays(_ inks: [Ink]) -> [Ink]? {
+        var below = Ink.clear, layers: [Ink] = []
+        for ink in inks {
+            if ink.a >= 1 {
+                layers.append(ink)
+                below = ink
+                continue
+            }
+            guard below.a < 1, ink.a >= below.a - 0.002 else { return nil }
+            let a = max(0, (ink.a - below.a) / (1 - below.a)), rest = 1 - a
+            func part(_ goal: Double, _ old: Double) -> Double? {
+                let left = goal * ink.a - old * below.a * rest
+                guard left > -0.004, left < a + 0.004 else { return nil }
+                return a > 0 ? max(0, min(1, left / a)) : 0
+            }
+            guard let r = part(ink.r, below.r), let g = part(ink.g, below.g), let b = part(ink.b, below.b) else { return nil }
+            layers.append(Ink(r, g, b, a))
+            below = ink
+        }
+        return layers
+    }
+
     private func rings(_ rect: CGRect, _ radii: Radii, _ g: Gradient, _ radial: (center: CGPoint, radius: CGSize)) {
         guard let first = g.stops.first, let last = g.stops.last, radial.radius.width > 0, radial.radius.height > 0 else { return }
         func ink(_ at: Double) -> Ink {
@@ -165,10 +189,12 @@ struct Canvas {
             }
             return last.ink
         }
-        let count = 24
+        let count = Self.ringCount(Double(max(radial.radius.width, radial.radius.height)) * t.magnitude)
         let area = t.bounds(rect)
         loom_clip_push(Float(area.minX), Float(area.minY), Float(area.width), Float(area.height))
-        func ellipse(_ k: Double) {
+        func ellipse(_ step: Int) {
+            guard step > 0 else { return }
+            let k = Double(step) / Double(count)
             let w = Double(radial.radius.width) * k, h = Double(radial.radius.height) * k, cx = Double(radial.center.x), cy = Double(radial.center.y), c = 0.5522847498
             move(cx + w, cy)
             cubic(cx + w, cy + h * c, cx + w * c, cy + h, cx, cy + h)
@@ -177,16 +203,34 @@ struct Canvas {
             cubic(cx + w * c, cy - h, cx + w, cy - h * c, cx + w, cy)
             loom_path_close()
         }
-        for i in 0..<count {
+        func paint(_ ink: Ink, _ trace: () -> Void) {
+            guard ink.a > 0 else { return }
             loom_path_begin()
-            ellipse(Double(i + 1) / Double(count))
-            if i > 0 { ellipse(Double(i) / Double(count)) }
-            loom_path_fill(ink((Double(i) + 0.5) / Double(count)).faded(alpha).packed, true)
+            trace()
+            loom_path_fill(ink.packed, true)
         }
-        if last.ink.a > 0 {
-            outline(rect, radii)
-            ellipse(1)
-            loom_path_fill(last.ink.faded(alpha).packed, true)
+        let inks = (0..<count).map { ink((Double($0) + 0.5) / Double(count)).faded(alpha) } + [last.ink.faded(alpha)]
+        if let layers = Self.overlays(inks.reversed()) {
+            paint(layers[0]) { outline(rect, radii) }
+            for step in 1...count { paint(layers[step]) { ellipse(count + 1 - step) } }
+        } else if let layers = Self.overlays(inks) {
+            for step in 0...count {
+                paint(layers[step]) {
+                    outline(rect, radii)
+                    ellipse(step)
+                }
+            }
+        } else {
+            for step in 0..<count {
+                paint(inks[step]) {
+                    ellipse(step + 1)
+                    ellipse(step)
+                }
+            }
+            paint(inks[count]) {
+                outline(rect, radii)
+                ellipse(count)
+            }
         }
         loom_clip_pop()
     }

@@ -1,0 +1,46 @@
+@testable import LoomDesktop
+import XCTest
+
+final class RadialGradientTests: XCTestCase {
+    private func stacked(_ layers: ArraySlice<Ink>) -> Ink {
+        layers.reduce(Ink.clear) { below, ink in
+            let a = ink.a + below.a * (1 - ink.a)
+            func part(_ top: Double, _ old: Double) -> Double { a > 0 ? (top * ink.a + old * below.a * (1 - ink.a)) / a : 0 }
+            return Ink(part(ink.r, below.r), part(ink.g, below.g), part(ink.b, below.b), a)
+        }
+    }
+
+    private func check(_ inks: [Ink], line: UInt = #line) throws {
+        let layers = try XCTUnwrap(Canvas.overlays(inks), line: line)
+        XCTAssertEqual(layers.count, inks.count, line: line)
+        for i in inks.indices {
+            let shown = stacked(layers[0...i])
+            XCTAssertEqual(shown.a, inks[i].a, accuracy: 0.005, line: line)
+            guard inks[i].a > 0.05 else { continue }
+            for (a, b) in [(shown.r, inks[i].r), (shown.g, inks[i].g), (shown.b, inks[i].b)] { XCTAssertEqual(a, b, accuracy: 0.05, line: line) }
+        }
+    }
+
+    private func ramp(_ from: Ink, _ to: Ink) -> [Ink] { (0...24).map { from.mixed(to, Double($0) / 24) } }
+
+    func testOverlappingLayersAddUpToTheGradient() throws {
+        let blue = Ink(0.1, 0.4, 0.9), night = Ink(0.05, 0.1, 0.2)
+        try check(ramp(night, blue))
+        try check(ramp(blue.opaque(0), blue))
+        try check(ramp(blue.opaque(0), blue.opaque(0.3)))
+        try check(ramp(blue.opaque(0.2), blue.opaque(0.2)))
+        try check([.clear, .clear, blue.opaque(0.5), blue, night])
+    }
+
+    func testAGradientThatCannotBeLayeredKeepsItsRings() {
+        let blue = Ink(0.1, 0.4, 0.9)
+        XCTAssertNil(Canvas.overlays(ramp(blue, blue.opaque(0))))
+        XCTAssertNil(Canvas.overlays(ramp(Ink(1, 0, 0, 0.5), Ink(0, 0, 1, 0.5))))
+    }
+
+    func testLargeGradientsHaveMoreStepsUpToALimit() {
+        XCTAssertEqual(Canvas.ringCount(5), 16)
+        XCTAssertGreaterThan(Canvas.ringCount(200), Canvas.ringCount(100))
+        XCTAssertEqual(Canvas.ringCount(4000), 96)
+    }
+}
