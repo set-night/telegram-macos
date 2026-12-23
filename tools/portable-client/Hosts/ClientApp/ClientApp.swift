@@ -16,7 +16,7 @@ final class ClientApp {
     var isWalking: Bool { options.walk > 0 }
     private let options: ClientOptions
     private let folder: URL
-    private var window: Screen?
+    private(set) var window: Screen?
     private var screens: [String: Screen] = [:]
     private var auth: ClientAuth?
     private var wanted: String?
@@ -26,6 +26,7 @@ final class ClientApp {
     private var dialogs: [(ClientDialog, (String) -> Void)] = []
     private var levels: [[Value]] = []
     private var picked: ((Value) -> Void)?
+    private var escaped = false
     private let state = MetaDisposable()
 
     init(_ options: ClientOptions) throws {
@@ -41,6 +42,12 @@ final class ClientApp {
             return false
         }
         self.window = window
+        Desktop.back = { [weak self] in self?.escape() ?? false }
+    }
+
+    private func escape() -> Bool {
+        escaped = true
+        return window?.send("escape") == true && escaped
     }
 
     private static func find() throws -> URL {
@@ -145,6 +152,7 @@ final class ClientApp {
             done(arguments.first?.asString ?? "")
         case "menuPick": pick(arguments.first?.asInt ?? -1)
         case "menuClosed": pick(nil)
+        case "escapeUnused": escaped = false
         default: return proxies?.handle(name) == true || main?.handle(name, arguments) == true
         }
         return true
