@@ -23,8 +23,9 @@ extension Painter {
     }
 
     func flatOutline(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let fields = e.style.backdrop.fields ?? [:]
-        guard e.style.backdrop.asString == "glass" || fields["material"]?.text == "glass" || fields["tint"] != nil,
+        let backdrop = e.style.desktopBackdrop
+        let fields = backdrop.fields ?? [:]
+        guard backdrop.asString == "glass" || fields["material"]?.text == "glass" || fields["tint"] != nil,
               let (vector, node, inner) = outline(e, c, bounds) else { return }
         let coat = panel(fields)
         loom_path_begin()
@@ -171,12 +172,11 @@ extension Painter {
             segmented[id] = nil
             return false
         }
-        let titles = SegmentOption.read(e.style.steps).map(\.title)
+        let titles = LoomSegmentOption.read(e.style.steps).map(\.title)
         guard !titles.isEmpty else { return false }
         let scale = GlassHost.scale
         let layout = { MetalGlassSegmentedLayout(labels: titles, advances: titles.map { self.glassLabels.advance($0, scale: scale) }, size: size) }
-        let value = e.style.value
-        let selected: Int? = value.isNaN ? nil : min(titles.count - 1, max(0, Int(value)))
+        let selected = LoomSegmentSelection.nearestIndex(of: e.style.value, count: titles.count)
         let control = glassControl(e) ?? SegmentedGlass(e, layout: layout(), selected: selected)
         control.configure(labels: titles, size: size, selected: selected, layout: layout)
         let shape = control.model.layout.controlSize

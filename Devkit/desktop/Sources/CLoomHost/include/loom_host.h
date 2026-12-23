@@ -23,18 +23,29 @@ typedef struct {
     double value, low, high;
 } LoomAccessNode;
 
+typedef struct {
+    uint32_t start, length;
+    float advance;
+    bool rtl;
+} LoomTextCluster;
+typedef struct {
+    float ascent, descent, cap_height;
+} LoomTextFace;
+uint32_t loom_text_shape(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern);
+LoomTextCluster loom_text_cluster(uint32_t index);
+uint32_t loom_text_breaks(const char *_Nonnull text);
+uint32_t loom_text_break(uint32_t index);
+LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, uint32_t background, float kern);
 void loom_text_attachment(const char *_Nonnull text, float size, float width);
-uint32_t loom_text_end(float max, uint32_t limit, uint32_t truncation, float indent);
+void loom_text_base(const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color);
+void loom_text_line(uint32_t start, uint32_t end, bool truncated, uint32_t head, uint32_t tail);
+uint32_t loom_text_end(void);
 void loom_text_free(uint32_t id);
-uint32_t loom_text_lines(uint32_t id);
-bool loom_text_truncated(uint32_t id);
 float loom_text_ascent(uint32_t id);
 float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
-uint32_t loom_text_line_start(uint32_t id, uint32_t line);
-uint32_t loom_text_line_end(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
@@ -135,7 +146,12 @@ void loom_notify_icon_item(uint32_t depth, uint32_t command, uint32_t flags, con
 bool loom_notify_icon_add(uint32_t id);
 bool loom_notify_icon_modify(uint32_t id);
 void loom_notify_icon_remove(uint32_t id);
+void loom_workspace_observe(void (*_Nonnull sleeping)(bool sleeping));
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
+bool loom_workspace_open(const char *_Nonnull path);
+bool loom_workspace_visit(const char *_Nonnull link, const char *_Nonnull program);
+void loom_workspace_program(const char *_Nonnull scheme, void (*_Nonnull found)(const char *_Nonnull program));
+bool loom_workspace_recycle(uint32_t id, const char *_Nonnull paths, void (*_Nonnull event)(uint32_t id, uint32_t kind, const char *_Nonnull text));
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_last_input(void);
 uint64_t loom_idle_ticks(void);
@@ -150,11 +166,19 @@ bool loom_transport_show(LoomTransport state, uint32_t changes, const char *_Non
 void loom_transport_clear(void);
 LoomNetwork loom_network_state(void);
 void loom_network_observe(void (*_Nonnull changed)(void));
+bool loom_sound_audible(void);
+void loom_sound_beep(void);
+uint32_t loom_sound_play(LoomClipboardBytes bytes, float volume);
+void loom_sound_volume(uint32_t id, float volume);
+void loom_sound_stop(uint32_t id);
 size_t loom_clipboard_size(uint32_t kind);
 bool loom_clipboard_read(uint32_t kind, LoomClipboardBuffer bytes);
 bool loom_clipboard_write(uint32_t kind, LoomClipboardBytes bytes);
 static inline bool loom_read_bytes(uint32_t kind, uint8_t *_Nonnull data, size_t length) {
     return loom_clipboard_read(kind, (LoomClipboardBuffer){data, length});
+}
+static inline uint32_t loom_play_bytes(const uint8_t *_Nonnull data, size_t length, float volume) {
+    return loom_sound_play((LoomClipboardBytes){data, length}, volume);
 }
 static inline bool loom_write_bytes(uint32_t kind, const uint8_t *_Nonnull data, size_t length) {
     return loom_clipboard_write(kind, (LoomClipboardBytes){data, length});
@@ -216,6 +240,7 @@ int64_t loom_idle_screen_saver(void);
 #endif
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
+void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));
 void loom_host_on_paste(void (*_Nonnull paste)(void));
 void loom_host_paste(void);
