@@ -113,6 +113,27 @@ public extension NSWindow {
     func makeFirstResponder(_ target: LoomFocusTarget?) -> Bool { makeFirstResponder(target as? NSResponder) }
 }
 
+public extension NSView {
+    func snapshotBitmap(in region: CGRect) -> NSBitmapImageRep? {
+        guard let rep = bitmapImageRepForCachingDisplay(in: region) else { return nil }
+        cacheDisplay(in: region, to: rep)
+        return rep
+    }
+
+    func snapshot(in region: CGRect) -> NSImage? {
+        guard let rep = snapshotBitmap(in: region) else { return nil }
+        let image = NSImage(size: region.size)
+        image.addRepresentation(rep)
+        return image
+    }
+
+    package func displayLayersForSnapshot() {
+        layer?.setNeedsDisplay()
+        layer?.displayIfNeeded()
+        subviews.forEach { $0.displayLayersForSnapshot() }
+    }
+}
+
 public final class LoomOffscreenWindow {
     private let window: NSWindow
 

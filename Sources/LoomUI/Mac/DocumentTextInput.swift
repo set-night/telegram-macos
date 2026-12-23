@@ -425,3 +425,37 @@ public extension LoomView {
     func capturesGesture(_ event: NSEvent) -> Bool { capturesGesture(event as LoomInputEvent) }
     func deliverCapturedGesture(_ event: NSEvent) { deliverCapturedGesture(event as LoomInputEvent) }
 }
+
+enum LoomWindowActivity {
+    static func follow(_ window: LoomHostWindow?, insteadOf previous: LoomHostWindow?, for view: LoomView) {
+        if let previous = previous as? NSWindow, previous !== window { shared.detach(view, from: previous) }
+        if let window = window as? NSWindow { shared.attach(view, to: window) }
+    }
+
+    static let shared = LoomWindowActivityObserver<NSWindow, LoomView>(
+        windowOfView: { $0.window },
+        changes: [
+            NSWindow.didBecomeKeyNotification: .key,
+            NSWindow.didResignKeyNotification: .key,
+            NSWindow.didBecomeMainNotification: .main,
+            NSWindow.didResignMainNotification: .main,
+            NSApplication.didBecomeActiveNotification: .application,
+            NSApplication.didResignActiveNotification: .application,
+            NSWindow.didChangeOcclusionStateNotification: .occlusion
+        ]
+    ) { view, change in
+        switch change {
+        case .key:
+            view.windowKeyChanged()
+        case .main, .application:
+            view.syncWindowMaterials()
+        case .occlusion:
+            view.renderer.dustFrozen = view.freezesWindowParticles
+            guard LoomView.nativeEmojiPlayback || view.renderer.playsInBackgroundWindow else {
+                view.renderer.updateHostedVisibility()
+                return
+            }
+            view.refreshInlinePlayback()
+        }
+    }
+}
