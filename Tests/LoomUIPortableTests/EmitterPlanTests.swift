@@ -15,7 +15,7 @@ final class EmitterPlanTests: XCTestCase {
         var match: Element?
         session.runtime.root.forEachDescendant { if $0.style.id == "fx" { match = $0 } }
         let element = try XCTUnwrap(match)
-        return LoomEmitterKind(element.style.particles, of: element, bounded: bounded)
+        return LoomEmitterKind(LoomParticleOptions(element), of: element, bounded: bounded)
     }
 
     func testWhichEmitterAViewNeeds() throws {
