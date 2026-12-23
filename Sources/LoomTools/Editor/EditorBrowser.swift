@@ -1352,3 +1352,218 @@ struct EditorDesign {
         return EditorDesignPalette.formatHex(red: Double(comps[0]), green: Double(comps[1]), blue: Double(comps[2]), alpha: a)
     }
 }
+
+final class SidebarHeaderDragView: NSView {
+    override func mouseDown(with event: NSEvent) {
+        if let window {
+            window.performDrag(with: event)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+}
+
+final class SidebarTableView: NSTableView {
+    var onHoverRow: ((Int?) -> Void)?
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        onHoverRow?(SidebarRowBackground.hovered(row(at: local)))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHoverRow?(nil)
+    }
+}
+
+final class SidebarRowView: NSTableRowView {
+    var isDark = false
+    var isRowSelected = false
+    var isHovered = false
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        selectionHighlightStyle = .none
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        guard let fill = SidebarRowBackground(selected: isRowSelected, hovered: isHovered), let pill = SidebarRowBackground.pill(in: bounds) else { return }
+        let path = NSBezierPath(roundedRect: pill, xRadius: SidebarRowBackground.radius, yRadius: SidebarRowBackground.radius)
+        switch fill {
+        case .selection: EditorDesign.listSelection(dark: isDark).setFill()
+        case .hover: EditorDesign.listHover(dark: isDark).setFill()
+        }
+        path.fill()
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {}
+}
+
+final class SidebarItemCellView: NSTableCellView {
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let inlineDetailLabel = NSTextField(labelWithString: "")
+    private let subtitleLabel = NSTextField(labelWithString: "")
+    private let textStack = NSStackView()
+    private let topRow = NSStackView()
+
+    private var rawSubtitle = ""
+    private var look = SidebarItemLook(subtitle: "", selected: false, hovered: false)
+
+    var isShowingSecondaryText: Bool {
+        !subtitleLabel.isHidden || !inlineDetailLabel.isHidden
+    }
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+
+        inlineDetailLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        inlineDetailLabel.lineBreakMode = .byTruncatingTail
+        inlineDetailLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+        inlineDetailLabel.isHidden = true
+
+        subtitleLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.isHidden = true
+
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+        topRow.spacing = 6
+        topRow.addArrangedSubview(titleLabel)
+        topRow.addArrangedSubview(inlineDetailLabel)
+
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 1
+        textStack.addArrangedSubview(topRow)
+        textStack.addArrangedSubview(subtitleLabel)
+
+        for v in [iconView, textStack] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 17),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 15),
+            iconView.heightAnchor.constraint(equalToConstant: 15),
+            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 9),
+            textStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(title: String, subtitle: String, icon: String, selected: Bool, hovered: Bool, dark: Bool) {
+        rawSubtitle = subtitle
+        titleLabel.stringValue = title
+        inlineDetailLabel.stringValue = subtitle
+        subtitleLabel.stringValue = subtitle
+        iconView.image = EditorDesign.symbolImage(icon, pointSize: 13.5, weight: .medium)
+        toolTip = SidebarItemLook.toolTip(subtitle)
+        setState(selected: selected, hovered: hovered, dark: dark)
+    }
+
+    func setState(selected: Bool, hovered: Bool, dark: Bool) {
+        look = SidebarItemLook(subtitle: rawSubtitle, selected: selected, hovered: hovered)
+        subtitleLabel.isHidden = !look.showsSubtitle
+        inlineDetailLabel.isHidden = !look.showsDetail
+        applyAppearance(dark: dark)
+    }
+
+    func applyAppearance(dark: Bool) {
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: look.isStrong ? .semibold : .regular)
+        titleLabel.textColor = Self.color(look.title, dark: dark)
+        subtitleLabel.textColor = Self.color(look.subtitle, dark: dark)
+        inlineDetailLabel.textColor = Self.color(look.detail, dark: dark)
+        if #available(macOS 10.14, *) { iconView.contentTintColor = Self.color(look.icon, dark: dark) }
+    }
+
+    private static func color(_ tone: SidebarItemLook.Tone, dark: Bool) -> NSColor {
+        switch tone {
+        case .selectionText: return EditorDesign.listSelectionText(dark: dark)
+        case .fadedSelectionText: return EditorDesign.listSelectionText(dark: dark).withAlphaComponent(0.84)
+        case .text: return EditorDesign.text(dark: dark)
+        case .secondary: return EditorDesign.secondary(dark: dark)
+        case .muted: return EditorDesign.muted(dark: dark)
+        case .accent: return EditorDesign.accent(dark: dark)
+        }
+    }
+}
+
+final class SidebarSectionHeaderCell: NSTableCellView {
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let countLabel = NSTextField(labelWithString: "")
+    private let chevron = NSImageView()
+    private var topOffset: NSLayoutConstraint?
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        titleLabel.lineBreakMode = .byTruncatingTail
+        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        for v in [titleLabel, countLabel, chevron] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        let titleY = titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2)
+        topOffset = titleY
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            titleY,
+            countLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 6),
+            countLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            chevron.leadingAnchor.constraint(equalTo: countLabel.trailingAnchor, constant: 4),
+            chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            chevron.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            chevron.widthAnchor.constraint(equalToConstant: 8),
+            chevron.heightAnchor.constraint(equalToConstant: 8),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(title: String, count: Int, collapsed: Bool, isFirst: Bool, dark: Bool) {
+        let look = SidebarSectionLook(title: title, count: count, collapsed: collapsed, isFirst: isFirst)
+        topOffset?.constant = look.offset
+        titleLabel.stringValue = look.title
+        countLabel.stringValue = look.count
+        chevron.image = EditorDesign.symbolImage(look.symbol, pointSize: 8, weight: .semibold)
+        applyAppearance(dark: dark)
+    }
+
+    func applyAppearance(dark: Bool) {
+        let color = EditorDesign.sectionHeader(dark: dark)
+        let current = titleLabel.stringValue
+        if !current.isEmpty {
+            LoomCoreTextBackend.Label(current, font: .systemFont(ofSize: 11, weight: .medium),
+                                      color: color.cgColor, kern: 0.4).apply(to: titleLabel)
+        }
+        countLabel.textColor = EditorDesign.muted(dark: dark)
+        if #available(macOS 10.14, *) { chevron.contentTintColor = EditorDesign.muted(dark: dark) }
+    }
+}
