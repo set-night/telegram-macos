@@ -1,6 +1,5 @@
-import AppKit
-import LoomCore
 import LoomCompiler
+import LoomCore
 @_spi(LoomTools) import LoomUI
 
 public struct LoomPreviewSkin {
@@ -85,33 +84,21 @@ struct LoomPreviewSheet {
             }
         }
         guard let first = tiles.first else { throw LoomToolError("Empty sheet") }
-        let columns = tiles.count == 4 ? 2 : min(3, tiles.count)
-        let rows = (tiles.count + columns - 1) / columns
-        let w = max(290, min(520, tiles.map { $0.image.width }.max() ?? 0))
-        let h = min(760, tiles.map { $0.image.height }.max() ?? 0)
-        let width = columns * (w + 16) + 16, height = rows * (h + 50) + 12
+        let layout = LoomPreviewSheetLayout(images: tiles.map { CGSize(width: $0.image.width, height: $0.image.height) })
+        let (width, height) = (layout.width, layout.height)
         guard let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             throw LoomToolError("Could not allocate preview sheet")
         }
         canvas.setFillColor(CGColor(gray: 0.14, alpha: 1))
         canvas.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white, .paragraphStyle: paragraph]
         var reports = [Row]()
         for (index, tile) in tiles.enumerated() {
-            let x = 16 + index % columns * (w + 16), top = height - index / columns * (h + 50)
-            (tile.label as NSString).draw(in: CGRect(x: x, y: top - 31, width: w, height: 18), withAttributes: attributes)
-            let scale = min(CGFloat(w) / CGFloat(tile.image.width), CGFloat(h) / CGFloat(tile.image.height), 1)
-            let size = CGSize(width: CGFloat(tile.image.width) * scale, height: CGFloat(tile.image.height) * scale)
-            canvas.draw(tile.image, in: CGRect(x: CGFloat(x) + (CGFloat(w) - size.width) / 2, y: CGFloat(top - 40) - size.height, width: size.width, height: size.height))
+            LoomPreviewInk.label(tile.label, in: layout.label(index), on: canvas)
+            canvas.draw(tile.image, in: layout.image(index))
             reports.append(["label": tile.label, "changes": index == 0 ? [] : LoomElementDiff.compare(first.rows, tile.rows, limit: 25)])
         }
-        guard let image = canvas.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+        guard let image = canvas.makeImage(), let data = LoomPreviewInk.png(image) else {
             throw LoomToolError("Failed to encode the contact sheet")
         }
         var reply: Row = ["variants": reports, "width": width, "height": height]
@@ -225,7 +212,7 @@ extension LoomTheme {
         let png: ((String) -> Data?)? = lookup.map { lookup in
             { name in
                 guard let image = lookup(name) else { return nil }
-                return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+                return LoomPreviewInk.png(image)
             }
         }
         LoomThemeArtifact.export(themes.map { ($0.name, $0.theme.exported) }, to: directory, imageNames: imageNames, png: png)
@@ -237,10 +224,7 @@ extension LoomTheme {
         var cache: [String: CGImage?] = [:]
         let lookup: (String) -> CGImage? = { name in
             if let hit = cache[name] { return hit }
-            let image = NSImage(contentsOf: images.appendingPathComponent(name + ".png")).flatMap { img -> CGImage? in
-                var rect = CGRect(origin: .zero, size: img.size)
-                return img.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-            }
+            let image = LoomPreviewInk.image(at: images.appendingPathComponent(name + ".png"))
             cache[name] = image
             return image
         }
@@ -253,35 +237,15 @@ extension LoomTheme {
                 guard systemSymbols, key.hasPrefix("symbol:"), key.utf8.count <= 128 else { return lookup(key) }
                 if let existing = symbols[key] { return existing }
                 let parts = key.split(separator: ":")
-                guard #available(macOS 11.0, *), parts.count == 4, let size = Double(parts[2]), (1...128).contains(size),
-                      let image = NSImage(systemSymbolName: String(parts[1]), accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: .regular)) else { return lookup(key) }
-                let color = colors[parts[3] == "gray" ? "secondary" : String(parts[3])].flatMap(NSColor.init(cgColor:)) ?? .gray
-                let tinted = NSImage(size: image.size, flipped: false) { rect in
-                    image.draw(in: rect)
-                    color.setFill()
-                    rect.fill(using: .sourceIn)
-                    return true
-                }
-                let result = rasterize(tinted, scale: 2)
+                guard parts.count == 4, let size = Double(parts[2]), (1...128).contains(size),
+                      let symbol = LoomPreviewInk.Symbol(String(parts[1]), size: size) else { return lookup(key) }
+                let color = colors[parts[3] == "gray" ? "secondary" : String(parts[3])]
+                let result = symbol.tinted(color, scale: 2)
                 symbols[key] = result
                 return result
             }
             return (name, theme)
         }
-    }
-
-    static func rasterize(_ image: NSImage, scale: CGFloat) -> CGImage? {
-        let width = Int((image.size.width * scale).rounded(.up)), height = Int((image.size.height * scale).rounded(.up))
-        guard (1...1024).contains(width), (1...1024).contains(height),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.scaleBy(x: scale, y: scale)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        image.draw(in: CGRect(origin: .zero, size: image.size))
-        NSGraphicsContext.restoreGraphicsState()
-        return context.makeImage()
     }
 
     public static func exportedImageNames(in directory: URL) -> [String] {
