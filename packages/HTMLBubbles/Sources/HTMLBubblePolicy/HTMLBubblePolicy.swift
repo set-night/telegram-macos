@@ -34,12 +34,12 @@ public enum HTMLBubbleLayoutPolicy {
         return "\(widthPrefix(width))\(theme)"
     }
 
-    @inlinable public static func matchingLayout<Layout>(liveKey: String?, layouts: [String: Layout], width: Double) -> Layout? {
+    public static func matchingKey(liveKey: String?, availableKeys: [String], width: Double) -> String? {
         let prefix = widthPrefix(width)
-        if let liveKey, liveKey.hasPrefix(prefix), let layout = layouts[liveKey] {
-            return layout
+        if let liveKey, liveKey.hasPrefix(prefix), availableKeys.contains(liveKey) {
+            return liveKey
         }
-        return layouts.first { $0.key.hasPrefix(prefix) }?.value
+        return availableKeys.first { $0.hasPrefix(prefix) }
     }
 
     public static func heightChanged(from previous: Double, to current: Double) -> Bool {

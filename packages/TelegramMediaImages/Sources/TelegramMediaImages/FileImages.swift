@@ -83,29 +83,45 @@ private func chatMessageFileDatas(account: Account, fileReference: FileMediaRefe
     }
 }
 
-func temporaryImageExtension(_ type: String, fallback: String = "jpeg") -> String {
-    (UTTypeCopyPreferredTagWithClass(type as CFString, kUTTagClassFilenameExtension)?.takeRetainedValue() as String?) ?? fallback
-}
-
-func encodedTemporaryImage(_ image: LoomPixelImage, type: String) -> Data? {
-    let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type as CFString, 1, nil) else { return nil }
-    CGImageDestinationAddImage(destination, image, nil)
-    return CGImageDestinationFinalize(destination) ? data as Data : nil
-}
-
 public func putToTemp(image: LoomPixelImage, compress: Bool = true, typeIdentifier: String? = nil) -> Signal<String, NoError> {
-    return temporaryImageSignal {
+    return Signal { (subscriber) in
+
+        
         if compress {
-            return compressImageToJPEG(image, quality: 0.83).map { ($0, "jpeg") }
+            if let data = compressImageToJPEG(image, quality: compress ? 0.83 : 1.0) {
+                let path = NSTemporaryDirectory() + "tg_image_\(arc4random()).jpeg"
+                try? data.write(to: URL(fileURLWithPath: path))
+                subscriber.putNext(path)
+            }
+        } else {
+            
+            var utType = typeIdentifier.map { $0 as CFString } ?? image.utType ?? kUTTypeJPEG
+            if typeIdentifier != nil, image.bitmapInfo.contains(.floatComponents) {
+                utType = kUTTypeTIFF
+            }
+                        
+            //let ext = UTType(utType as String)?.preferredFilenameExtension ?? (utType as String).nsstring.pathExtension
+            
+            let ext = (UTTypeCopyPreferredTagWithClass(utType, kUTTagClassFilenameExtension)?.takeRetainedValue() as? String) ?? (utType as String).nsstring.pathExtension
+            
+            let path = NSTemporaryDirectory() + "tg_image_\(arc4random()).\(ext)"
+            let options = NSMutableDictionary()
+            let mutableData: CFMutableData = NSMutableData() as CFMutableData
+            
+            
+            if let colorDestination = CGImageDestinationCreateWithData(mutableData, utType, 1, nil) {
+                CGImageDestinationAddImage(colorDestination, image, options as CFDictionary)
+                if CGImageDestinationFinalize(colorDestination) {
+                    try? (mutableData as Data).write(to: URL(fileURLWithPath: path))
+                    subscriber.putNext(path)
+                }
+            }
         }
-        var utType = typeIdentifier.map { $0 as CFString } ?? image.utType ?? kUTTypeJPEG
-        if typeIdentifier != nil, image.bitmapInfo.contains(.floatComponents) {
-            utType = kUTTypeTIFF
-        }
-        let type = utType as String
-        return encodedTemporaryImage(image, type: type).map { ($0, temporaryImageExtension(type, fallback: type.nsstring.pathExtension)) }
-    }
+        
+        subscriber.putCompletion()
+        
+        return EmptyDisposable
+    } |> runOn(resourcesQueue)
 }
 
 public func chatMessageImageFile(account: Account, fileReference: FileMediaReference, progressive: Bool = false, scale: CGFloat, synchronousLoad: Bool = false) -> Signal<ImageDataTransformation, NoError> {

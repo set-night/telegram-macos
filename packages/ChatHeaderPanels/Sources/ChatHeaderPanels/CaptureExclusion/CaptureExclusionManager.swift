@@ -3,7 +3,9 @@ import Foundation
 import PlatformServices
 
 public final class CaptureExclusionManager {
-    public init() {}
+
+    public init() {
+    }
 
     public struct Token: Hashable {
         public let id: UUID
@@ -12,28 +14,15 @@ public final class CaptureExclusionManager {
         }
     }
 
-    private struct WindowKey: Hashable {
-        let window: PlatformWindow
-
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.window === rhs.window }
-        func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(window)) }
-    }
-
-    private struct Entry {
-        weak var view: PlatformCaptureSource?
-        let observation: PlatformObservation
-    }
-
     private var regions = CaptureRegions<WindowKey, Token>()
     private var entries: [Token: Entry] = [:]
 
-    public func addExclusion(for window: PlatformWindow, view: PlatformCaptureSource) -> Token {
-        let token = Token(id: UUID())
-        let observation = view.observeCaptureFrame(in: window) { [weak self, weak window] in
-            guard let self, let window, self.entries[token] != nil else { return }
-            self.reapply(for: window)
+    public func addExclusion(for window: PlatformWindow, view: PlatformHost) -> Token {
+        let token = Token(id: UUID()), window = WindowKey(window: window)
+        let observation = view.observeLayout { [weak self, weak target = window.window] in
+            if let target { self?.reapply(for: WindowKey(window: target)) }
         }
-        regions.add(token, to: WindowKey(window: window))
+        regions.add(token, to: window)
         entries[token] = Entry(view: view, observation: observation)
         reapply(for: window)
         return token
@@ -41,19 +30,20 @@ public final class CaptureExclusionManager {
 
     public func forceReapply(for window: PlatformWindow) {
         DispatchQueue.main.async {
-            self.reapply(for: window)
+            self.reapply(for: WindowKey(window: window))
         }
     }
 
     public func removeExclusion(_ token: Token, for window: PlatformWindow) {
-        guard let update = regions.remove(token, from: WindowKey(window: window), bounds: bounds(in: window)) else { return }
+        let window = WindowKey(window: window)
+        guard let update = regions.remove(token, from: window, bounds: bounds(in: window)) else { return }
         entries.removeValue(forKey: token)?.observation.cancel()
         perform(update, for: window)
     }
 
     public func cleanup() {
-        for key in regions.removeAll() {
-            perform(.clear, for: key.window)
+        for window in regions.removeAll() {
+            perform(.clear, for: window)
         }
         for entry in entries.values {
             entry.observation.cancel()
@@ -61,26 +51,43 @@ public final class CaptureExclusionManager {
         entries.removeAll()
     }
 
-    private func reapply(for window: PlatformWindow) {
-        perform(regions.update(for: WindowKey(window: window), bounds: bounds(in: window)), for: window)
+    private func reapply(for window: WindowKey) {
+        perform(regions.update(for: window, bounds: bounds(in: window)), for: window)
     }
 
-    private func bounds(in window: PlatformWindow) -> [Token: CaptureRect] {
+    private func bounds(in window: WindowKey) -> [Token: CaptureRect] {
         entries.compactMapValues { entry in
-            guard let (rect, height) = entry.view?.captureFrame(in: window) else { return nil }
-            return CaptureRect(x: Double(rect.minX), y: Double(height - rect.maxY), width: Double(rect.width), height: Double(rect.height))
+            guard let view = entry.view, view.hostWindow === window.window, let parent = view.parentHost else { return nil }
+            let rect = parent.rect(view.frame, toHost: nil)
+            return CaptureRect(x: Double(rect.minX), y: Double(window.window.frame.height - rect.maxY), width: Double(rect.width), height: Double(rect.height))
         }
     }
 
-    private func perform(_ update: CaptureRegionUpdate, for window: PlatformWindow) {
-        let frame: CGRect?
+    private func perform(_ update: CaptureRegionUpdate, for window: WindowKey) {
         switch update {
-        case .unchanged: return
-        case .clear: frame = nil
-        case let .apply(rect): frame = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+        case .unchanged:
+            break
+        case let .apply(rect):
+            DispatchQueue.main.async {
+                window.window.setCaptureExclusion(CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
+            }
+        case .clear:
+            DispatchQueue.main.async {
+                window.window.setCaptureExclusion(nil)
+            }
         }
-        DispatchQueue.main.async { window.setCaptureExclusion(frame) }
     }
+}
+
+private struct Entry {
+    weak var view: PlatformHost?
+    let observation: PlatformObservation
+}
+
+private struct WindowKey: Hashable {
+    let window: PlatformWindow
+    static func == (lhs: WindowKey, rhs: WindowKey) -> Bool { lhs.window === rhs.window }
+    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(window)) }
 }
 
 public protocol CaptureExclusionContextProviding: AnyObject {

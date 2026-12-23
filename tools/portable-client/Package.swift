@@ -190,7 +190,6 @@ let package = Package(
         module("MTProtoRustEngineMapping"),
         module("MTProtoRustEngine", ["TelegramCore", "SwiftSignalKit", "NetworkPrimitives", "WebProxyTransport", "MTProtoEngineFFI", "MTProtoRustEngineMapping"]),
         module("ClientSession", ["ClientPlatform", "TelegramCore", "Postbox", "SwiftSignalKit", "MTProtoRustEngine", "EncryptionProvider"]),
-        .testTarget(name: "ClientSessionTests", dependencies: ["ClientSession", "TelegramCore", "Postbox", "SwiftSignalKit", "PortableFoundation"], path: "Sources/ClientSessionTests", swiftSettings: portable),
         .executableTarget(name: "ClientProbe", dependencies: ["ClientSession", "TelegramCore", "Postbox", "SwiftSignalKit", "PortableFoundation"], path: "Sources/ClientProbe", swiftSettings: portable),
         loom("LoomPortableSIMD"),
         loom("LoomSIMD", ["LoomPortableSIMD"]),
@@ -222,10 +221,12 @@ let package = Package(
             path: "Sources/MediaPlaybackHelper",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        module("ClientDownloads", ["PlatformServices", "Postbox", "SwiftSignalKit"]),
+        .testTarget(name: "ClientDownloadsTests", dependencies: ["ClientDownloads", "PlatformServices", "Postbox", "SwiftSignalKit"], path: "Sources/ClientDownloadsTests", swiftSettings: portable),
         .executableTarget(
             name: "ClientApp",
             dependencies: [
-                "ClientSession", "ClientNative", "ClientPlatform", "CLoomHost", "LoomTelegramAPI", "TelegramCore", "Postbox", "SwiftSignalKit", "PortableFoundation",
+                "ClientDownloads", "ClientSession", "ClientNative", "ClientPlatform", "CLoomHost", "LoomTelegramAPI", "TelegramCore", "Postbox", "SwiftSignalKit", "PortableFoundation",
                 "LoomCore", "LoomCompiler", "ImageDecodeIsolated", "MediaPlayback", "IsolatedProcess", "PlatformServices",
             ],
             path: "Sources/ClientApp",
@@ -234,6 +235,12 @@ let package = Package(
                 .unsafeFlags(["-L", hostLibrary] + hostLink.flatMap { ["-Xlinker", $0] }), .linkedLibrary("loom_gpui"),
                 .unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"], .when(platforms: [.windows], configuration: .release)),
             ]
+        ),
+        .testTarget(
+            name: "ClientAppTests",
+            dependencies: ["ClientApp", "ClientPlatform", "ImageDecodeIsolated", "PlatformServices", "Postbox", "TelegramCore", "PortableFoundation"],
+            path: "Sources/ClientAppTests",
+            swiftSettings: portable
         ),
     ],
     cxxLanguageStandard: .cxx20

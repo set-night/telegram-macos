@@ -25,6 +25,7 @@ public final class MacPlatform: NSObject, PlatformServicing, PlatformServicesPro
     public let filePanels: PlatformFilePanels = MacFilePanels()
     public let sharing: PlatformSharing = MacSharing()
     public let mediaControls: PlatformMediaControls = MacMediaControls()
+    public let capturePermissions: PlatformCapturePermissions = MacCapturePermissions()
     public let location: PlatformLocation = MacLocation()
     public let userVerification: PlatformUserVerification = MacUserVerification()
     public var application: PlatformApplication { macApplication }
@@ -70,13 +71,12 @@ extension NotificationCenter {
     }
 }
 
-private func nativeHost<T: PlatformHost>(_ host: PlatformHost?) -> T? { host as? T }
+func nativeHost<T: PlatformHost>(_ host: PlatformHost?) -> T? { host as? T }
 
 extension NSWindow: @retroactive PlatformWindow {
     public var visibleScreenFrame: CGRect? { screen?.visibleFrame }
     public var contentHost: PlatformHost? { contentView }
     public var isExposed: Bool { isVisible && occlusionState.contains(.visible) }
-    public var isOccluded: Bool { !occlusionState.contains(.visible) }
     public func hasFocus(in host: PlatformHost) -> Bool {
         (firstResponder as? PlatformHost)?.isWithin(host) == true
     }
@@ -85,7 +85,7 @@ extension NSWindow: @retroactive PlatformWindow {
     @discardableResult public func setCaptureExclusion(_ rect: CGRect?) -> Bool { MacSystem.setCaptureExclusion(rect ?? .null, windowNumber: windowNumber) }
 }
 
-extension NSView: @retroactive PlatformHost, @retroactive PlatformCaptureSource {
+extension NSView: @retroactive PlatformHost {
     public var hostWindow: PlatformWindow? { window }
     public func deliver(_ event: PlatformInputEvent) {
         guard let event = event as? NSEvent else { return }
@@ -95,6 +95,8 @@ extension NSView: @retroactive PlatformHost, @retroactive PlatformCaptureSource 
         case .leftMouseUp: mouseUp(with: event)
         case .scrollWheel: scrollWheel(with: event)
         case .pressure: pressureChange(with: event)
+        case .magnify: magnify(with: event)
+        case .smartMagnify: smartMagnify(with: event)
         default: break
         }
     }
@@ -110,34 +112,13 @@ extension NSView: @retroactive PlatformHost, @retroactive PlatformCaptureSource 
         if let sibling { nativeHost(slot).map { addSubview($0, positioned: .below, relativeTo: nativeHost(sibling)) } }
         else { nativeHost(slot).map(addSubview) }
     }
-
-    public func captureFrame(in window: PlatformWindow) -> (frame: CGRect, windowHeight: CGFloat)? {
-        guard let current = self.window, current === window, let superview else { return nil }
-        return (superview.convert(frame, to: nil), current.frame.height)
-    }
-
-    public func observeCaptureFrame(in window: PlatformWindow, _ changed: @escaping () -> Void) -> PlatformObservation {
-        let center = NotificationCenter.default
-        var observers: [NSObjectProtocol] = []
-        func observe(_ name: Notification.Name, _ object: AnyObject) {
-            observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in changed() })
-        }
-        postsFrameChangedNotifications = true
-        observe(Self.frameDidChangeNotification, self)
-        if let superview {
-            superview.postsFrameChangedNotifications = true
-            observe(Self.frameDidChangeNotification, superview)
-        }
-        if let clip = enclosingScrollView?.contentView {
-            clip.postsBoundsChangedNotifications = true
-            observe(Self.boundsDidChangeNotification, clip)
-            if clip !== superview {
-                clip.postsFrameChangedNotifications = true
-                observe(Self.frameDidChangeNotification, clip)
-            }
-        }
-        observe(NSWindow.didResizeNotification, window)
-        return PlatformBlockObservation { observers.forEach(center.removeObserver) }
+    public func observeLayout(_ changed: @escaping () -> Void) -> PlatformObservation {
+        let center = NotificationCenter.default, clip = enclosingScrollView?.contentView
+        let hosts = [self, superview, clip].compactMap { $0 }
+        hosts.forEach { $0.postsFrameChangedNotifications = true }
+        let sources = hosts.map { (Self.frameDidChangeNotification, $0) } + (clip.map { [(Self.boundsDidChangeNotification, $0)] } ?? [])
+        let tokens = sources.map { name, host in center.addObserver(forName: name, object: host, queue: .main) { _ in changed() } }
+        return PlatformBlockObservation { tokens.forEach(center.removeObserver) }
     }
 }
 

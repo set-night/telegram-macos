@@ -13,6 +13,7 @@ final class ClientApp {
     let strings: Environment
     let session: ClientSession
     var sample: Bool { options.sample }
+    var isWalking: Bool { options.walk > 0 }
     private let options: ClientOptions
     private let folder: URL
     private var window: Screen?
@@ -20,12 +21,12 @@ final class ClientApp {
     private var auth: ClientAuth?
     private var wanted: String?
     private var main: ClientMain?
+    private var walk: ClientWalk?
     private(set) var proxies: ClientProxies?
     private var dialogs: [(ClientDialog, (String) -> Void)] = []
     private var levels: [[Value]] = []
     private var picked: ((Value) -> Void)?
     private let state = MetaDisposable()
-    private let adopting = MetaDisposable()
 
     init(_ options: ClientOptions) throws {
         self.options = options
@@ -40,11 +41,6 @@ final class ClientApp {
             return false
         }
         self.window = window
-    }
-
-    deinit {
-        state.dispose()
-        adopting.dispose()
     }
 
     private static func find() throws -> URL {
@@ -85,43 +81,34 @@ final class ClientApp {
         return try Desktop.run(window, settings("client.window"))
     }
 
-    private func reset() {
-        adopting.set(nil)
-        proxies?.close()
-        proxies = nil
-        screens = [:]
-        auth = nil
-        main = nil
-        wanted = nil
-        dialogs.removeAll()
-        picked = nil
-        levels.removeAll()
-        window?.show(["stage": "loading", "notice": "", "chat": .null, "draft": "", "quote": .null, "forwarding": "",
-                      "settings": false, "page": .null, "modal": .null, "searching": false, "search": "", "dialog": .null, "menu": .null])
-    }
-
     private func apply(_ state: ClientSession.State) {
         do {
             switch state {
             case .loading:
-                reset()
+                window?.show(["stage": "loading"])
             case let .signIn(account) where options.sample:
-                reset()
-                let samples = folder.deletingLastPathComponent().appendingPathComponent("assets/sample")
-                adopting.set(ClientSample.adopt(account, session, samples: samples).start())
+                window?.show(["stage": "loading"])
+                let _ = ClientSample.adopt(account, session, samples: folder.deletingLastPathComponent().appendingPathComponent("assets/sample")).start()
             case let .signIn(account):
-                guard auth?.account.id != account.id else { return }
-                reset()
-                proxies = ClientProxies(self, network: account.network)
-                let made = try ClientAuth(self, account: account)
-                auth = made
-                screens["auth"] = made.root
-                window?.show(["stage": "auth"])
+                main = nil
+                if auth?.account.id != account.id {
+                    proxies?.close()
+                    proxies = ClientProxies(self, network: account.network)
+                    let made = try ClientAuth(self, account: account)
+                    auth = made
+                    screens = ["auth": made.root]
+                }
+                window?.show(["stage": "auth", "chat": .null])
             case let .ready(account):
+                auth = nil
                 guard main?.account.id != account.id else { return }
-                reset()
+                proxies?.close()
+                screens = [:]
                 proxies = ClientProxies(self, network: account.network)
-                main = try ClientMain(self, account: account)
+                if options.sample { ClientSample.serve(account) }
+                let made = try ClientMain(self, account: account)
+                main = made
+                if isWalking { walk = ClientWalk(made, count: options.walk) }
             }
         } catch {
             Log.warn("\(error)")
@@ -131,6 +118,11 @@ final class ClientApp {
     }
 
     func visit(_ url: String) { loom_host_open_url(url) }
+
+    func logout() {
+        guard let main else { return }
+        let _ = logoutFromAccount(id: main.account.id, accountManager: session.manager, alreadyLoggedOutRemotely: false).start()
+    }
 
     func place(_ screen: Screen?, _ name: String) {
         screens[name] = screen

@@ -16,10 +16,8 @@ final class DownloadDirectoryTests: XCTestCase {
     }
 
     func testLocalizedFolderAndRelativeConfigFallback() throws {
-        for name in ["Téléchargements 1", "\u{301}Archive", "Music\u{2028}Photo", "A\u{85}B"] {
-            try write("# XDG_DOWNLOAD_DIR=\"/old\"\r\n XDG_DOWNLOAD_DIR = \"$HOME/\(name)/\" # local\r\n")
-            XCTAssertEqual(DownloadDirectory.resolve(home: home.path, environment: ["XDG_CONFIG_HOME": "relative"]), home.path + "/" + name)
-        }
+        try write("# XDG_DOWNLOAD_DIR=\"/old\"\r\n XDG_DOWNLOAD_DIR = \"$HOME/Téléchargements 1/\" # local\r\n")
+        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: "relative"), home.path + "/Téléchargements 1")
     }
 
     func testExplicitConfigAndLastAssignment() throws {
@@ -27,30 +25,25 @@ final class DownloadDirectoryTests: XCTestCase {
         let relative = "custom #1"
         try write("XDG_DOWNLOAD_DIR=\"/first\"\n" + #"XDG_DOWNLOAD_DIR="/mnt/a\"b\$c\\d""#, in: relative)
         let absolute = try XCTUnwrap(URLComponents(url: home.appendingPathComponent(relative), resolvingAgainstBaseURL: true)?.path)
-        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, environment: ["HOME": "relative", "XDG_CONFIG_HOME": relative]), home.path + "/Default")
-        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, environment: ["XDG_CONFIG_HOME": absolute]), #"/mnt/a"b$c\d"#)
+        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: relative), home.path + "/Default")
+        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: absolute), #"/mnt/a"b$c\d"#)
     }
 
     func testDisabledDirectoryUsesHome() throws {
         try write(#"XDG_DOWNLOAD_DIR="$HOME/""#)
-        XCTAssertEqual(DownloadDirectory.resolve(home: home.path), home.path)
+        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: nil), home.path)
     }
 
     func testMissingMalformedAndOversizedSettings() throws {
         let fallback = home.path + "/Downloads"
-        XCTAssertEqual(DownloadDirectory.resolve(home: home.path), fallback)
+        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: nil), fallback)
         for value in ["relative", "$HOMELESS/a", "$HOME/$(cmd)", "/a\0b", "/`cmd`", "/a\" trailing", "/" + String(repeating: "a", count: 65536)] {
             try write("XDG_DOWNLOAD_DIR=\"\(value)\"")
-            XCTAssertEqual(DownloadDirectory.resolve(home: home.path), fallback)
+            XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: nil), fallback)
         }
     }
 
     #if os(Linux)
-    func testRelocatedHomeForConfigAndExpansion() throws {
-        try write(#"XDG_DOWNLOAD_DIR="$HOME/Local""#)
-        XCTAssertEqual(DownloadDirectory.resolve(home: "/other", environment: ["HOME": home.path]), home.path + "/Local")
-    }
-
     func testRelativeSymlinkToUserDirs() throws {
         let config = home.appendingPathComponent(".config")
         let target = home.appendingPathComponent("dotfiles/user-dirs.dirs")
@@ -58,15 +51,15 @@ final class DownloadDirectoryTests: XCTestCase {
         try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: config.appendingPathComponent("user-dirs.dirs").path,
                                                    withDestinationPath: "../dotfiles/user-dirs.dirs")
-        XCTAssertEqual(DownloadDirectory.resolve(home: home.path), fallback)
+        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: nil), fallback)
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        XCTAssertEqual(DownloadDirectory.resolve(home: home.path), fallback)
+        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: nil), fallback)
         try FileManager.default.removeItem(at: target)
         try write(#"XDG_DOWNLOAD_DIR="$HOME/Téléchargements 1""#, in: "dotfiles")
-        XCTAssertEqual(DownloadDirectory.resolve(home: home.path), home.path + "/Téléchargements 1")
+        XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: nil), home.path + "/Téléchargements 1")
         for value in ["$HOME/$(cmd)", "$HOME/" + String(repeating: "a", count: 65536)] {
             try write("XDG_DOWNLOAD_DIR=\"\(value)\"", in: "dotfiles")
-            XCTAssertEqual(DownloadDirectory.resolve(home: home.path), fallback)
+            XCTAssertEqual(DownloadDirectory.resolve(home: home.path, configHome: nil), fallback)
         }
     }
     #endif

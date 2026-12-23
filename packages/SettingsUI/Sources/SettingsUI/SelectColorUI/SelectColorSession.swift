@@ -4,9 +4,7 @@ import ColorPalette
 import FeatureNavigation
 import InlineStickerLayer
 import InputDataUI
-import LoomAppKit
-import LoomCore
-import SettingsState
+import LoomAppKit; import LoomCore
 import LoomTelegramAPI
 import LoomTelegram
 import LoomUI
@@ -139,19 +137,30 @@ struct SelectColorState: Equatable {
 
     mutating func select(_ next: LoomRecord, from gifts: [StarGift.UniqueGift]) {
         func text(_ field: String) -> String { next[field]?.text ?? "" }
-        selected_Gift = SelectColorSelection.gift(text("nameGift"), current: selected_Gift, available: gifts, id: \.id)
-        emojiStatusGift = SelectColorSelection.gift(text("statusGift"), current: emojiStatusGift, available: gifts, id: \.id)
+        func gift(_ field: String, _ current: StarGift.UniqueGift?) -> StarGift.UniqueGift? {
+            let id = text(field)
+            if let current, String(current.id) == id { return current }
+            return gifts.first { String($0.id) == id }
+        }
+        selected_Gift = gift("nameGift", selected_Gift)
+        emojiStatusGift = gift("statusGift", emojiStatusGift)
         backgroundEmojiId = Int64(text("nameIcon"))
         backgroundEmojiId_profile = Int64(text("profileIcon"))
         selected_profile = Int32(text("profileColor")).map { .preset(PeerNameColor(rawValue: $0)) }
 
         let nameColor = text("nameColor")
-        selected = SelectColorSelection.value(nameColor, current: selected, saved: peer.nameColor, key: Self.colorKey) {
-            if let preset = Int32(nameColor) { return .preset(PeerNameColor(rawValue: preset)) }
-            return selected_Gift?.peerColor.map { .collectible($0) }
+        if nameColor != Self.colorKey(selected) {
+            if nameColor == Self.colorKey(peer.nameColor) {
+                selected = peer.nameColor
+            } else if let preset = Int32(nameColor) {
+                selected = .preset(PeerNameColor(rawValue: preset))
+            } else {
+                selected = selected_Gift?.peerColor.map { .collectible($0) }
+            }
         }
-        emojiStatus = SelectColorSelection.value(text("status"), current: emojiStatus, saved: peer.emojiStatus, key: Self.statusKey) {
-            emojiStatusGift.flatMap(Self.status)
+        let status = text("status")
+        if status != Self.statusKey(emojiStatus) {
+            emojiStatus = status == Self.statusKey(peer.emojiStatus) ? peer.emojiStatus : emojiStatusGift.flatMap(Self.status)
         }
     }
 
@@ -643,7 +652,7 @@ final class SelectColorSession: LoomAppDataHost, LoomBoundLibrary {
         return LoomEmojiStatusLayer(peer: state.previewProfilePeer(), account: context.account, context: context, isBig: true, selected: false, color: PlatformColor(loomEnvironment?.context.theme.colorOrNil(ColorRef(string: String(tone))) ?? theme.colors.accent.cgColor), playTwice: true, autoupdate: false)
     }
 
-    fileprivate func collectionIcon(fileId: Int64, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+    fileprivate func collectionIcon(fileId: Int64, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         guard let context, let file = state.collections.first(where: { $0.file.fileId.id == fileId })?.file else {
             update(nil, false)
             return nil
@@ -686,7 +695,7 @@ final class SelectColorSession: LoomAppDataHost, LoomBoundLibrary {
         let item = SelectColorHooks.shared.makeChatPreviewItem(CGSize(width: width, height: 0), chatInteraction, secondMessage, previewTheme)
         _ = item.makeSize(max(1, width - CGFloat(fields["textInset"]?.asDouble ?? 0)), oldWidth: 0)
         let rowHeight = item.height + CGFloat(fields["backdropPadding"]?.asDouble ?? 0)
-        chatInteraction.getGradientOffsetRect = { CGRect(x: 0, y: rowHeight, width: width, height: rowHeight) }
+        chatInteraction.getGradientOffsetRect = { CGRect(origin: CGPoint(x: 0, y: rowHeight), size: CGSize(width: width, height: rowHeight)) }
         previewCache = (revision, width, themePtr, sample, item)
         return item
     }
@@ -1008,16 +1017,16 @@ private func makeSelectColorImages(session: SelectColorSession, fallback: LoomIm
     }
 }
 
-private final class SelectColorProfileBgHost: LoomHostedArtwork {
+private final class SelectColorProfileBgHost: LoomHostedLayer {
+    let layer = CALayer()
     private let context: any AccountContextProtocol
     private var pattern: PeerInfoSpawnEmojiPattern?
 
     init(context: any AccountContextProtocol) {
         self.context = context
-        super.init(playsMedia: false)
     }
 
-    override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme loomTheme: LoomTheme) {
+    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme loomTheme: LoomTheme) {
         let parts = element.style.image.split(separator: ":").map(String.init)
         if parts.count == 6, let x = Double(parts[4]), let y = Double(parts[5]),
            let color = loomTheme.colorOrNil(ColorRef(string: parts[3])), let emojiId = Int64(parts[2]) {
@@ -1034,8 +1043,7 @@ private final class SelectColorProfileBgHost: LoomHostedArtwork {
     }
 }
 
-private final class SelectColorPreviewControl: LoomHostProvider {
-    let nativeHost: LoomHost = LoomLayerSlot(flipped: false, interactive: true).view
+private final class SelectColorPreviewControl: LoomHostedControl {
     private weak var session: SelectColorSession?
     private var rowView: HostedRowView?
     private var directPreview: (any HostedRowPreviewMount)?
@@ -1045,9 +1053,10 @@ private final class SelectColorPreviewControl: LoomHostProvider {
 
     init(session: SelectColorSession) {
         self.session = session
+        super.init(View())
     }
 
-    func update(_ element: Element, theme loomTheme: LoomTheme, animated: Bool) {
+    override func update(_ element: Element, theme loomTheme: LoomTheme, animated: Bool) {
         let width = element.frame.width
         guard width > 0, let item = session?.previewItem(width: width, sample: element.style.embedState) else { return }
         let key = element.style.image
@@ -1072,13 +1081,13 @@ private final class SelectColorPreviewControl: LoomHostProvider {
             rowView = nil
             directPreview = mounted
             boundItem = item
-            view.attachSlot(mounted.view, below: nil)
+            view.addSubview(mounted.view)
             mounted.updateBackground(animated: false, rotated: true)
             return
         }
 
         guard item.hostsRowView, let current = rowView ?? HostedRowView(frame: rowFrame) else { return rowView?.view.removeFromSuperview() ?? () }
-        view.attachSlot(current.view, below: nil)
+        view.addSubview(current.view)
         rowView = current
         current.view.frame = rowFrame
         current.set(item: item, animated: false)

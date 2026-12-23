@@ -398,19 +398,22 @@ public final class HTMLBubbleState {
     }
 
     private func cachedTwidgetLayout(width: CGFloat) -> TwidgetLayout? {
-        HTMLBubbleLayoutPolicy.matchingLayout(liveKey: twidgetLiveKey, layouts: twidgetLayouts, width: Double(width))
+        guard let key = HTMLBubbleLayoutPolicy.matchingKey(liveKey: twidgetLiveKey, availableKeys: Array(twidgetLayouts.keys), width: Double(width)) else {
+            return nil
+        }
+        return twidgetLayouts[key]
     }
 
     func needsTwidgetPrepare(width: CGFloat) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return !twidgetHasHost && twidgetPrepared == nil && cachedTwidgetLayout(width: width) == nil
+        return !twidgetHasHost && twidgetPrepared == nil && HTMLBubbleLayoutPolicy.matchingKey(liveKey: twidgetLiveKey, availableKeys: Array(twidgetLayouts.keys), width: Double(width)) == nil
     }
 
     func knowsTwidgetHeight(width: CGFloat) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return cachedTwidgetLayout(width: width) != nil
+        return HTMLBubbleLayoutPolicy.matchingKey(liveKey: twidgetLiveKey, availableKeys: Array(twidgetLayouts.keys), width: Double(width)) != nil
     }
 
     private static func twidgetKey(width: CGFloat, theme: String) -> String {
@@ -1404,7 +1407,7 @@ enum HTMLBubbleUserAction {
     static var inputAge: () -> TimeInterval = { secondsSinceUserInput }
 
     static var secondsSinceUserInput: TimeInterval {
-        return Platform.current.input.interactionIdleTime
+        return Platform.current.input.hardwareClickOrKeyIdleTime
     }
 
     static func allow(now: TimeInterval, sinceInput: TimeInterval = secondsSinceUserInput) -> Bool {
