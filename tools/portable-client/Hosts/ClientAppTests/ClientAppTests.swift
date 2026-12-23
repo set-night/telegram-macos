@@ -80,6 +80,39 @@ final class ClientAppTests: XCTestCase {
         XCTAssertEqual(window.value("draft").asString, "")
     }
 
+    private func press(_ name: String, _ window: Screen, at time: Double) throws {
+        Desktop.screen = window
+        key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), 0)
+        window.frame(Self.size, scale: 1, time: time)
+    }
+
+    func testEscapeClosesTheTopmostThing() throws {
+        let app = try sample(), window = try XCTUnwrap(app.window)
+        defer { Desktop.screen = nil }
+        app.show(Self.chat.merging(["searching": true, "quote": ["title": "Ada Park", "text": "Hi", "icon": ""]]) { $1 })
+        var answer = "", picked = false
+        app.ask(ClientDialog(text: "Delete?")) { answer = $0 }
+        app.choose([["id": "pin", "title": "Pin"]]) { _ in picked = true }
+        window.frame(Self.size, scale: 1, time: 0)
+
+        try press("escape", window, at: 1)
+        XCTAssertEqual(window.value("menu"), .null)
+        XCTAssertFalse(picked)
+        XCTAssertEqual(answer, "")
+        try press("escape", window, at: 2)
+        XCTAssertEqual(answer, "cancel")
+        XCTAssertEqual(window.value("dialog"), .null)
+        XCTAssertTrue(window.value("searching").isTruthy)
+
+        XCTAssertTrue(window.focus(on: "search"))
+        window.type("ada")
+        window.frame(Self.size, scale: 1, time: 3)
+        try press("escape", window, at: 4)
+        XCTAssertFalse(window.value("searching").isTruthy)
+        XCTAssertEqual(window.value("search").asString, "")
+        XCTAssertNotEqual(window.value("quote"), .null)
+    }
+
     func testWarningSurvivesWithoutErrorOutput() {
         var recorded: [String] = []
         Log.record = { recorded.append($0) }
