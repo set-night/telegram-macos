@@ -13,7 +13,7 @@ let package = Package(
     ],
     dependencies: [
         .package(name: "BoundedInflate", path: "../BoundedInflate"),
-        .package(name: "Loom", path: "../Loom"),
+        .package(name: "Loom", path: "../LoomCI"),
         .package(name: "PlatformIsolation", path: "../PlatformIsolation"),
         .package(name: "PlatformServices", path: "../PlatformServices"),
     ],
