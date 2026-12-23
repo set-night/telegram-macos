@@ -132,6 +132,22 @@ final class WindowsApplicationTests: XCTestCase {
         WindowsApplication(host: host, center: NotificationCenter()).run()
     }
 
+    func testClosingOuterModalLeavesTheNextEventQueued() {
+        let host = Host(), outer = Window(), inner = Window()
+        host.windows = [outer, inner]
+        host.loop = { host, app in
+            host.events = [
+                { XCTAssertEqual(app.runModal(for: inner), 2) },
+                { outer.watch.close() },
+                { app.stopModal(code: 2) },
+                { app.stopModal(code: 7) }
+            ]
+            XCTAssertEqual(app.runModal(for: outer), -1001)
+            XCTAssertEqual(app.runModal(for: inner), 7)
+        }
+        WindowsApplication(host: host, center: NotificationCenter()).run()
+    }
+
     func testClosedWindowAndEndedLoopFinishUnansweredModal() {
         let host = Host(), outer = Window(), inner = Window()
         host.windows = [outer, inner]
@@ -154,7 +170,7 @@ final class WindowsApplicationTests: XCTestCase {
             host.windows = [outer, inner]
             host.loop = { host, app in
                 host.events = [{
-                    host.events = [{ quit(app) }]
+                    host.events = [{ quit(app); app.stopModal(code: 3) }]
                     XCTAssertEqual(app.runModal(for: inner), -1001)
                 }]
                 XCTAssertEqual(app.runModal(for: outer), -1001)

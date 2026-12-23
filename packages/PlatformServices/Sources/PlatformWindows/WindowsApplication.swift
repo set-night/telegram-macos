@@ -39,7 +39,7 @@ public final class WindowsApplication: PlatformApplication {
     private let host: WindowsApplicationHost
     private let center: NotificationCenter
     private var terminating = false
-    private var modalResults: [Int?] = []
+    private var finishModal: ((Int) -> Void)?
     private var attentionRequests = 0
     public private(set) var isRunning = false
     public private(set) var isActive = false
@@ -114,20 +114,19 @@ public final class WindowsApplication: PlatformApplication {
 
     @discardableResult public func runModal(for window: AnyObject) -> Int {
         guard isRunning, !terminating, host.windows.contains(where: { $0 === window }) else { return -1 }
-        let index = modalResults.count
-        modalResults.append(nil)
-        defer { modalResults.removeLast() }
-        while !terminating, modalResults[index] == nil {
+        var result: Int?
+        func finish(_ code: Int) { if result == nil { result = code } }
+        let previous = finishModal
+        finishModal = finish
+        let closing = observeWindow(window, [.close]) { _ in finish(-1001) }
+        defer { closing.cancel(); finishModal = previous }
+        while !terminating, result == nil {
             guard host.dispatchModalEvent(for: window), host.windows.contains(where: { $0 === window }) else { break }
         }
-        return modalResults[index] ?? -1001
+        return result ?? -1001
     }
 
-    public func stopModal(code: Int?) {
-        guard let index = modalResults.indices.last, modalResults[index] == nil else { return }
-        modalResults[index] = code ?? -1000
-    }
-
+    public func stopModal(code: Int?) { if !terminating { finishModal?(code ?? -1000) } }
     public func abortModal() { stopModal(code: -1001) }
 
     public var isVisible: Bool {
