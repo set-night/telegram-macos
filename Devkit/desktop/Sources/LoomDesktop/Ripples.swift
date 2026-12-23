@@ -94,6 +94,10 @@ extension Canvas {
         let farthest = hypot(max(center.x - rect.minX, rect.maxX - center.x), max(center.y - rect.minY, rect.maxY - center.y))
         if radius >= Double(farthest) - 0.01 { return fill(rect, radii, ink) }
         guard mask == nil else { return }
+        if slants {
+            let wave = Contour.arc(Spot(Double(center.x), Double(center.y)), radius, from: 0, by: 2 * .pi, scale: t.stretch).map(t.at)
+            return paint([Contour.cut(wave, by: outlined(rect, radii))], ink)
+        }
         var flat = self, shape = ConvexShape.circle(center, radius)
         if t.isStraight {
             flat.t = Affine()

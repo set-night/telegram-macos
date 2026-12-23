@@ -77,6 +77,7 @@ struct Canvas {
     var blend: Blend?
     var mask: Mask?
     var stencil: Stencil?
+    var slant: Slant?
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
@@ -160,14 +161,14 @@ struct Canvas {
     }
 
     private func isMasked(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, _ g: Gradient?, _ border: Double, _ borderInk: Ink, _ dash: [Double]) -> Bool {
-        if let stencil {
+        if let stencil, !slants {
             var plain = self
             plain.stencil = nil
             plain.fill(rect, radii, ink.map(stencil.tint), gradient: stencil.gradient(ink, g, over: t.bounds(rect)), border: border, borderInk: stencil.tint(borderInk), dash: dash)
             return true
         }
         guard let mask, rect.width > 0, rect.height > 0, alpha > 0 else { return false }
-        guard ink == nil, g == nil else { return border == 0 && mask.shows(self, rect, radii, ink, g?.unwound) }
+        guard ink == nil, g == nil else { return border == 0 && (slants ? isShown(by: mask, rect, radii, ink, g?.unwound) : mask.shows(self, rect, radii, ink, g?.unwound)) }
         return border > 0 && radii.isZero && mask.isCovered(by: t.bounds(rect), slack: 0.5)
     }
 
@@ -175,6 +176,7 @@ struct Canvas {
 
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: [Double] = []) {
         if stencil != nil || mask != nil, isMasked(rect, radii, ink, g, border, borderInk, dash) { return }
+        if slants || slant != nil && !clips.isEmpty && g?.radial != nil && shading == nil { return fillSlanted(rect, radii, ink, g, border: border, borderInk: borderInk, dash: dash) }
         if shading != nil { return fillShaded(rect, radii, ink, border: border, borderInk: borderInk) }
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
         guard blend == nil || border == 0 else {
@@ -408,6 +410,7 @@ struct Canvas {
 
     func rim(_ rect: CGRect, _ radii: Radii, _ g: Gradient, width: Double) {
         guard Double(rect.width) > width, Double(rect.height) > width, alpha > 0 else { return }
+        if slants { return rimSlanted(rect, radii, g, width: width) }
         outline(rect.insetBy(dx: CGFloat(width / 2), dy: CGFloat(width / 2)), radii.map { max(0, $0 - width / 2) })
         gradient(g)
         loom_path_stroke(0, Float(width * t.magnitude), 0, 0)
@@ -419,12 +422,17 @@ struct Canvas {
 
     func shadow(_ rect: CGRect, _ radii: Radii, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
         guard stencil == nil, ink.a * alpha > 0, rect.width > 0, rect.height > 0 else { return }
+        if slant != nil, !t.isStraight { return facing(rect).shadow(rect, radii.turned(t), dx: dx, dy: dy, blur: blur, ink) }
         let r = t.bounds(rect), k = t.magnitude, c = radii.turned(t).map { $0 * k }
         loom_shadow(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl),
                     Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
     }
 
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
+        if slant != nil, !t.isEven {
+            let box = CGRect(x: x, y: y, width: width.isFinite ? width : Double(block.size.width), height: Double(block.size.height))
+            return facing(box, evenly: true).text(block, x: x, y: y, width: width, align: align, tint: tint)
+        }
         let tint = stencil.map { $0.ink(at: t.apply(CGPoint(x: x + width / 2, y: y + Double(block.size.height) / 2))).faded(tint?.a ?? 1) } ?? tint
         let scale = Float(t.magnitude), ink = (tint ?? .clear).packed
         for line in 0..<block.lines {
@@ -434,6 +442,7 @@ struct Canvas {
     }
 
     func image(_ id: UInt32, _ rect: CGRect, picture: CGRect, _ radii: Radii, time: Double, tint: Ink?) -> Bool {
+        if slant != nil, !t.isStraight { return facing(rect).image(id, rect, picture: picture, radii, time: time, tint: tint) }
         let whole = t.area(picture), tint = stencil.map { $0.ink(at: t.apply(CGPoint(x: rect.midX, y: rect.midY))) } ?? tint
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return true }
@@ -443,6 +452,7 @@ struct Canvas {
     }
 
     func pattern(_ id: UInt32, _ blend: Blend, _ rect: CGRect, tile: CGRect, columns: Int, _ radii: Radii, opacity: Double) {
+        if slant != nil, !t.isStraight { return facing(rect).pattern(id, blend, rect, tile: tile, columns: columns, radii, opacity: opacity) }
         guard t.isStraight else { return }
         let first = t.area(tile), (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return }
@@ -452,6 +462,7 @@ struct Canvas {
     }
 
     func pixels(_ bgra: [UInt8], width: Int, _ rect: CGRect, picture: CGRect, _ radii: Radii) {
+        if slant != nil, !t.isStraight { return facing(rect).pixels(bgra, width: width, rect, picture: picture, radii) }
         let whole = t.area(picture)
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0, alpha > 0 else { return }
@@ -462,6 +473,7 @@ struct Canvas {
 
     func blurred(_ id: UInt32, _ rect: CGRect, picture: CGRect, radius: Double, time: Double, tint: Ink?) -> Bool {
         if let tint, tint.packed & 0xff == 0 { return false }
+        if slant != nil, !t.isStraight { return facing(rect).blurred(id, rect, picture: picture, radius: radius, time: time, tint: tint) }
         let whole = t.area(picture), r = t.area(rect), reach = CGFloat(-3 * radius)
         let (seen, c) = shaped(rect.insetBy(dx: reach, dy: reach), Radii())
         guard seen.width > 0, seen.height > 0 else { return true }
@@ -476,22 +488,29 @@ struct Canvas {
         loom_clip_pop()
     }
 
+    mutating func clip(to round: CGRect, _ radii: Radii) {
+        clips = clips.filter { $0.reaches(round) } + [RoundedClip(rect: round, radii: radii.map { $0 * t.magnitude * scale }.clamped(round.size))]
+    }
+
     func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {
         let area = t.area(rect)
-        if !radii.isZero {
+        if !slants, !radii.isZero {
             let round = pixels(area)
             var inner = self
             inner.clips = rounding(rect, radii)
             return masked(round) { body(inner) }
         }
         loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
-        body(self)
+        var inner = self
+        inner.narrow(to: rect, radii)
+        body(inner)
         loom_clip_pop()
     }
 
     func rounding(_ rect: CGRect, _ radii: Radii) -> [RoundedClip] {
         guard !radii.isZero else { return clips }
-        let round = pixels(t.area(rect))
-        return clips.filter { $0.reaches(round) } + [RoundedClip(rect: round, radii: radii.map { $0 * t.magnitude * scale }.clamped(round.size))]
+        var inner = self
+        inner.clip(to: pixels(t.area(rect)), radii)
+        return inner.clips
     }
 }

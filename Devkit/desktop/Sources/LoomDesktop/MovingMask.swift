@@ -24,12 +24,17 @@ struct MaskStrip {
 
 extension Painter {
     func maskStrips(_ e: Element, _ c: Canvas, _ bounds: CGRect) -> [MaskStrip]? {
+        let whole = c.t, c = c.facing(bounds)
         guard c.t.isStraight else { return nil }
         let value = e.style.mask, shimmers = LoomMovingMask.isShimmer(value)
         let frame = shimmers && e.kind == .text ? bounds.insetBy(dx: -2, dy: -3) : bounds
         guard let mask = LoomMovingMask(value, width: frame.width, at: time) else { return nil }
         let origin = Double(frame.minX), t = c.t
         var area = t.area(frame)
+        if !whole.isStraight {
+            let all = whole.area(frame)
+            area = Area(left: min(area.left, all.left), top: min(area.top, all.top), right: max(area.right, all.right), bottom: max(area.bottom, all.bottom))
+        }
         if !shimmers { (area.left, area.right) = (min(area.left, 0), max(area.right, Double(screen.width))) }
         return MaskStrip.cut(mask, area, scale: Double(max(1, scale)), x: { ($0 - t.tx) / t.a - origin }, place: { ($0 + origin) * t.a + t.tx })
     }

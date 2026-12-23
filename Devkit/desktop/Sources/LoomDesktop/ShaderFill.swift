@@ -161,6 +161,7 @@ struct ShaderBlob {
 
 extension Canvas {
     fileprivate func shader(_ kind: UInt32, _ arguments: ShaderArguments, at time: Float, _ rect: CGRect, _ radii: Radii) -> Bool {
+        if slant != nil, !t.isStraight { return facing(rect).shader(kind, arguments, at: time, rect, radii) }
         let whole = t.area(rect), (shown, corners) = shaped(rect, radii)
         guard shown.width > 0, shown.height > 0 else { return true }
         for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
