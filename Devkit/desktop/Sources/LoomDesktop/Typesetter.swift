@@ -193,13 +193,21 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight)
     }
 
-    func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
+    func laid(_ source: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (block: TextBlock, spans: [Span])? {
+        let spans: Value
+        if case let .string(text) = source { spans = .spans(LoomParsedSpans(plain: text)) } else { spans = source }
         let rich = s.markdown.isEmpty ? LoomSpans.parse(spans) : LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk, linkWeight: s.markdownLink)
-        guard !rich.string.isEmpty else { return (.zero, 0) }
-        let spans = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1).spans
-        let made = block(Key(spans: spans, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
+        guard !rich.string.isEmpty else { return nil }
+        let parts = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1).spans
+        guard !parts.isEmpty else { return nil }
+        let made = block(Key(spans: parts, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: UInt32(min(3, s.truncation)), indent: 0, lineHeight: nil))
-        return (made.size, made.lines)
+        return (made, parts)
+    }
+
+    func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
+        guard let laid = laid(spans, style: s, maxWidth: maxWidth, lineLimit: lineLimit) else { return (.zero, 0) }
+        return (laid.block.size, laid.block.lines)
     }
 
     private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double) -> Content {
