@@ -3,6 +3,7 @@ import AppKit
 @testable import Loom2D
 import LoomCompiler
 import LoomCore
+import LoomGame
 import LoomUI
 
 final class PluginTests: XCTestCase {
@@ -40,7 +41,7 @@ final class PluginTests: XCTestCase {
             XCTAssertNotNil(layer.superlayer)
             XCTAssertTrue(p.stats.running)
             run(p, seconds: 0.5)
-            let ys = (0..<p.particles!.count).map { p.particles!.py[$0] }
+            let ys = (0..<p.particles!.count).map { p.particles!.pieces[$0].position.y }
             XCTAssertLessThan(ys.min() ?? 0, 300, "pieces fly up first")
             if forceLayers { XCTAssertEqual(layer.sublayers?.count, P2LayerParticleRenderer.maxLayers) }
             run(p, seconds: 5)
@@ -70,21 +71,21 @@ final class PluginTests: XCTestCase {
     }
 
     func testParticleGrowthReleasesEarlierSlotsOnNextStep() {
-        let particles = P2Particles(limit: 128)
+        let particles = LoomConfetti(limit: 128)
         particles.spawn(64, colors: [0xFF0000], random: { 0.1 }) { i in (Float(i), 7, 1, 2) }
         particles.spawn(1, colors: [0x0000FF], random: { 0.5 }) { _ in (70, 8, 3, 4) }
         XCTAssertEqual(particles.count, 65)
-        XCTAssertEqual(particles.instance(64).color, 0xFFFF0000)
+        XCTAssertEqual(particles.instances[64].color, 0xFFFF0000)
         particles.step(1 / 60, gravity: .zero, floor: nil)
         XCTAssertEqual(particles.count, 1)
-        XCTAssertEqual(particles.instance(0).color, 0xFFFF0000)
+        XCTAssertEqual(particles.instances[0].color, 0xFFFF0000)
         particles.spawn(127, colors: [0xFF0000], random: { 0.1 }) { i in (Float(i), 7, 1, 2) }
         particles.step(1 / 60, gravity: .zero, floor: nil)
         XCTAssertEqual(particles.count, 128)
     }
 
     func testLayerParticlesUpdateColorWhenAHiddenSlotIsReused() throws {
-        let particles = P2Particles(limit: 4)
+        let particles = LoomConfetti(limit: 4)
         let renderer = P2LayerParticleRenderer()
         let size = CGSize(width: 100, height: 100)
         func spawn(_ count: Int, _ rgb: UInt32) {
@@ -243,7 +244,7 @@ final class PluginTests: XCTestCase {
             var drawableWaitMs: Double = 0
             let advance: (UInt64) -> Void
             init(advance: @escaping (UInt64) -> Void) { self.advance = advance }
-            func draw(_ particles: P2Particles, size: CGSize, scale: CGFloat) {
+            func draw(_ particles: LoomConfetti, size: CGSize, scale: CGFloat) {
                 advance(6_000_000)
                 drawableWaitMs = 6
             }
