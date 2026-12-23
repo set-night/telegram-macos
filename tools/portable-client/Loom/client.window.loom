@@ -14,7 +14,6 @@ state quote = nil
 state forwarding = ""
 state searching = false
 state search = ""
-state finding = false
 state settings = false
 state page = nil
 state modal = nil
@@ -23,7 +22,6 @@ state viewport = ["width": 900, "height": 640]
 func menuLeft() = max(8, min(menuAt.x, viewport.width - 248))
 func menuHeight() = min(reduce(menu, 12, (sum, item) => sum + (item.separator == true ? 5 : 28)), viewport.height - 16)
 func menuTop() = max(8, min(menuAt.y, viewport.height - menuHeight() - 8))
-func covered() = menu != nil || dialog != nil || modal != nil
 func forwards() = quote != nil && quote.forward == true
 func canSend() = trim(draft) != "" || forwards()
 
@@ -40,32 +38,6 @@ func leaveSearch() {
     searching = false
     search = ""
     emit("searchClosed")
-}
-
-on escape() {
-    if dialog != nil {
-        emit("answered", "cancel")
-    } else if menu != nil {
-        emit("menuClosed")
-    } else if modal != nil {
-        emit("modalClosed")
-    } else if searching && finding {
-        leaveSearch()
-        emit("escapeUnused")
-    } else if page != nil {
-        emit("pageClosed")
-    } else if quote != nil && chat != nil {
-        emit("quoteClosed")
-    } else if forwarding != "" {
-        emit("forwardClosed")
-    } else if searching {
-        leaveSearch()
-        emit("escapeUnused")
-    } else if settings {
-        emit("settingsClosed")
-    } else {
-        emit("escapeUnused")
-    }
 }
 
 component QuoteLine(title, text, icon) {
@@ -112,9 +84,8 @@ ZStack(alignment: .topLeading) {
                         IconAction(image: "theme:Icon_NavigationBack:accent", size: 32).accessibility(l10n("Navigation.back"), role: "button").id("search-close")
                             .onTap { leaveSearch() }
                     }
-                    SearchInput(text: $search).fillWidth().disabled(covered()).id("search")
+                    SearchInput(text: $search).fillWidth().id("search")
                         .onFocus {
-                            finding = focused
                             if focused {
                                 searching = true
                                 emit("search", search)
@@ -179,15 +150,13 @@ ZStack(alignment: .topLeading) {
                             TintedLabel(text: muteTitle(), font: 13, ink: "accent", weight: "medium")
                         }.frame(height: 52).fillWidth().accessibility(muteTitle(), role: "button").id("chat-mute").onTap { emit("chatMute") }
                     } else {
-                    HStack(spacing: 10, alignment: .bottom) {
-                        VStack(spacing: 0) {
-                            PlainTextInput(text: $draft, placeholder: l10n("Messages.Placeholder.SentMessage"), fill: "clear").lineLimit(8).fillWidth().disabled(covered())
-                                .accessibility(l10n("Messages.Placeholder.SentMessage")).id("draft")
-                                .onChange { emit("typing", draft) }.onTap { submit() }
-                        }.padding(h: 6, v: 2).fillWidth().background("surface").cornerRadius(16)
+                    HStack(spacing: 10, alignment: .center) {
+                        PlainTextInput(text: $draft, placeholder: l10n("Messages.Placeholder.SentMessage")).frame(height: 32).fillWidth().cornerRadius(16)
+                            .accessibility(l10n("Messages.Placeholder.SentMessage")).id("draft")
+                            .onChange { emit("typing", draft) }.onTap { submit() }
                         IconAction(image: "icon.chatSendMessage", size: 32, enabled: canSend()).accessibility(l10n("Modal.Send"), role: "button").id("send")
                             .onTap { submit() }
-                    }.padding(h: 14, v: 10).fillWidth().id("composer")
+                    }.padding(h: 14).frame(height: 52).fillWidth().id("composer")
                     }
                 }.fillWidth().fillHeight()
             }
