@@ -1,5 +1,6 @@
 import LoomCore
-import QuartzCore
+import LoomGeometry
+@_exported import struct LoomCore.LoomCornerRadii
 
 extension CGMutablePath: LoomPathSink {
     public func pathMove(_ point: CGPoint) { move(to: point) }
@@ -31,8 +32,6 @@ public extension LoomPathData {
         let path = CGMutablePath()
         return parse(data, into: path) ? path : nil
     }
-
-    fileprivate static func number(_ value: Value?) -> CGFloat? { value?.asDouble.map { CGFloat($0) } }
 }
 
 private let parsedPathsLock = NSLock()
@@ -56,75 +55,15 @@ public struct LoomPathOutline: Equatable {
     }
 }
 
-public final class LoomPathMask: CAShapeLayer {
-    public var data = ""
-    public var outline: LoomPathOutline?
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
-}
-
-public struct LoomCornerRadii: Hashable {
-    public var topLeading: CGFloat = 0, topTrailing: CGFloat = 0, bottomLeading: CGFloat = 0, bottomTrailing: CGFloat = 0
-    public var continuous = false
-    public var drawn = false
-    public var masked = false
-    public var clampsToBounds = true
-
-    public init() {}
-
-    public init?(_ v: Value, fallback: CGFloat) {
-        guard case let .record(r) = v else { return nil }
-        continuous = r["curve"]?.text == "continuous"
-        drawn = r["curve"]?.text == "drawn"
-        masked = r["curve"]?.text == "path"
-        clampsToBounds = r["clamp"] != .bool(false)
-        let all = LoomPathData.number(r["all"]) ?? fallback
-        topLeading = max(0, LoomPathData.number(r["topLeading"]) ?? all)
-        topTrailing = max(0, LoomPathData.number(r["topTrailing"]) ?? all)
-        bottomLeading = max(0, LoomPathData.number(r["bottomLeading"]) ?? all)
-        bottomTrailing = max(0, LoomPathData.number(r["bottomTrailing"]) ?? all)
-    }
-
-    public static let all: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-
-    public var uniform: CGFloat? {
-        var value: CGFloat = 0
-        for r in [topLeading, topTrailing, bottomLeading, bottomTrailing] where r > 0 {
-            if value > 0 && r != value { return nil }
-            value = r
+public extension LoomCornerRadii {
+    func path(_ rect: CGRect, inset: CGFloat = 0) -> CGPath {
+        let path = CGMutablePath(), shape = outline(rect, inset: inset)
+        path.move(to: shape.start)
+        for side in shape.sides {
+            path.addLine(to: side.end)
+            if side.radius > 0 { path.addArc(tangent1End: side.corner, tangent2End: side.next, radius: side.radius) }
         }
-        return value
-    }
-
-    public var maskedCorners: CACornerMask {
-        var m: CACornerMask = []
-        if topLeading > 0 { m.insert(.layerMinXMinYCorner) }
-        if topTrailing > 0 { m.insert(.layerMaxXMinYCorner) }
-        if bottomLeading > 0 { m.insert(.layerMinXMaxYCorner) }
-        if bottomTrailing > 0 { m.insert(.layerMaxXMaxYCorner) }
-        return m
-    }
-
-    public func path(_ rect: CGRect, inset d: CGFloat = 0) -> CGPath {
-        let r = rect.insetBy(dx: d, dy: d)
-        let limit = min(r.width, r.height) / 2
-        func c(_ v: CGFloat) -> CGFloat { masked ? max(0, v - d) : max(0, min(v - d, limit)) }
-        var tl = c(topLeading), tr = c(topTrailing), bl = c(bottomLeading), br = c(bottomTrailing)
-        if masked {
-            func fit(_ side: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat { a + b > side ? max(0, side) / (a + b) : 1 }
-            let k = min(fit(r.width, tl, tr), fit(r.width, bl, br), fit(r.height, tl, bl), fit(r.height, tr, br))
-            tl *= k; tr *= k; bl *= k; br *= k
-        }
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: r.minX + tl, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - tr, y: r.minY))
-        if tr > 0 { p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY + tr), radius: tr) }
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - br))
-        if br > 0 { p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.maxX - br, y: r.maxY), radius: br) }
-        p.addLine(to: CGPoint(x: r.minX + bl, y: r.maxY))
-        if bl > 0 { p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY - bl), radius: bl) }
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + tl))
-        if tl > 0 { p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX + tl, y: r.minY), radius: tl) }
-        p.closeSubpath()
-        return p
+        path.closeSubpath()
+        return path
     }
 }

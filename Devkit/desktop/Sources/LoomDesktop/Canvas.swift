@@ -16,14 +16,12 @@ struct Radii: Equatable {
 
     init(_ s: ElementStyle, _ size: CGSize) {
         self.init(Double(s.cornerRadius))
-        if case let .record(r) = s.corners {
-            let all = r["all"]?.asDouble ?? Double(s.cornerRadius)
-            tl = max(0, r["topLeading"]?.asDouble ?? all)
-            tr = max(0, r["topTrailing"]?.asDouble ?? all)
-            bl = max(0, r["bottomLeading"]?.asDouble ?? all)
-            br = max(0, r["bottomTrailing"]?.asDouble ?? all)
+        if let corners = LoomCornerRadii(s.corners, fallback: s.cornerRadius)?.fitted(in: size) {
+            (tl, tr) = (Double(corners.topLeading), Double(corners.topTrailing))
+            (bl, br) = (Double(corners.bottomLeading), Double(corners.bottomTrailing))
+        } else {
+            self = clamped(size)
         }
-        self = clamped(size)
     }
 
     func clamped(_ size: CGSize) -> Radii {
@@ -48,6 +46,12 @@ struct Radii: Equatable {
     }
 
     var isZero: Bool { tl == 0 && tr == 0 && br == 0 && bl == 0 }
+
+    func needsPath(in size: CGSize) -> Bool {
+        let width = Double(size.width), height = Double(size.height), slack = 0.01
+        guard max(tl, tr, br, bl) > min(width, height) / 2 + slack else { return false }
+        return max(tl + tr, bl + br) <= width + slack && max(tl + bl, tr + br) <= height + slack
+    }
 }
 
 struct Gradient {
@@ -169,7 +173,7 @@ struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed else {
+        guard t.isStraight && !dashed && (clip != nil || !radii.needsPath(in: rect.size)) else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }

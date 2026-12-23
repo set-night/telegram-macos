@@ -66,4 +66,15 @@ final class ClipTests: XCTestCase {
             }
         }
     }
+
+    func testOnlyCornersThatFitButExceedHalfTheShorterSideNeedAPath() {
+        func radii(_ tl: Double, _ tr: Double, _ br: Double, _ bl: Double) -> Radii {
+            var r = Radii()
+            (r.tl, r.tr, r.br, r.bl) = (tl, tr, br, bl)
+            return r
+        }
+        let size = CGSize(width: 100, height: 60)
+        for fits in [radii(50, 0, 0, 0), radii(20, 0, 0, 40), radii(0, 40, 20, 0), radii(60, 40, 0, 0)] { XCTAssertTrue(fits.needsPath(in: size), "\(fits)") }
+        for plain in [Radii(), Radii(30), radii(30, 30, 0, 0), Radii(999), radii(50, 0, 0, 20), radii(70, 40, 0, 0)] { XCTAssertFalse(plain.needsPath(in: size), "\(plain)") }
+    }
 }
