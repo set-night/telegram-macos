@@ -1,0 +1,11 @@
+guard range.length == whole.length else	guard range.length >= 0 else
+NSMaxRange(run.range) <= location {	NSMaxRange(run.range) < location {
+return part.count == 1 ? runs[part.lowerBound].text	return true ? runs[part.lowerBound].text
+at: NSMaxRange($0.range) - 1) }	at: $0.range.location) }
+!isRightToLeft, clusters.allSatisfy({ $0.direction != .rightToLeft })	clusters.allSatisfy({ $0.direction != .rightToLeft })
+!isRightToLeft, clusters.allSatisfy({ $0.direction != .rightToLeft })	!isRightToLeft
+logical = placed.indices.filter { !placed[$0].isToken }.sorted { order[$0] < order[$1] }	logical = placed.indices.filter { !placed[$0].isToken }
+let lead = UInt32(units[index - 1])	let lead = UInt32(units[index])
+                    run = runs[first]	                    _ = runs[first]
+if units.count == 1, let scalar = units.first.flatMap(Unicode.Scalar.init) { return kind(CollectionOfOne(scalar), units, strong) }	if units.count == 1, let scalar = units.first.flatMap(Unicode.Scalar.init) { return kind(CollectionOfOne(scalar), units, .neutral) }
+units[range.location..<NSMaxRange(range)], as: UTF16.self	units[whole.location..<NSMaxRange(whole)], as: UTF16.self
