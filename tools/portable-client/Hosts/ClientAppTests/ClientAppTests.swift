@@ -113,6 +113,27 @@ final class ClientAppTests: XCTestCase {
         XCTAssertNotEqual(window.value("quote"), .null)
     }
 
+    func testTypingGoesToTheMessageAfterAClickInTheChat() throws {
+        let app = try sample(), window = try XCTUnwrap(app.window), place = CGPoint(x: 600, y: 300)
+        app.show(Self.chat)
+        window.frame(Self.size, scale: 1, time: 0)
+        for time in [1.0, 2.0] {
+            window.down(place, button: 0, clicks: 1, modifiers: 0)
+            window.up(place, button: 0, clicks: 1, modifiers: 0)
+            window.frame(Self.size, scale: 1, time: time)
+            window.type("a")
+        }
+        XCTAssertEqual(window.value("draft").asString, "aa")
+
+        app.ask(ClientDialog(text: "Delete?")) { _ in }
+        window.frame(Self.size, scale: 1, time: 3)
+        window.down(place, button: 0, clicks: 1, modifiers: 0)
+        window.up(place, button: 0, clicks: 1, modifiers: 0)
+        window.frame(Self.size, scale: 1, time: 4)
+        window.type("b")
+        XCTAssertEqual(window.value("draft").asString, "aa")
+    }
+
     func testWarningSurvivesWithoutErrorOutput() {
         var recorded: [String] = []
         Log.record = { recorded.append($0) }
