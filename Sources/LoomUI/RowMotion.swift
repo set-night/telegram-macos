@@ -1,61 +1,20 @@
 import AppKit
 import LoomCore
 
-public struct LoomRowMotionPlan {
-    public var slides = false
-    public var resizes = false
-    public var fadeIn: Set<AnyHashable> = []
-    public var fadeOut: Set<AnyHashable> = []
-    public var enterOffset: [AnyHashable: CGFloat] = [:]
-    public var follows = false
-    public var anchor: AnyHashable?
-    public var clips: Set<AnyHashable> = []
-
-    public init(slides: Bool = false, resizes: Bool = false, fadeIn: Set<AnyHashable> = [], fadeOut: Set<AnyHashable> = [], enterOffset: [AnyHashable: CGFloat] = [:], follows: Bool = false, anchor: AnyHashable? = nil, clips: Set<AnyHashable> = []) {
-        self.slides = slides
-        self.resizes = resizes
-        self.fadeIn = fadeIn
-        self.fadeOut = fadeOut
-        self.enterOffset = enterOffset
-        self.follows = follows
-        self.anchor = anchor
-        self.clips = clips
-    }
-
-    public mutating func merge(_ other: LoomRowMotionPlan) {
-        slides = slides || other.slides
-        follows = follows || other.follows
-        anchor = anchor ?? other.anchor
-        resizes = resizes || other.resizes
-        fadeIn.formUnion(other.fadeIn)
-        fadeOut.formUnion(other.fadeOut)
-        enterOffset.merge(other.enterOffset) { _, new in new }
-        clips.formUnion(other.clips)
-    }
-
-    public var isEmpty: Bool {
-        !slides && !resizes && fadeIn.isEmpty && fadeOut.isEmpty && enterOffset.isEmpty
-    }
-}
-
 public final class LoomRowMotion {
     public struct Policy {
-        public let duration: Double
         public let curve: CAMediaTimingFunctionName
-        public let resizeTolerance: CGFloat
-        public let entryDirectives: [Int]
-        public let clippingDirectives: [Bool]
+        let rules: LoomRowMotionRules
 
         public init(document: Document?) {
-            duration = document?.meta["duration"]?.asDouble ?? 0.2
-            curve = CAMediaTimingFunctionName(rawValue: document?.meta["curve"]?.asString ?? "easeOut")
-            resizeTolerance = CGFloat(document?.meta["resizeTolerance"]?.asDouble ?? 0.5)
-            let entry = document?.state.first { $0.name == "entryDirectives" }?.initial.asList?.compactMap(\.asInt) ?? []
-            entryDirectives = entry.count == 128 ? entry : [Int](repeating: 0, count: 128)
-            let clipping = document?.state.first { $0.name == "clippingDirectives" }?.initial.asList?.map(\.isTruthy) ?? []
-            clippingDirectives = clipping.count == 32 ? clipping : [Bool](repeating: false, count: 32)
+            rules = LoomRowMotionRules(document: document)
+            curve = CAMediaTimingFunctionName(rawValue: rules.curve)
         }
 
+        public var duration: Double { rules.duration }
+        public var resizeTolerance: CGFloat { rules.resizeTolerance }
+        public var entryDirectives: [Int] { rules.entryDirectives }
+        public var clippingDirectives: [Bool] { rules.clippingDirectives }
         public var timing: CAMediaTimingFunction { CAMediaTimingFunction(name: curve) }
     }
 
@@ -100,9 +59,7 @@ public final class LoomRowMotion {
     private var ghosts: [AnyHashable: (image: CGImage, frame: CGRect)] = [:]
     private var fading: [AnyHashable: CALayer] = [:]
     private var pending = LoomRowMotionPlan()
-    private var originalKeepMargin: CGFloat?
-    private var raisedKeepMargin: CGFloat?
-    private var keepMarginGeneration = 0
+    private var keepMargin = LoomKeepMargin()
     public var scheduleRestore: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
@@ -121,9 +78,7 @@ public final class LoomRowMotion {
         let targets = targets(view, root)
         if !targets.isEmpty {
             let margins = view.renderMargins
-            if margins.keep < view.bounds.height {
-                originalKeepMargin = originalKeepMargin ?? margins.keep
-                raisedKeepMargin = view.bounds.height
+            if keepMargin.raise(margins.keep, to: view.bounds.height) {
                 view.renderMargins = (margins.create, view.bounds.height)
             }
         }
@@ -186,43 +141,32 @@ public final class LoomRowMotion {
         func settled(_ layer: CALayer) -> CGRect? {
             Self.frame(of: layer, presented: false, in: root)?.offsetBy(dx: 0, dy: held)
         }
-        let transition = (motion.slides ? 1 : 0) | (motion.resizes ? 2 : 0)
         CATransaction.begin()
         for (id, target) in targets {
             let previous = captured[id]
-            let offset = motion.enterOffset[id]
             let isHosted = target.hostedView != nil
-            let fadingIn = motion.fadeIn.contains(id)
-            let entryFacts = transition | (previous != nil ? 4 : 0) | (offset != nil ? 8 : 0) | (isHosted ? 16 : 0)
-                | (fadingIn ? 32 : 0) | (fadingIn && motion.fadeOut.contains(id) ? 64 : 0)
-            let entry = policy.entryDirectives[entryFacts]
-            let entering = entry & 2 != 0
-            let old = entry & 1 != 0 ? previous?.frame : entering ? offset.map { target.frame.offsetBy(dx: 0, dy: $0 * down) } : nil
-            let fades = entry & 4 != 0
-            let reshaped = previous.map {
-                abs($0.frame.height - target.frame.height) > policy.resizeTolerance || abs($0.frame.width - target.frame.width) > policy.resizeTolerance
-            } ?? false
+            let entry = policy.rules.entry(id, in: motion, from: previous?.frame, to: target.frame, hosted: isHosted, down: down)
+            let old = entry.start
+            let reshaped = previous.map { policy.rules.reshapes(from: $0.frame, to: target.frame) } ?? false
             for layer in target.layers {
                 if let old {
                     if let from = previous?.drawnFrames[ObjectIdentifier(layer)],
                        let to = settled(layer) {
                         moveDrawnLayer(layer, from: from, to: to, in: root, resizes: motion.resizes)
                     } else {
-                        animate(layer, from: old, to: target.frame, root: root, entering: entering, resizes: motion.resizes)
+                        animate(layer, from: old, to: target.frame, root: root, entering: entry.entering, resizes: motion.resizes)
                     }
-                    if reshaped, !entering, let previous, !previous.inner.isEmpty, let to = settled(layer) {
+                    if reshaped, !entry.entering, let previous, !previous.inner.isEmpty, let to = settled(layer) {
                         let start = previous.drawnFrames[ObjectIdentifier(layer)]?.minY ?? (old.minY + to.minY - target.frame.minY)
                         holdInner(layer, start: start, end: to.minY, captured: previous.inner, root: root, shift: held)
                     }
                 }
-                if fades {
+                if entry.fades {
                     fadeIn(layer)
                 }
             }
             if motion.resizes, reshaped, let previous {
-                let clipFacts = 3 | (isHosted ? 4 : 0)
-                    | (previous.wasClipping ? 8 : 0) | (motion.clips.contains(id) ? 16 : 0)
-                if policy.clippingDirectives[clipFacts] {
+                if policy.rules.clips(id, in: motion, wasClipping: previous.wasClipping, hosted: isHosted) {
                     let row = target.frame.offsetBy(dx: 0, dy: -held)
                     for layer in target.layers {
                         clip(layer, row: row, from: previous.frame.height, down: down, root: root)
@@ -231,13 +175,13 @@ public final class LoomRowMotion {
             }
             for layer in target.natives {
                 if let old {
-                    if !entering, let from = previous?.nativeFrames[ObjectIdentifier(layer)], let to = settled(layer) {
+                    if !entry.entering, let from = previous?.nativeFrames[ObjectIdentifier(layer)], let to = settled(layer) {
                         move(layer, from: from, to: to, root: root)
                     } else {
-                        animate(layer, from: old, to: target.frame, root: root, entering: entering, resizes: false)
+                        animate(layer, from: old, to: target.frame, root: root, entering: entry.entering, resizes: false)
                     }
                 }
-                if fades {
+                if entry.fades {
                     fadeIn(layer)
                 }
             }
@@ -290,11 +234,9 @@ public final class LoomRowMotion {
 
     private func clip(_ layer: CALayer, row: CGRect, from old: CGFloat, down: CGFloat, root: CALayer) {
         let reused = layer.mask?.name == Self.clipKey ? layer.mask : nil
-        guard layer.mask == nil || reused != nil, abs(old - row.height) > policy.resizeTolerance else { return }
-        let wide = row.insetBy(dx: -row.width, dy: 0)
+        guard layer.mask == nil || reused != nil, policy.rules.resizes(from: old, to: row.height) else { return }
         func region(_ height: CGFloat) -> CGRect {
-            let top = down > 0 ? row.minY : row.maxY - height
-            return layer.convert(CGRect(x: wide.minX, y: top, width: wide.width, height: height), from: root)
+            layer.convert(LoomRowMotionRules.clipArea(of: row, height: height, down: down), from: root)
         }
         let start = region(old)
         let end = region(row.height)
@@ -335,17 +277,10 @@ public final class LoomRowMotion {
     }
 
     private func restoreKeepMargin(in view: LoomView) {
-        guard let keepMargin = originalKeepMargin else { return }
-        let expectedRaised = raisedKeepMargin
-        keepMarginGeneration &+= 1
-        let generation = keepMarginGeneration
+        guard let ticket = keepMargin.release() else { return }
         scheduleRestore(policy.duration) { [weak self, weak view] in
-            guard let self, self.keepMarginGeneration == generation else { return }
-            if let view, expectedRaised == nil || view.renderMargins.keep == expectedRaised {
-                view.renderMargins = (view.renderMargins.create, keepMargin)
-            }
-            self.originalKeepMargin = nil
-            self.raisedKeepMargin = nil
+            guard let self, let keep = self.keepMargin.restore(ticket, current: view?.renderMargins.keep), let view else { return }
+            view.renderMargins = (view.renderMargins.create, keep)
         }
     }
 
@@ -374,8 +309,8 @@ public final class LoomRowMotion {
     private func moveDrawnLayer(_ layer: CALayer, from old: CGRect, to new: CGRect, in root: CALayer, resizes: Bool) {
         guard let superlayer = layer.superlayer else { return }
         let animatesBounds = resizes && layer.animation(forKey: "bounds") != nil
-        let from = superlayer.convert(CGPoint(x: old.midX, y: animatesBounds ? old.midY : old.minY), from: root)
-        let to = superlayer.convert(CGPoint(x: new.midX, y: animatesBounds ? new.midY : new.minY), from: root)
+        let from = superlayer.convert(LoomRowMotionRules.anchor(of: old, centered: animatesBounds), from: root)
+        let to = superlayer.convert(LoomRowMotionRules.anchor(of: new, centered: animatesBounds), from: root)
         if resizes {
             layer.removeAnimation(forKey: "position")
         }
@@ -385,7 +320,7 @@ public final class LoomRowMotion {
     private func move(_ layer: CALayer, delta: CGPoint, entering: Bool = false) {
         layer.removeAnimation(forKey: Self.positionKey)
         layer.removeAnimation(forKey: Self.enterKey)
-        guard abs(delta.x) > 0.25 || abs(delta.y) > 0.25 else { return }
+        guard LoomRowMotionRules.isVisible(delta) else { return }
         layer.add(Self.slide(from: delta, duration: policy.duration, timing: policy.timing), forKey: entering ? Self.enterKey : Self.positionKey)
     }
 
@@ -443,9 +378,7 @@ public final class LoomRowMotion {
     private static func movesItself(_ layer: CALayer) -> Bool {
         for key in layer.animationKeys() ?? [] where key != innerKey && key != positionKey && key != enterKey {
             guard let animation = layer.animation(forKey: key) as? CAPropertyAnimation, let path = animation.keyPath else { continue }
-            if path.hasPrefix("position") || path.hasPrefix("transform") || path == "bounds" || path.hasPrefix("bounds.") {
-                return true
-            }
+            if LoomRowMotionRules.moves(keyPath: path) { return true }
         }
         return false
     }
@@ -459,8 +392,7 @@ public final class LoomRowMotion {
             let old = captured[ObjectIdentifier(child)]
             if let old, !Self.movesItself(child) {
                 child.removeAnimation(forKey: Self.innerKey)
-                let own = old - carried
-                if abs(own) > 0.5 {
+                if let own = LoomRowMotionRules.innerShift(from: old, carried: carried) {
                     child.add(Self.slide(from: NSMakePoint(0, own * Self.axisSign(from: root, to: layer)), duration: policy.duration, timing: policy.timing), forKey: Self.innerKey)
                 }
             }
@@ -585,19 +517,8 @@ public final class LoomGlideFollower {
 
     private struct Installed {
         weak var layer: CALayer?
-        let times: [CFTimeInterval]
-        let positions: [CGFloat]
-        let base: CGFloat
+        let track: LoomInstalledGlide
         let begin: CFTimeInterval
-        let span: CFTimeInterval
-
-        func matches(_ times: [CFTimeInterval], _ values: [CGFloat], base: CGFloat) -> Bool {
-            guard times.count == self.times.count, values.count == positions.count else { return false }
-            for index in times.indices where abs(times[index] - self.times[index]) > 0.000001 || abs(values[index] + base - positions[index]) > 0.001 {
-                return false
-            }
-            return true
-        }
     }
 
     public let key: String
@@ -619,13 +540,13 @@ public final class LoomGlideFollower {
 
     @discardableResult
     public func follow(_ layer: CALayer, times: [CFTimeInterval], values: [CGFloat], base: CGFloat, content: CALayer) -> Outcome {
-        guard let first = times.first, let last = times.last, values.contains(where: { abs($0) > 0.01 }) else {
+        guard LoomInstalledGlide.moves(values, at: times) else {
             stop(layer)
             return .stopped
         }
         let id = ObjectIdentifier(layer)
-        if let current = installed[id], current.layer === layer, current.matches(times, values, base: base), layer.animation(forKey: key) != nil {
-            let shift = current.base - base
+        if let current = installed[id], current.layer === layer, current.track.matches(times, values, base: base), layer.animation(forKey: key) != nil {
+            let shift = current.track.base - base
             if shift == 0 {
                 if layer.animation(forKey: shiftKey) != nil { layer.removeAnimation(forKey: shiftKey) }
                 return .kept
@@ -636,16 +557,16 @@ public final class LoomGlideFollower {
             animation.fillMode = .both
             animation.isRemovedOnCompletion = false
             animation.beginTime = current.begin
-            animation.duration = current.span
+            animation.duration = current.track.span
             layer.add(animation, forKey: shiftKey)
             return .shifted
         }
         layer.removeAnimation(forKey: shiftKey)
-        let span = max(last - first, 1.0 / 240)
-        let begin = layer.convertTime(first, from: content)
+        let track = LoomInstalledGlide(times: times, values: values, base: base)
+        let begin = layer.convertTime(track.first, from: content)
         if installed.count > 64 { installed = installed.filter { $0.value.layer != nil } }
-        installed[id] = Installed(layer: layer, times: times, positions: values.map { $0 + base }, base: base, begin: begin, span: span)
-        layer.add(LoomRowMotion.glide(values: values, keyTimes: times.map { NSNumber(value: ($0 - first) / span) }, beginTime: begin, duration: span), forKey: key)
+        installed[id] = Installed(layer: layer, track: track, begin: begin)
+        layer.add(LoomRowMotion.glide(values: values, keyTimes: track.keyTimes.map { NSNumber(value: $0) }, beginTime: begin, duration: track.span), forKey: key)
         return .installed
     }
 
