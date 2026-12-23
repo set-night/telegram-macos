@@ -23,10 +23,8 @@ final class Look {
 
         init(_ e: Element, _ type: Typesetter, width: CGFloat) {
             self.width = width
-            var prepared = type.content(e, drawing: true)
-            block = type.block(e, content: prepared, width: width)
-            prepared.spans = block.spans
-            content = prepared
+            content = type.content(e, drawing: true)
+            block = type.block(e, content: content, width: width)
         }
     }
 
@@ -105,7 +103,7 @@ final class Look {
             return text
         }
         let made = Text(e, type, width: width)
-        text = made.content.reusable ? made : nil
+        text = made.content.marks.contains { $0.image != nil || $0.spoiler } ? nil : made
         return made
     }
 }

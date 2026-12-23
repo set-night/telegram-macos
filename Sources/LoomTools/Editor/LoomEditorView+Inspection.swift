@@ -1,3 +1,4 @@
+import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -42,8 +43,9 @@ extension LoomEditorView {
 
     @discardableResult
     public func hoverCode(symbol: String) -> LoomDocEntry? {
-        guard let offset = EditorReplay.symbolOffset(symbol, in: source) else { return nil }
-        return hoverCode(at: offset)
+        let range = (codeView.string as NSString).range(of: symbol)
+        guard range.location != NSNotFound else { return nil }
+        return hoverCode(at: range.location + max(0, range.length - 1))
     }
 
     public func hideCodeHover() {
@@ -57,8 +59,9 @@ extension LoomEditorView {
 
     @discardableResult
     public func jumpToDefinition(symbol: String) -> Bool {
-        guard let offset = EditorReplay.symbolOffset(symbol, in: source) else { return false }
-        return jumpToDefinition(at: offset)
+        let range = (codeView.string as NSString).range(of: symbol)
+        guard range.location != NSNotFound else { return false }
+        return jumpToDefinition(at: range.location + max(0, range.length - 1))
     }
 
     public func searchLibraryBrowser(_ query: String) {
@@ -95,23 +98,15 @@ extension LoomEditorView {
     }
 
     public func type(_ text: String) {
-        replayEditorInput(.type(text))
+        window?.makeFirstResponder(codeView)
+        codeView.type(text)
+        if pendingCompile != nil { compile(immediately: true) }
     }
 
     public func saveForTesting() { save() }
 
     public func acceptCompletion() {
-        replayEditorInput(.acceptCompletion)
-    }
-
-    private func replayEditorInput(_ input: EditorReplay) {
-        input.perform(focus: {
-            window?.makeFirstResponder(codeView)
-        }, insert: { text in
-            codeView.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        }, newline: {
-            codeView.doCommand(by: #selector(LoomCodeTextView.insertNewline(_:)))
-        })
+        codeView.pressReturn()
         if pendingCompile != nil { compile(immediately: true) }
     }
 

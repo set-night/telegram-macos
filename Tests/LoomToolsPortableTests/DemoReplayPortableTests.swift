@@ -5,33 +5,6 @@ import LoomCore
 import XCTest
 
 final class DemoReplayPortableTests: XCTestCase {
-    func testEditorSymbolUsesLastUTF16UnitOfFirstMatchForHoverAndDefinition() throws {
-        let prefix = "state title: string = \"🧑🏽‍💻\"\r\nText("
-        let source = prefix + "title)\nText(title)"
-        let offset = try XCTUnwrap(EditorReplay.symbolOffset("Text(title", in: source))
-        XCTAssertEqual(offset, prefix.utf16.count + 4)
-        let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: offset, data: LoomCompletionData()))
-        XCTAssertEqual(hover.range, NSRange(location: prefix.utf16.count, length: 5))
-        XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: 6, length: 5)))
-        XCTAssertEqual(EditorReplay.symbolOffset("🧑🏽‍💻", in: source), "state title: string = \"🧑🏽‍💻".utf16.count - 1)
-        XCTAssertNil(EditorReplay.symbolOffset("missing", in: source))
-    }
-
-    func testEditorTypingPreservesGraphemesAndOnlyDispatchesLFAsReturn() {
-        var events: [String] = []
-        func replay(_ input: EditorReplay) {
-            input.perform(focus: { events.append("focus") }, insert: { events.append($0) }, newline: { events.append("return") })
-        }
-        replay(.type("A🧑🏽‍💻e\u{301}\n\n\r\n\t"))
-        XCTAssertEqual(events, ["focus", "A", "🧑🏽‍💻", "e\u{301}", "return", "return", "\r\n", "\t"])
-        events.removeAll()
-        replay(.type(""))
-        XCTAssertEqual(events, ["focus"])
-        events.removeAll()
-        replay(.acceptCompletion)
-        XCTAssertEqual(events, ["return"])
-    }
-
     func testCoalescingPreservesDirectionTargetsAndStepOrder() {
         var log = DemoReplayLog()
         XCTAssertFalse(log.append(.tap("before")))

@@ -1,3 +1,4 @@
+import Foundation
 import LoomSIMD
 
 public typealias F3 = SIMD3<Float>

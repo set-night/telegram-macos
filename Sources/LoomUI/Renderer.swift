@@ -1395,7 +1395,7 @@ final class Renderer {
         let size = l.bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
         let scale = max(1, hostView?.window?.loomRasterScale ?? 2)
-        guard let image = LoomRaster.capture(l, size: size, scale: scale, flipped: l.contentsAreFlipped(), pixelLimit: Renderer.ghostPixelLimit) else { return nil }
+        guard let image = LoomRaster.capture(size: size, scale: scale, flipped: l.contentsAreFlipped(), pixelLimit: Renderer.ghostPixelLimit, render: { l.render(in: $0) }) else { return nil }
         let ghost = CALayer()
         ghost.contents = image
         ghost.contentsScale = scale
@@ -3792,7 +3792,8 @@ final class Renderer {
     }
 
     func applyTransform(_ e: Element, _ l: LoomLayer, _ s: ElementStyle) {
-        if let c = composer, let t = c.transform(e, s, curve: s.animation > 0 ? l.curve : nil) {
+        if let c = composer, let composed = c.transform(e, s, curve: s.animation > 0 ? l.curve : nil) {
+            let t = CATransform3D(composed)
             LoomView.notePose(e, !CATransform3DIsIdentity(t))
             if !CATransform3DEqualToTransform(l.transform, t) {
                 let animating = l.animating

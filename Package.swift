@@ -4,6 +4,8 @@ import Foundation
 
 let benchSettings: [SwiftSetting] = ProcessInfo.processInfo.environment["LOOM_BENCH"] == "1" ? [.define("LOOM_BENCH"), .define("LOOM_TEST_CLOCK")] : []
 
+let gltfResources: [Resource] = [.embedInCode("Resources/RobotFace.png")]
+
 let package = Package(
     name: "Loom",
     platforms: [.macOS(.v10_13), .iOS(.v15)],
@@ -71,7 +73,7 @@ let package = Package(
         .target(name: "LoomAssetServer", dependencies: ["LoomAssetCore", "LoomAssetWire", "LoomServiceSandbox"]),
         .target(name: "LoomCMSVerifierServer", dependencies: ["LoomAssetWire", "LoomServiceSandbox"], linkerSettings: [.linkedFramework("Security")]),
         .target(name: "LoomModelPayload", dependencies: ["LoomSIMD", "LoomWireBytes"]),
-        .target(name: "Loom3D", dependencies: ["LoomWireBytes", "LoomSIMD", "LoomCore", "LoomUI", "Loom3DPhysics", "LoomModelPayload", "LoomDeformables", "LoomGame"]),
+        .target(name: "Loom3D", dependencies: ["LoomWireBytes", "LoomSIMD", "LoomCore", "LoomUI", "Loom3DPhysics", "LoomModelPayload", "LoomDeformables", "LoomGame"], resources: gltfResources),
         .target(name: "LoomGLTF", dependencies: ["LoomSIMD", "LoomModelPayload", "LoomWireBytes"]),
         .target(name: "LoomAudioPayload", dependencies: ["LoomWireBytes"]),
         .target(name: "LoomAudio", dependencies: ["LoomSIMD", "LoomCore", "LoomUI", "LoomAudioPayload"], linkerSettings: [.linkedFramework("AVFoundation")]),
@@ -124,8 +126,8 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.targets.append(.target(name: "LoomAudio", dependencies: ["LoomSIMD", "LoomCore", "LoomAudioPayload"], path: "Sources/LoomAudio/Portable"))
     package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomGame", "LoomModelPayload", "LoomAudio", "LoomAudioPayload", "LoomPortableSIMD", "LoomSIMD"]))
     package.products = package.products.filter { portableTargets.contains($0.name) }
-    package.targets.append(.target(name: "LoomNavigation", path: "Sources/LoomNavigation/Portable",
-                                   sources: ["HorizontalScrollConsumer.swift", "SwipeTracker.swift"]))
+    package.targets.append(.target(name: "LoomNavigation", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomLayoutPlans"], path: "Sources/LoomNavigation/Portable",
+                                   sources: ["HorizontalScrollConsumer.swift", "SwipeTracker.swift", "NavigationLayout.swift", "PageTransition.swift", "ModalFrames.swift", "ScreenStack.swift", "GlassLensFilterConfiguration.swift"]))
     package.products.append(.library(name: "LoomNavigation", targets: ["LoomNavigation"]))
     #if os(Linux)
     package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")
@@ -134,6 +136,14 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire"],
                                        exclude: ["AssetPagingTests.swift", "AssetServiceTests.swift", "CMSSignerRecordTests.swift"]))
     #endif
+
+    let gltfSources = ["Math3D.swift", "GLTFWriter3D.swift", "DemoGLTF3D.swift"]
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: Context.packageDirectory + "/Sources/Loom3D")) ?? []
+    let rendererSources = files.filter { $0.hasSuffix(".swift") && !gltfSources.contains($0) }.sorted()
+    package.targets.append(.target(name: "Loom3D", dependencies: ["LoomSIMD", "LoomWireBytes"],
+                                   exclude: rendererSources, sources: gltfSources, resources: gltfResources))
+    package.targets.append(.testTarget(name: "LoomGLTFTests", dependencies: ["LoomGLTF", "LoomModelPayload", "Loom3D"],
+                                       exclude: ["GLTFImportTests.swift"]))
 }
 
 package.targets.append(.testTarget(name: "LoomNavigationTests", dependencies: ["LoomNavigation"]))

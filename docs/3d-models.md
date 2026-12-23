@@ -173,7 +173,8 @@ Plugins ship model files (`.glb`, `.gltf`, `.usdz`, `.obj`) under `assets/`, and
 - Demo gallery ([tools/demo.md](tools/demo.md)): **Animated 3D models** (`g3d-models`: a solo, 12 or 50 character crowd, clip buttons, speed and cross-fade sliders, attachments) and **glTF characters** (`g3d-gltf`: `robot.glb` with a 17-joint skin, a textured face, a rigid animated antenna, a baked morph target and LINEAR, CUBICSPLINE and STEP clips; a run mix slider, a wave layer on the chest, a lantern on `leftHand`, an instanced crowd and an inspector using `g3d.clips`, `g3d.joints` and `g3d.jointPosition`).
 - `loomc fuzz --targets modelPayload` mutates valid v1 and v2 payloads and random blobs (bit and byte flips, extreme integer and NaN/Inf patches, header fuzzing, truncation, trailing bytes, splices) under all three limit sets, re-encodes valid outputs, builds a `Model3DAsset` and evaluates an `AnimationPlayer3D` with CPU skinning.
 - `loomc fuzz --targets gltf` mutates the demo robot and a textured two-node quad (`.glb` and embedded `.gltf`) with byte-level edits and structural JSON edits re-packed into valid GLB containers, imports them under `.untrusted` and `.plugin` limits, and requires every accepted model to re-encode, decode, build an asset and evaluate clips with a `.mix` layer.
-- `swift test --filter 'GLTFImportTests|GLTFInstancingTests|GLTFTextureTransformTests'` (importer), `swift test --filter 'Model3DTests|AnimationLayers3DTests'` (assets, playback, layers, attachments).
+- `swift test --filter LoomGLTFTests` checks the demo robot in both glTF containers, instancing and texture coordinates. The portable build includes the writer and the embedded face PNG. The full macOS build also tests native texture decoding and playback.
+- `swift test --filter 'Model3DTests|AnimationLayers3DTests'` checks assets, playback, layers and attachments.
 
 ## Rules and pitfalls
 

@@ -130,29 +130,6 @@ final class PaintTests: XCTestCase {
         return (runtime, try XCTUnwrap(found), type, Painter(type: type, images: type.images, document: runtime.document))
     }
 
-    func testEmojiKeepTheirLayoutAndRefreshTheirImage() throws {
-        let (runtime, label, type, painter) = try label("""
-        state emoji = "wave"
-        state extra = ["text": "!"]
-        VStack { Text(spans: [["text": "👋", "emoji": emoji], extra]).id("label") }
-        """)
-        func text() -> Look.Text { painter.look(label).text(label, type, width: 100) }
-        let first = text()
-        XCTAssertEqual(first.content.marks.map(\.image), ["wave"])
-        XCTAssertTrue(first === text())
-        runtime.set("emoji", .string("smile"))
-        _ = runtime.flush()
-        let next = text()
-        XCTAssertTrue(first.block === next.block)
-        XCTAssertEqual(next.content.marks.map(\.image), ["smile"])
-        for extra: Value in [.record(["text": .string("!"), "image": .string("icon")]),
-                             .record(["text": .string("?"), "spoiler": .bool(true)])] {
-            runtime.set("extra", extra)
-            _ = runtime.flush()
-            XCTAssertFalse(text() === text())
-        }
-    }
-
     func testARevealedSpoilerIsNotKept() throws {
         let (_, label, type, painter) = try label("VStack { Text(spans: [[\"text\": \"open \"], [\"text\": \"secret\", \"spoiler\": true]]).id(\"label\") }")
         func shown() -> [Double] { painter.look(label).text(label, type, width: 100).content.marks.map(\.shown) }
