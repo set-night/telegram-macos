@@ -1,8 +1,7 @@
 import XCTest
-import simd
-import CoreGraphics
-import ImageIO
+import LoomSIMD
 import LoomModelPayload
+import LoomUI
 import Loom3D
 @testable import LoomGLTF
 
@@ -40,7 +39,7 @@ final class GLTFImportTests: XCTestCase {
     func isUnsupported(_ e: GLTFError) -> Bool { if case .unsupported = e { return true }; return false }
 
     func testDemoImportsWithSkeletonClipsMaterialsAndTexture() throws {
-        let payload = try GLTFImporter.payload(from: Self.demo)
+        let payload = try GLTFImporter.payload(from: Self.demo, options: .standard.readingStoredPNG)
         let joints = try XCTUnwrap(payload.skeleton).joints
         XCTAssertEqual(joints.count, 19)
         XCTAssertEqual(joints[0].name, "robot")
@@ -72,19 +71,9 @@ final class GLTFImportTests: XCTestCase {
     }
 
     func testSharedMaterialImageKeepsFactorsAndExternalResolverBehavior() throws {
-        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
-                                             bytesPerRow: 4, space: colorSpace,
-                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(red: 0, green: 0.5, blue: 0.25, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-        let png = NSMutableData()
-        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(png as CFMutableData, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
-        XCTAssertTrue(CGImageDestinationFinalize(destination))
-
+        let png = StoredPNG.encode(width: 1, height: 1, pixels: [0, 128, 64, 255])
         var w = triangleWriter()
-        let texture = w.image(png: png as Data)
+        let texture = w.image(png: png)
         w.textures.append(["source": 0])
         w.materials = [
             ["pbrMetallicRoughness": ["metallicRoughnessTexture": ["index": texture]]],
@@ -96,7 +85,8 @@ final class GLTFImportTests: XCTestCase {
         first["material"] = 0
         second["material"] = 1
         w.meshes[0]["primitives"] = [first, second]
-        let payload = try GLTFImporter.payload(from: w.glb())
+        var options = GLTFImportOptions.standard.readingStoredPNG
+        let payload = try GLTFImporter.payload(from: w.glb(), options: options)
         XCTAssertEqual(payload.materials.count, 2)
         XCTAssertEqual(payload.materials[0].roughness, 128.0 / 255, accuracy: 0.01)
         XCTAssertEqual(payload.materials[0].metalness, 64.0 / 255, accuracy: 0.01)
@@ -104,12 +94,11 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(payload.materials[1].metalness, payload.materials[0].metalness * 0.5)
 
         w.images[0] = ["uri": "surface.png"]
-        var options = GLTFImportOptions.standard
         var resolutions = 0
         options.resolveURI = { filename in
             XCTAssertEqual(filename, "surface.png")
             resolutions += 1
-            return png as Data
+            return png
         }
         let external = try GLTFImporter.payload(from: w.glb(), options: options)
         XCTAssertEqual(external.encoded(), payload.encoded())
@@ -132,8 +121,9 @@ final class GLTFImportTests: XCTestCase {
     }
 
     func testEmbeddedGLTFMatchesGLB() throws {
-        let a = try GLTFImporter.payload(from: Self.demo)
-        let b = try GLTFImporter.payload(from: DemoGLTF3D.gltf())
+        let a = try GLTFImporter.payload(from: Self.demo, options: .standard.readingStoredPNG)
+        let b = try GLTFImporter.payload(from: DemoGLTF3D.gltf(), options: .standard.readingStoredPNG)
+        XCTAssertEqual(a.textures.count, 1)
         XCTAssertEqual(a, b)
     }
 
@@ -436,10 +426,7 @@ final class GLTFImportTests: XCTestCase {
 
     func testMatrixNodesDecompose() throws {
         var w = triangleWriter()
-        let q = simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1))
-        var m = simd_float4x4(q)
-        m.columns.3 = SIMD4(1, 2, 3, 1)
-        w.nodes = [["mesh": 0, "matrix": (0 ..< 4).flatMap { c in (0 ..< 4).map { Double(m[c][$0]) } }]]
+        w.nodes = [["mesh": 0, "matrix": [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1]]]
         let payload = try GLTFImporter.payload(from: w.glb())
         let p = payload.meshes[0].positions
         XCTAssertEqual(p[3], 1, accuracy: 1e-5)
@@ -653,14 +640,15 @@ final class GLTFImportTests: XCTestCase {
         var verts = GLTFImportOptions.plugin
         verts.limits.maxVertices = 100
         expectError(big, options: verts, isLimit)
-        var tex = GLTFImportOptions.plugin
+        var tex = GLTFImportOptions.plugin.readingStoredPNG
         tex.limits.maxTextures = 0
         let payload = try GLTFImporter.payload(from: big, options: tex)
         XCTAssertTrue(payload.textures.isEmpty)
         XCTAssertEqual(payload.materials[2].texture, -1)
-        var dim = GLTFImportOptions.plugin
+        var dim = GLTFImportOptions.plugin.readingStoredPNG
         dim.limits.maxTextureDimension = 64
-        XCTAssertEqual(try GLTFImporter.payload(from: big, options: dim).textures[0].width, 64)
+        let small64 = try GLTFImporter.payload(from: big, options: dim).textures[0]
+        XCTAssertEqual([small64.width, small64.height, small64.pixels.count], [64, 32, 64 * 32 * 4])
     }
 
     func testNamesAreSanitized() throws {

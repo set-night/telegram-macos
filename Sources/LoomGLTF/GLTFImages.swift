@@ -11,8 +11,8 @@ enum GLTFImages {
         return false
     }
 
-    static func rgba(_ data: Data, maxDimension: Int, maxSourcePixels: Int) -> ModelPreviewPayload.Texture? {
-        guard maxDimension >= 1, sniff(data) else { return nil }
-        return GLTFTextureDecoder.rgba(data, maxDimension: maxDimension, maxSourcePixels: maxSourcePixels)
+    static func rgba(_ data: Data, maxDimension: Int, options: GLTFImportOptions) -> ModelPreviewPayload.Texture? {
+        guard let decoder = options.textureDecoder, maxDimension >= 1, sniff(data) else { return nil }
+        return decoder.texture(GLTFTextureRequest(data: data, maxDimension: maxDimension, maxSourcePixels: options.maxSourceImagePixels))
     }
 }

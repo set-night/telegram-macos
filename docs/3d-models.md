@@ -111,7 +111,7 @@ Every decode rejects:
 
 ## glTF 2.0 (`LoomGLTF`)
 
-`GLTFImporter.payload(from:options:)` turns a `.glb` or `.gltf` into a `ModelPreviewPayload`, so everything after import (validation, `Model3DAsset`, GPU skinning, instancing, culling, attachments, events) is the same as for other formats. It depends only on `LoomModelPayload` and `LoomWireBytes`. On Apple platforms textures go through ImageIO; without a decoder the material keeps its colour.
+`GLTFImporter.payload(from:options:)` turns a `.glb` or `.gltf` into a `ModelPreviewPayload`, so everything after import (validation, `Model3DAsset`, GPU skinning, instancing, culling, attachments, events) is the same as for other formats. It depends only on `LoomModelPayload` and `LoomWireBytes` and also builds on Linux and Windows. Pictures inside a model go through `GLTFImportOptions.textureDecoder` ([Texture decoders](#texture-decoders)); without a decoder the material keeps its colour.
 
 | glTF | Payload and engine |
 |---|---|
@@ -131,6 +131,20 @@ Only the selected UV accessor is decoded for base colour, using the same read bu
 
 Instance attributes must have the same count. `TRANSLATION` and `SCALE` use float `VEC3`; `ROTATION` uses float or normalised signed byte/short `VEC4`. Missing components default to identity. Custom `_` attributes supply a count but their values are ignored. Nodes combining instancing with a skin are rejected as unsupported. This expands geometry at import, not an instruction to the renderer to issue a GPU instanced draw: **each copy counts against the mesh, vertex and triangle limits**. Use separate `Model` nodes for large crowds that should share a single asset.
 
+### Texture decoders
+
+`GLTFImportOptions.textureDecoder` turns the bytes of one PNG, JPEG or WebP picture into premultiplied RGBA8.
+
+- **macOS and iOS.** The default is `GLTFTextureDecoder.platform`: ImageIO decodes a thumbnail within `maxTextureDimension`.
+- **Linux and Windows.** There is no default, because `LoomGLTF` contains no picture decoder of its own. The host passes the decoder of its sandboxed import process, for example `loom_media` ([Devkit/media](../Devkit/media/README.md)):
+
+```swift
+var options = GLTFImportOptions(limits: .untrusted)
+options.textureDecoder = .stills { data in decodeWithLoomMedia(data) }
+```
+
+`.stills` is for decoders that return the whole picture. It reads the size from the file header first, so a picture without a readable size or past the limits never reaches the decoder. It then requires exactly that size back and averages the pixels down to `maxTextureDimension`. JPEG pictures arrive without their EXIF orientation, which ImageIO ignores here too. A decoder that scales while it decodes uses `GLTFTextureDecoder { request in … }` and applies `request.admits(width:height:)` itself. `loom_media` has stricter limits of its own (8192 px a side, 16 Mpx).
+
 ### Defensive parsing
 
 `GLTFImportOptions(limits:)` derives every bound from the trust's `ModelPreviewLimits`, and the payload is validated again after import:
@@ -138,7 +152,7 @@ Instance attributes must have the same count. `TRANSLATION` and `SCALE` use floa
 - File size (`maxFileSize`), JSON size (at most 16 MiB) and JSON nesting (48, checked by a byte scan before parsing); GLB magic, version 2, total length equal to the file, chunk lengths inside the file, the JSON chunk first.
 - Counts of nodes, accessors, buffer views, buffers (64), images, animations, channels and morph targets; node depth (256); total buffer bytes (twice the file size); a read budget on accessor components so an accessor without a buffer view cannot expand into gigabytes.
 - Every index is range-checked; each node has at most one parent and the hierarchy may not cycle; accessor ranges must fit their views with overflow-checked arithmetic; `byteStride` is 4…252 and a multiple of 4; sparse indices strictly increase; vertex and joint indices are in range; key times are non-negative and non-decreasing; every float is finite.
-- External URIs go only through the caller's resolver, only as plain relative paths (no scheme, absolute path or `.`/`..` segment, also after percent-decoding). Images are sniffed (PNG/JPEG/WebP magic), checked again by ImageIO on Apple platforms, refused above 16384 px a side or 64 Mpx before decoding, and decoded as thumbnails. Without a decoder the image is dropped and the material keeps its colour.
+- External URIs go only through the caller's resolver, only as plain relative paths (no scheme, absolute path or `.`/`..` segment, also after percent-decoding). Images are sniffed (PNG/JPEG/WebP magic) and refused above 16384 px a side or 64 Mpx before decoding: ImageIO reads the size on Apple platforms, `GLTFImageHeader` in front of a `.stills` decoder. An answer with another size or byte count than the request allows is dropped. A dropped image leaves the material with its colour.
 - Names are sanitised (`/`, `\` and control characters replaced, length capped, duplicate clip names suffixed).
 - Errors are `GLTFError.notGLTF`, `.malformed`, `.limitExceeded` and `.unsupported`.
 
@@ -174,7 +188,7 @@ Plugins ship model files (`.glb`, `.gltf`, `.usdz`, `.obj`) under `assets/`, and
 - Demo gallery ([tools/demo.md](tools/demo.md)): **Animated 3D models** (`g3d-models`: a solo, 12 or 50 character crowd, clip buttons, speed and cross-fade sliders, attachments) and **glTF characters** (`g3d-gltf`: `robot.glb` with a 17-joint skin, a textured face, a rigid animated antenna, a baked morph target and LINEAR, CUBICSPLINE and STEP clips; a run mix slider, a wave layer on the chest, a lantern on `leftHand`, an instanced crowd and an inspector using `g3d.clips`, `g3d.joints` and `g3d.jointPosition`).
 - `loomc fuzz --targets modelPayload` mutates valid v1 and v2 payloads and random blobs (bit and byte flips, extreme integer and NaN/Inf patches, header fuzzing, truncation, trailing bytes, splices) under all three limit sets, re-encodes valid outputs, builds a `Model3DAsset` and evaluates an `AnimationPlayer3D` with CPU skinning.
 - `loomc fuzz --targets gltf` mutates the demo robot and a textured two-node quad (`.glb` and embedded `.gltf`) with byte-level edits and structural JSON edits re-packed into valid GLB containers, imports them under `.untrusted` and `.plugin` limits, and requires every accepted model to re-encode, decode, build an asset and evaluate clips with a `.mix` layer.
-- `swift test --filter 'GLTFImportTests|GLTFInstancingTests|GLTFTextureTransformTests'` (importer), `swift test --filter 'Model3DTests|AnimationLayers3DTests'` (assets, playback, layers, attachments).
+- `swift test --filter LoomGLTFTests` (importer, also on Linux and Windows), `swift test --filter 'Model3DTests|AnimationLayers3DTests'` (assets, playback, layers, attachments).
 
 ## Rules and pitfalls
 

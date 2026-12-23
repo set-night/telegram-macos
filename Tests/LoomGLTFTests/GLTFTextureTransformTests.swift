@@ -57,17 +57,16 @@ final class GLTFTextureTransformTests: XCTestCase {
         let attributes = ["POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 2]
         w.meshes[0]["primitives"] = w.materials.indices.map { ["attributes": attributes, "material": $0] as [String: Any] }
         var options = GLTFImportOptions.plugin
-        let atlas = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII="))
+        options.textureDecoder = .stills(StoredPNG.decode)
+        let atlas = StoredPNG.encode(width: 2, height: 1, pixels: [255, 0, 0, 255, 0, 0, 255, 255])
         var requests: [String] = []
         options.resolveURI = { requests.append($0); return atlas }
         options.maxReadComponents = 21
         options.limits.maxVertices = 15
         let payload = try GLTFImporter.payload(from: w.glb(), options: options)
         XCTAssertEqual(requests, ["atlas.png"])
-        #if canImport(ImageIO)
         XCTAssertEqual(payload.textures.count, 1)
         XCTAssertEqual(payload.materials.map(\.texture), [0, 0, 0, 0, 0])
-        #endif
         XCTAssertEqual(payload.meshes.map(\.material), [0, 1, 2, 3, 4])
         XCTAssertEqual(payload.meshes.map(\.texcoords), [
             [0, -1, -1, -2, 0, -2], [1, 1, 0, 0, 1, 0], [0, 1, 0, 1, 0, -1],
