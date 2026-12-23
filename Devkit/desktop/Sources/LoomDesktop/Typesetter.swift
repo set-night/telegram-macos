@@ -35,10 +35,8 @@ final class TextBlock {
     private let rightToLeft: [Bool]
     var stamp = 0
 
-    fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?], shaper: HostTextShaper) {
-        let text = LoomClusterText(key.spans.map { span in
-            .init(span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment, gap: span.gap))
-        }, shaper: shaper)
+    fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?], shaper: HostTextShaper, cuts: TextCuts) {
+        let (text, breaker) = cuts.cut(key.spans)
         let face = key.base ?? key.spans.first?.face ?? Face(family: "", size: 13, weight: 400)
         let metrics = shaper.metrics(face)
         ascent = metrics.ascent
@@ -53,7 +51,6 @@ final class TextBlock {
         height = Double(grid.advance)
         let width = CGFloat(key.width), shortens = key.truncation == .middle || key.truncation == .start
         let limit = key.limit > 0 ? key.limit : shortens ? 1 : Int.max
-        let breaker = text.breaker()
         func last(_ start: Int, _ count: Int, _ room: CGFloat) -> (line: LoomClusterLine, source: LoomClusterLine) {
             breaker.lastLine(at: start, count: count, width: room, truncation: key.truncation.cut) {
                 LoomClusterText([.init("\u{2026}", style: shaper.style(face))], shaper: shaper).breaker().rest(at: 0)
@@ -224,7 +221,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     var palette: Palette { didSet { generation += 1 } }
     private(set) var generation = 0
     let images: Images
-    let shaper = HostTextShaper()
+    let shaper: HostTextShaper
+    let cuts: TextCuts
     let spoilers = Spoilers()
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
     var edges: (TextBlock, [Int]) -> [Double]? = { block, bytes in
@@ -240,6 +238,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     init(palette: Palette, images: Images) {
         self.palette = palette
         self.images = images
+        shaper = HostTextShaper()
+        cuts = TextCuts(shaper: shaper)
     }
 
     func sweep() {
@@ -266,13 +266,13 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func block(_ key: Key) -> TextBlock {
-        if key.secret { return shaper.withoutRemembering { TextBlock(key, titles: [], shaper: shaper) } }
+        if key.secret { return shaper.withoutRemembering { TextBlock(key, titles: [], shaper: shaper, cuts: cuts) } }
         if let known = blocks[key] {
             known.stamp = frame
             return known
         }
         let titles = key.quotes.map { $0.title.map { block(Key(spans: [$0], width: .infinity, limit: 1)) } }
-        let made = TextBlock(key, titles: titles, shaper: shaper)
+        let made = TextBlock(key, titles: titles, shaper: shaper, cuts: cuts)
         made.stamp = frame
         blocks[key] = made
         return made

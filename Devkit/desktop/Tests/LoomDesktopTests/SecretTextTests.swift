@@ -32,6 +32,7 @@ final class SecretTextTests: XCTestCase {
 
     private func holds(_ screen: Screen, _ text: String) -> Bool {
         screen.type.blocks.keys.contains { $0.spans.contains { $0.text == text } } || screen.type.shaper.known.keys.contains { $0.text == text }
+            || [screen.type.cuts.known, screen.type.cuts.kept].contains { $0.keys.contains { $0.contains { $0.text == text } } }
     }
 
     private func set(_ screen: Screen, _ text: String?) {
