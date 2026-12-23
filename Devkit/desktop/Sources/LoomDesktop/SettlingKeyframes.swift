@@ -12,6 +12,8 @@ struct SettlingKeyframes {
         (opacity, turn, since) = (shown.opacity, shown.turn, time)
     }
 
+    func hasEnded(at time: Double) -> Bool { settle.share(after: time - since) == nil }
+
     func apply(to look: inout Shown, at time: Double) -> Bool {
         guard let share = settle.share(after: time - since) else { return false }
         for track in settle.tracks {

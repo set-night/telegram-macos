@@ -26,8 +26,9 @@ final class MovingMaskTests: XCTestCase {
     private static var stage: Stage?
     private static var time = 0.0
 
-    private func shot(_ source: String, at time: Double) throws -> Data {
+    private func shot(_ source: String, at time: Double, lag: Double = 0) throws -> Data {
         Self.stage = try Stage(source)
+        Self.stage?.painter.lag = lag
         Self.time = time
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer {
@@ -64,6 +65,14 @@ final class MovingMaskTests: XCTestCase {
         XCTAssertNil(try next(".mask(\"circle\")"))
         XCTAssertNil(try next(".mask(\"shimmer\").rotation(20)"))
         XCTAssertNil(try next(".mask(\"shimmer\").offset(x: 400)"))
+    }
+
+    func testTheMaskOfADelayedCopyIsLate() throws {
+        for mask in ["shimmer", "pending"] {
+            let text = "ZStack { Text(\"Thinking\").font(24).mask(\"\(mask)\") }.frame(width: 200, height: 100)"
+            XCTAssertEqual(try shot(text, at: 0.75, lag: 0.25), try shot(text, at: 0.5), mask)
+            XCTAssertNotEqual(try shot(text, at: 0.75, lag: 0.25), try shot(text, at: 0.75), mask)
+        }
     }
 
     func testAMaskFadesTheViewAndItsChildren() throws {

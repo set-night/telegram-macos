@@ -602,8 +602,8 @@ final class Painter {
         } else if let wallpaper {
             paint(wallpaper, e, c, bounds, radii)
         } else if let shimmer {
-            shimmer.paint(c, bounds, radii, at: time)
-            if let next = shimmer.nextFrame(at: time), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
+            shimmer.paint(c, bounds, radii, at: time - lag)
+            if let next = shimmer.nextFrame(at: time - lag), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
         } else {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }

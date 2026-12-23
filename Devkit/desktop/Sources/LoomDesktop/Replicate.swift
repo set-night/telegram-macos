@@ -31,7 +31,7 @@ extension Painter {
     func replicate(_ copies: Replicas, _ e: Element, _ canvas: Canvas, _ body: (Canvas) -> Void) {
         let outer = lag
         copies.forEach(in: e.frame.size, on: canvas) { canvas, delay in
-            lag = outer + delay
+            lag = reducesMotion ? outer : outer + delay
             body(canvas)
         }
         lag = outer

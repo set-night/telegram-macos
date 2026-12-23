@@ -111,7 +111,7 @@ struct Tone: Blended {
 
 struct Track<Value: Blended> {
     private(set) var target: Value
-    private var start: (value: Value, time: Double, curve: LoomCurve)?
+    private(set) var start: (value: Value, time: Double, curve: LoomCurve)?
 
     init(_ value: Value) { target = value }
 
@@ -360,12 +360,14 @@ private struct DesktopKeyframes {
 }
 
 final class Animations {
-    private final class Motion {
+    final class Motion {
         weak var element: Element?
         let link: ElementLink
         let host: ObjectIdentifier?
-        var frames: DesktopKeyframes?
+        fileprivate var frames: DesktopKeyframes?
         var settling: SettlingKeyframes?
+        fileprivate var past: [(until: Double, frames: DesktopKeyframes, settling: SettlingKeyframes?)] = []
+        var lateMotion: LateMotion?
         var paint = 0
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>
@@ -434,22 +436,26 @@ final class Animations {
         let id = ObjectIdentifier(e), s = e.style
         func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
             guard !reduced else {
-                (motion.frames, motion.settling) = (nil, nil)
+                (motion.frames, motion.settling, motion.past) = (nil, nil, [])
                 return (model, motion.running)
             }
+            let then = time - lag, oldest = time - (motion.lateMotion?.longest ?? 0)
             var output = model
-            if motion.settling?.apply(to: &output, at: time) == false { motion.settling = nil }
             if motion.frames?.source != s.keyframes {
                 if let old = motion.frames {
-                    var left = output
+                    var left = model
+                    _ = motion.settling?.apply(to: &left, at: time)
+                    if oldest < time { motion.past.append((time, old, motion.settling)) }
                     motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time) ? SettlingKeyframes(leaving: old.source, shown: left, at: time) : nil
-                    output = model
-                    _ = motion.settling?.apply(to: &output, at: time)
                 }
                 motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: time) }
             }
-            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time - lag) == true
-            return (output, playing || motion.settling != nil || motion.running)
+            motion.past.removeAll { $0.until <= oldest }
+            let earlier = motion.past.first { then < $0.until }
+            let settling = earlier == nil ? motion.settling : earlier?.settling, frames = earlier?.frames ?? motion.frames
+            let settles = settling?.apply(to: &output, at: then) == true, playing = frames?.apply(e, to: &output, palette: palette, at: then) == true
+            if motion.settling?.hasEnded(at: oldest) == true { motion.settling = nil }
+            return (output, playing || settles || earlier != nil || motion.running)
         }
         guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
             let made = Motion(e, look)
@@ -478,6 +484,7 @@ final class Animations {
         out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time)
         out.border = max(0, motion.border.aim(look.border, curve, at: time))
         out.edge = motion.edge.aim(look.edge, recolor, at: time)
-        return present(motion, out)
+        let isLate = motion.late(&out, by: lag, at: time), shown = present(motion, out)
+        return (shown.0, shown.1 || isLate)
     }
 }
