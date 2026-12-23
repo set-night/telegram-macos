@@ -19,6 +19,7 @@ struct Span: Hashable {
 
 final class TextBlock {
     fileprivate(set) var id: UInt32 = 0
+    let spans: [Span]
     let lines: Int
     let size: CGSize
     let truncated: Bool
@@ -32,6 +33,7 @@ final class TextBlock {
     var stamp = 0
 
     fileprivate init(_ key: Typesetter.Key, shaper: HostTextShaper) {
+        spans = key.spans
         let text = LoomClusterText(key.spans.map { span in
             .init(span.text, style: shaper.style(span.face, italic: span.flags & 1 != 0, kern: span.kern, attachment: span.attachment))
         }, shaper: shaper)
@@ -179,6 +181,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var tint: Ink?
         var lineHeight: Double?
         var base: Face?
+        var reusable = true
     }
 
     var palette: Palette { didSet { generation += 1 } }
@@ -270,7 +273,8 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double, for element: Element? = nil) -> Content {
         let source = Array(rich.string.utf16)
-        var spans: [Span] = [], marks: [Mark] = []
+        var content = Content(spans: [], marks: [])
+        content.spans.reserveCapacity(rich.runs.count)
         var offset = 0
         for run in rich.runs where run.location >= 0 && run.length >= 0 && run.location + run.length <= source.count {
             let piece = String(decoding: source[run.location..<(run.location + run.length)], as: UTF16.self)
@@ -288,6 +292,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             if let color = run.color { span.ink = palette.ink(color, "text") } else if run.link != nil { span.ink = palette.ink(link ?? .token("link"), "accent") }
             if let background = run.background { span.background = palette.ink(background, "surface") }
             var mark = Mark(start: offset, end: offset + piece.utf8.count, link: run.link, spoiler: run.spoiler, shown: run.spoiler ? shown * shown * (3 - 2 * shown) : 1)
+            if run.image != nil || run.spoiler { content.reusable = false }
             if let image = run.image ?? run.emoji {
                 mark.image = image
                 span.attachment = run.image.flatMap { size($0, for: element) }.map { Double($0.width) } ?? (face.size * 1.25).rounded(.up)
@@ -296,11 +301,11 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 span.background = span.background.faded(mark.shown)
                 span.ink = span.ink.faded(mark.shown)
             }
-            if mark.link != nil || mark.image != nil || mark.spoiler { marks.append(mark) }
+            if mark.link != nil || mark.image != nil || mark.spoiler { content.marks.append(mark) }
             offset += piece.utf8.count
-            spans.append(span)
+            content.spans.append(span)
         }
-        return Content(spans: spans, marks: marks)
+        return content
     }
 
     func block(_ e: Element, content: Content, width: CGFloat) -> TextBlock {

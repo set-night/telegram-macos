@@ -5,6 +5,34 @@ import XCTest
 @testable import LoomUI
 
 final class CacheTests: XCTestCase {
+    func testChartLabelsKeepTheirLayoutAcrossScaleChangesAndPurge() throws {
+        LoomCaches.purge()
+        defer { LoomCaches.purge() }
+        let text = "12,345.67 USD  "
+        let color = CGColor(gray: 1, alpha: 1)
+        let space = LoomRasterSpace.sRGB
+        func label(_ scale: CGFloat) throws -> (image: CGImage, size: CGSize) {
+            try XCTUnwrap(ChartTextCache.label(text, size: 11, weight: .regular, color: color, scale: scale, space: space))
+        }
+        let line = LoomCoreTextBackend.line(text, font: ChartTextCache.font(size: 11, weight: .regular), ink: color)
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+        let expected = ChartAxisLabelLayout(textSize: CGSize(width: CGFloat(width), height: ascent + descent), hasIcon: false).size
+        let first = try label(2)
+        let second = try label(2.04)
+        let hit = try label(2.04)
+        XCTAssertEqual(first.size, expected)
+        XCTAssertEqual(second.size, expected)
+        XCTAssertEqual(hit.size, expected)
+        XCTAssertEqual(first.image.width, Int(ceil(expected.width * 2)))
+        XCTAssertEqual(second.image.width, Int(ceil(expected.width * 2.04)))
+        XCTAssertTrue(hit.image === second.image)
+        XCTAssertEqual(LoomCaches.imageBytes, first.image.bytesPerRow * first.image.height + second.image.bytesPerRow * second.image.height)
+        LoomCaches.purge()
+        XCTAssertEqual(LoomCaches.imageBytes, 0)
+        XCTAssertFalse(try label(2.04).image === second.image)
+    }
+
     func testImageBytesIncludesRadialAndKnobImages() {
         RadialRaster.cache.removeAll()
         BarLayer.knobs.removeAll()

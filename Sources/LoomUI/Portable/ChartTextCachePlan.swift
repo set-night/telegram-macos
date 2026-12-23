@@ -1,40 +1,33 @@
 import Foundation
 import LoomGeometry
 
-enum LoomChartTextCachePlan {
+struct LoomChartTextCachePlan: Hashable {
     static let entryLimit = 1024
-    static let roundedKeyOffset = 10_000
+    static let byteLimit = 4 << 20
 
-    static func clampedScale(_ scale: CGFloat) -> CGFloat {
-        scale.isFinite ? max(1, scale) : 1
+    let size: CGFloat
+    let rounded: Bool
+    let scale: CGFloat
+
+    init(size: CGFloat, rounded: Bool, scale: CGFloat) {
+        self.size = size
+        self.rounded = rounded
+        self.scale = scale.isFinite ? max(1, scale) : 1
     }
 
-    static func sizeTenths(size: CGFloat, rounded: Bool) -> Int {
-        guard size.isFinite else { return rounded ? roundedKeyOffset : 0 }
-        let scaled = (size * 10).rounded()
-        guard scaled.isFinite, scaled > CGFloat(Int.min), scaled < CGFloat(Int.max - roundedKeyOffset) else {
-            return rounded ? roundedKeyOffset : 0
+    func pixelDimensions(layoutSize: CGSize) -> (width: Int, height: Int)? {
+        let width = ceil(layoutSize.width * scale)
+        let height = ceil(layoutSize.height * scale)
+        guard width > 0, height > 0, width < CGFloat(Int.max), height < CGFloat(Int.max) else { return nil }
+        return (Int(width), Int(height))
+    }
+
+    func layoutSize(pixelSize: CGSize) -> CGSize {
+        func points(_ pixels: CGFloat) -> CGFloat {
+            let upper = ceil(pixels / scale)
+            return upper * scale > pixels ? upper - 1 : upper
         }
-        return Int(scaled) + (rounded ? roundedKeyOffset : 0)
-    }
-
-    static func scaleTenths(scale: CGFloat) -> Int {
-        let clamped = clampedScale(scale)
-        let scaled = (clamped * 10).rounded()
-        guard scaled.isFinite, scaled > 0, scaled < CGFloat(Int.max) else { return 10 }
-        return Int(scaled)
-    }
-
-    static func pixelDimensions(layoutSize: CGSize, scale: CGFloat) -> (width: Int, height: Int)? {
-        let s = clampedScale(scale)
-        guard layoutSize.width.isFinite, layoutSize.height.isFinite else { return nil }
-        let rawW = ceil(layoutSize.width * s)
-        let rawH = ceil(layoutSize.height * s)
-        guard rawW.isFinite, rawH.isFinite, rawW > 0, rawH > 0, rawW < CGFloat(Int.max), rawH < CGFloat(Int.max) else { return nil }
-        let pw = Int(rawW)
-        let ph = Int(rawH)
-        guard pw > 0, ph > 0 else { return nil }
-        return (pw, ph)
+        return CGSize(width: points(pixelSize.width), height: points(pixelSize.height))
     }
 
     static func baselineY(ascent: CGFloat) -> CGFloat {
@@ -42,6 +35,6 @@ enum LoomChartTextCachePlan {
     }
 
     static func shouldEvict(count: Int) -> Bool {
-        count > entryLimit
+        count >= entryLimit
     }
 }

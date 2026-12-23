@@ -1,6 +1,5 @@
 import Foundation
 import LoomGeometry
-import CoreText
 import LoomCore
 
 struct ChartPalette {
@@ -76,15 +75,15 @@ private extension LoomTheme {
 enum ChartTextCache {
     struct Key: Hashable {
         let text: String
-        let sizeTenths: Int
+        let plan: LoomChartTextCachePlan
         let weightRaw: Int
         let color: CGColor
-        let scaleTenths: Int
         let currencyIcon: String
         let space: CGColorSpace
     }
 
-    private static var images: [Key: (image: CGImage, size: CGSize)] = [:]
+    private static let images = LoomImageCache<Key>(byteLimit: LoomChartTextCachePlan.byteLimit, countLimit: LoomChartTextCachePlan.entryLimit)
+    static var bytes: Int { images.bytes }
     private static var widths: [ChartTextWidthKey: CGFloat] = [:]
 
     static func font(size: CGFloat, weight: LoomFontWeight, rounded: Bool = false) -> LoomFont {
@@ -125,55 +124,49 @@ enum ChartTextCache {
         currencyIcon: String = "",
         rounded: Bool = false
     ) -> (image: CGImage, size: CGSize)? {
-        guard !text.isEmpty else { return nil }
-        let s = LoomChartTextCachePlan.clampedScale(scale)
+        guard !text.isEmpty, size.isFinite else { return nil }
+        let plan = LoomChartTextCachePlan(size: size, rounded: rounded, scale: scale)
         let key = Key(
             text: text,
-            sizeTenths: LoomChartTextCachePlan.sizeTenths(size: size, rounded: rounded),
+            plan: plan,
             weightRaw: weightCode(weight),
             color: color,
-            scaleTenths: LoomChartTextCachePlan.scaleTenths(scale: s),
             currencyIcon: currencyIcon,
             space: space
         )
-        if let hit = images[key] { return hit }
+        if let hit = images.get(key) ?? nil { return (hit, plan.layoutSize(pixelSize: hit.pixelSize)) }
 
         let f = font(size: size, weight: weight, rounded: rounded)
         let line = LoomCoreTextBackend.line(text, font: f, ink: color)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let rawW = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let layout = ChartAxisLabelLayout(textSize: CGSize(width: rawW, height: ascent + descent), hasIcon: !currencyIcon.isEmpty)
-        guard let (pw, ph) = LoomChartTextCachePlan.pixelDimensions(layoutSize: layout.size, scale: s),
+        let metrics = line.metrics
+        let layout = ChartAxisLabelLayout(textSize: CGSize(width: metrics.width, height: metrics.ascent + metrics.descent), hasIcon: !currencyIcon.isEmpty)
+        guard let (pw, ph) = plan.pixelDimensions(layoutSize: layout.size),
               let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
         let ctx = bitmap.context
         ctx.translateBy(x: 0, y: CGFloat(ph))
-        ctx.scaleBy(x: s, y: -s)
+        ctx.scaleBy(x: plan.scale, y: -plan.scale)
         ctx.setShouldAntialias(true)
         ctx.setShouldSmoothFonts(true)
 
         if !currencyIcon.isEmpty {
             drawCurrencyIcon(currencyIcon, in: ctx, origin: layout.iconOrigin, color: color)
         }
-        draw(line, in: ctx, at: CGPoint(x: layout.textX, y: LoomChartTextCachePlan.baselineY(ascent: ascent)))
+        draw(line, in: ctx, at: CGPoint(x: layout.textX, y: LoomChartTextCachePlan.baselineY(ascent: metrics.ascent)))
 
         guard let img = bitmap.makeImage() else { return nil }
-        let out = (img, layout.size)
-        if LoomChartTextCachePlan.shouldEvict(count: images.count) { images.removeAll(keepingCapacity: true) }
-        images[key] = out
-        return out
+        if img.rasterByteCount <= images.byteLimit { images.set(key, img) }
+        return (img, layout.size)
     }
 
     static func draw(_ text: String, font: LoomFont, color: CGColor, in ctx: CGContext, at baseline: CGPoint) {
         draw(LoomCoreTextBackend.line(text, font: font, ink: color), in: ctx, at: baseline)
     }
 
-    private static func draw(_ line: CTLine, in ctx: CGContext, at baseline: CGPoint) {
+    private static func draw(_ line: LoomShapedLine, in ctx: CGContext, at baseline: CGPoint) {
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         ctx.textPosition = baseline
-        CTLineDraw(line, ctx)
+        line.draw(in: ctx)
         ctx.restoreGState()
     }
 

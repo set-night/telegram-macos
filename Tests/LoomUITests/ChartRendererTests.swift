@@ -5,6 +5,61 @@ import XCTest
 @testable import LoomUI
 
 final class ChartRendererTests: XCTestCase {
+    func testChartLabelPixelsMatchOriginalCoreTextRaster() throws {
+        ChartTextCache.clear()
+        defer { ChartTextCache.clear() }
+        let color = CGColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1)
+        let space = LoomRasterSpace.sRGB
+        func rows(_ image: CGImage) throws -> [Data] {
+            let data = try XCTUnwrap(image.dataProvider?.data as Data?)
+            return (0..<image.height).map { row in
+                let start = row * image.bytesPerRow
+                return data.subdata(in: start..<(start + 4 * image.width))
+            }
+        }
+        let cases: [(String, CGFloat, LoomFontWeight, Bool, String)] = [
+            ("12,345.67 USD  ", 11, .regular, false, ""),
+            ("15.06", 11, .medium, false, "TON"),
+            ("جمع", 12, .semibold, false, "XTR"),
+            ("98%", 15, .bold, true, ""),
+            ("1月 10日", 12.04, .regular, false, "")
+        ]
+        for (text, size, weight, rounded, currency) in cases {
+            let font = ChartTextCache.font(size: size, weight: weight, rounded: rounded)
+            let line = LoomCoreTextBackend.line(text, font: font, ink: color)
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            let textSize = CGSize(width: CGFloat(width), height: ascent + descent)
+            let layout = ChartAxisLabelLayout(textSize: textSize, hasIcon: !currency.isEmpty)
+            for scale: CGFloat in [1, 1.25, 1.5, 2, 2.04, 2.2, 3] {
+                let pw = Int(ceil(layout.size.width * scale))
+                let ph = Int(ceil(layout.size.height * scale))
+                let bitmap = try XCTUnwrap(LoomBitmap(width: pw, height: ph, space: space))
+                let ctx = bitmap.context
+                ctx.translateBy(x: 0, y: CGFloat(ph))
+                ctx.scaleBy(x: scale, y: -scale)
+                ctx.setShouldAntialias(true)
+                ctx.setShouldSmoothFonts(true)
+                if !currency.isEmpty {
+                    ChartTextCache.drawCurrencyIcon(currency, in: ctx, origin: layout.iconOrigin, color: color)
+                }
+                ctx.saveGState()
+                ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+                ctx.textPosition = CGPoint(x: layout.textX, y: ceil(ascent) + 0.5)
+                CTLineDraw(line, ctx)
+                ctx.restoreGState()
+                let expected = try rows(XCTUnwrap(bitmap.makeImage()))
+                for _ in 0..<2 {
+                    let result = try XCTUnwrap(ChartTextCache.label(text, size: size, weight: weight, color: color, scale: scale, space: space, currencyIcon: currency, rounded: rounded))
+                    XCTAssertEqual(result.size, layout.size)
+                    XCTAssertEqual(result.image.width, pw)
+                    XCTAssertEqual(result.image.height, ph)
+                    XCTAssertTrue(try rows(result.image) == expected, "\(text) at \(scale)x")
+                }
+            }
+        }
+    }
+
     private var windows: [NSWindow] = []
 
     override func tearDown() {
