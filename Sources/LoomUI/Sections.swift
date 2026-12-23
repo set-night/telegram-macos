@@ -210,8 +210,9 @@ public final class LoomSections {
     }
 
     private func pageFrame(_ index: Int) -> NSRect {
-        let x = LoomPaging.pageOrigin(index, selected: selectedIndex, offset: offset, width: bounds.width, rightToLeft: rightToLeft)
-        return NSRect(x: x, y: 0, width: bounds.width, height: bounds.height)
+        let position = CGFloat(max(-1, min(1, index - selectedIndex)))
+        let x = position * bounds.width + offset
+        return NSRect(x: rightToLeft ? -x : x, y: 0, width: bounds.width, height: bounds.height)
     }
 
     private func layoutPages() {
@@ -359,16 +360,17 @@ public final class LoomSections {
 
     @discardableResult
     public func handleScrollEvent(_ event: NSEvent) -> Bool {
-        let (consumed, step) = paging.handle(event, rightToLeft: rightToLeft) { canBeginPaging(towards: $0, at: event.locationInWindow) }
+        let sign: CGFloat = rightToLeft ? -1 : 1
+        let (consumed, step) = paging.handle(event) { canBeginPaging(towards: $0 * sign, at: event.locationInWindow) }
         switch step {
         case .none: break
         case let .begin(delta):
             catchSettle()
-            track(delta)
-        case let .track(delta): track(delta)
+            track(delta * sign)
+        case let .track(delta): track(delta * sign)
         case .cancel: settle(to: selectedIndex, animated: true)
         case let .release(velocity):
-            let target = LoomPaging.target(selected: selectedIndex, offset: offset, width: bounds.width, velocity: velocity)
+            let target = LoomPaging.target(selected: selectedIndex, offset: offset, width: bounds.width, velocity: velocity * sign)
             if target != selectedIndex, let requestSelection {
                 requestSelection(target)
             } else {
@@ -391,6 +393,6 @@ public final class LoomSections {
         CATransaction.setDisableActions(true)
         layoutPages()
         CATransaction.commit()
-        onPosition?(LoomPaging.position(selected: selectedIndex, offset: offset, width: width), false)
+        onPosition?(CGFloat(selectedIndex) - offset / width, false)
     }
 }

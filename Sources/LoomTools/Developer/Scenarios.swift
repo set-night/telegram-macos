@@ -1,4 +1,3 @@
-import Dispatch
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -414,13 +413,11 @@ final class LoomMockSession {
         return delay
     }
 
-    private func schedule(_ delay: Double, timer: TimerHandle? = nil, _ work: @escaping () -> Void) {
+    private func schedule(_ delay: Double, _ work: @escaping () -> Void) {
         if automatic {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000, execute: work)
         } else {
-            pending.append(Delivery(due: time + delay, order: nextOrder, run: work, timer: timer))
-            nextOrder += 1
-            siftUp(from: pending.count - 1)
+            enqueue(delay, run: work)
         }
     }
 
@@ -437,11 +434,22 @@ final class LoomMockSession {
     }
 
     private func armTimer(_ handle: TimerHandle, interval: Double, repeats: Bool, fire: @escaping () -> Void) {
-        schedule(interval, timer: handle) { [weak self] in
+        let run: () -> Void = { [weak self] in
             guard !handle.cancelled else { return }
             if repeats { self?.armTimer(handle, interval: interval, repeats: true, fire: fire) }
             fire()
         }
+        if automatic {
+            DispatchQueue.main.asyncAfter(deadline: .now() + interval / 1000, execute: run)
+        } else {
+            enqueue(interval, timer: handle, run: run)
+        }
+    }
+
+    private func enqueue(_ delay: Double, timer: TimerHandle? = nil, run: @escaping () -> Void) {
+        pending.append(Delivery(due: time + delay, order: nextOrder, run: run, timer: timer))
+        nextOrder += 1
+        siftUp(from: pending.count - 1)
     }
 
     private func siftUp(from index: Int) {

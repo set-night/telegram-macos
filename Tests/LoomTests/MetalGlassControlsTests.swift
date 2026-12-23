@@ -31,6 +31,20 @@ final class MetalGlassControlsTests: XCTestCase {
         XCTAssertNil(MetalGlassSegmentSize(name: "huge"))
     }
 
+    func testSegmentLabelClippingAtTheInsetLensBoundary() {
+        let lens = CGRect(x: 80, y: 30, width: 60, height: 28)
+        let radius = lens.height / 2
+        let inset = MetalGlassVibrant.cloneClipInset * radius
+        let inner = lens.insetBy(dx: inset, dy: inset)
+        func needsOffscreen(_ box: CGRect) -> Bool {
+            MetalGlassVibrant.cloneNeedsOffscreen(box, lens: lens, radius: radius)
+        }
+        XCTAssertFalse(needsOffscreen(CGRect(x: 90, y: 38, width: 40, height: 12)))
+        XCTAssertFalse(needsOffscreen(inner))
+        XCTAssertTrue(needsOffscreen(CGRect(x: inner.minX.nextDown, y: 38, width: 40, height: 12)))
+        XCTAssertFalse(needsOffscreen(inner.offsetBy(dx: lens.width, dy: 0)))
+    }
+
     func testClickLiftsMovesAndSelectsOnRelease() {
         let l = MetalGlassSegmentedLayout(labels: ["One", "Two", "Three"], advances: [24, 25, 36], size: .extraLarge)
         let m = MetalGlassSegmentedLens(layout: l, selected: 0)
