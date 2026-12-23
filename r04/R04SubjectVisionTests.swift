@@ -9,6 +9,35 @@ import XCTest
 
 @available(macOS 14.0, *)
 final class R04SubjectVisionTests: XCTestCase {
+    func testBlankImageConsumesRealRequestAndReturnsNoSubject() throws {
+        let displayP3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let image = try makeTestImage(width: 600, height: 400, space: displayP3, bgra: false) { context in
+            context.setFillColor(CGColor(gray: 0.5, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
+        }
+        let received = expectation(description: "headless document reply")
+        let service = ObservedService(DocumentService.headless(.documentRecognition)) { message, reply in
+            defer { received.fulfill() }
+            do {
+                let request = try XCTUnwrap(DocumentRequest(message, as: DocumentOperation.liftSubject.id))
+                XCTAssertEqual(request.copyData(), Data([1]) + Data((CGColorSpace.displayP3 as String).utf8))
+                XCTAssertEqual(request.surface?.width, image.width)
+                XCTAssertEqual(request.surface?.height, image.height)
+                let result = try reply.get()
+                XCTAssertTrue(result.data.isEmpty)
+                XCTAssertTrue(result.attachments.isEmpty)
+            } catch {
+                XCTFail("The service failed to handle an empty scene: \(error)")
+            }
+        }
+        let client = DocumentClient(recognition: { service }) { DocumentService.headless() }
+        let actual: DocumentLiftedSubject? = awaitCallback("blank subject reply", timeout: 60) { done in
+            client.liftSubject(image: image, point: nil, completion: done)
+        }
+        wait(for: [received], timeout: 1)
+        XCTAssertNil(actual)
+    }
+
     func testDeviceRGBAndDisplayP3RoundTrip() throws {
         let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let displayP3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))

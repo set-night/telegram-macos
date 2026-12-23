@@ -83,6 +83,10 @@ run)
     }
     wire_status=0
     run_tests DocumentSubjectLiftingTests/testColorSpacesMetadataAndSurfaceRowBounds || wire_status=1
+    if [[ ${R04_WIRE_ONLY:-0} == 1 ]]; then
+        run_tests R04SubjectVisionTests/testBlankImageConsumesRealRequestAndReturnsNoSubject || wire_status=1
+        exit "$wire_status"
+    fi
     vision_status=0
     run_tests R04SubjectVisionTests || vision_status=1
     if [[ ${3:-} == --original ]]; then
