@@ -9,6 +9,61 @@ struct TerrainBaseVertices {
     let offset: UInt32
 }
 
+final class GlyphAtlas3D {
+    let texture: MTLTexture
+    let sampler: MTLSamplerState
+    let scalars: [UInt32]
+
+    convenience init?(device: MTLDevice) {
+        self.init(device: device, scalars: Self.ascii)
+    }
+
+    init?(device: MTLDevice, scalars: [UInt32]) {
+        guard !scalars.isEmpty, scalars.count <= Self.count + LoomGlyphScalars.maxPerScene else { return nil }
+        self.scalars = scalars
+        let d = MTLTextureDescriptor()
+        d.textureType = .type2DArray
+        d.pixelFormat = .r8Unorm
+        d.width = Self.slot.x
+        d.height = Self.slot.y
+        d.arrayLength = scalars.count * Self.weights
+        d.mipmapLevelCount = GlyphLevels3D.sizes(width: Self.slot.x, height: Self.slot.y).count
+        d.usage = .shaderRead
+        d.storageMode = .managed
+        guard let texture = device.makeTexture(descriptor: d) else { return nil }
+        let s = MTLSamplerDescriptor()
+        s.minFilter = .linear
+        s.magFilter = .linear
+        s.mipFilter = .linear
+        s.maxAnisotropy = 4
+        s.sAddressMode = .clampToEdge
+        s.tAddressMode = .clampToEdge
+        guard let sampler = device.makeSamplerState(descriptor: s) else { return nil }
+        guard let slices = Self.draw(scalars) else { return nil }
+        for (slice, pixels) in slices.enumerated() {
+            for (number, level) in GlyphLevels3D.all(width: Self.slot.x, height: Self.slot.y, pixels: pixels).enumerated() {
+                texture.replace(region: MTLRegionMake2D(0, 0, level.width, level.height), mipmapLevel: number, slice: slice, withBytes: level.pixels,
+                                bytesPerRow: level.width, bytesPerImage: level.width * level.height)
+            }
+        }
+        self.texture = texture
+        self.sampler = sampler
+    }
+}
+
+final class GrassUpload3D {
+    fileprivate var buffer: MTLBuffer?
+}
+
+extension GlyphGrass3D {
+    func gpu(_ device: MTLDevice) -> MTLBuffer? {
+        if let buffer = upload.buffer { return buffer }
+        guard !cards.isEmpty else { return nil }
+        upload.buffer = device.makeBuffer(bytes: cards, length: cards.count * MemoryLayout<GrassCard>.stride, options: .storageModeShared)
+        return upload.buffer
+    }
+}
+
 extension ModelTexture3D {
     var gpu: MTLTexture? {
         get { gpuStorage as? MTLTexture }
