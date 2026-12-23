@@ -1635,7 +1635,7 @@ final class LoomShaderTicker: NSObject {
     var isRunning: Bool { timer != nil || link != nil }
 
     private var systemPaused: Bool {
-        ProcessInfo.processInfo.loomLowPowerMode || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        LoomFramePacing.lowPower || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
     private func eligible(_ s: LoomShaderState) -> Bool {

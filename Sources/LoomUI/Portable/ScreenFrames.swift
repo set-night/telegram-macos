@@ -2,6 +2,10 @@ import Foundation
 import LoomCore
 import LoomCoreAnimation
 
+public extension LoomFrameScreen {
+    var loomMaximumFramesPerSecond: Int { LoomFrameClock.benchRate ?? frameRate }
+}
+
 public final class LoomFrameLink {
     fileprivate weak var frames: LoomScreenFrames?
     fileprivate let interval: Double
@@ -80,7 +84,7 @@ public final class LoomScreenFrames {
     }
 
     private var screenRate: Double {
-        Double(LoomPlatformScreens.current.map { LoomFrameClock.benchRate ?? $0.frameRate } ?? 60)
+        Double(LoomPlatformScreens.current?.loomMaximumFramesPerSecond ?? 60)
     }
 
     static func ticks(every interval: Double, at rate: Double) -> Double {
