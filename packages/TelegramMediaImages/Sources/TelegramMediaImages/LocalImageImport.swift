@@ -57,7 +57,7 @@ public func putToTemp(imageData: Data, compress: Bool = true, typeIdentifier: St
                 return compressImageToJPEG(image, quality: 0.83).map { ($0, temporaryImageExtension("public.jpeg")) }
             }
             let outputType = typeIdentifier ?? type
-            return encodedTemporaryImage(image, type: outputType).map { ($0, temporaryImageExtension(outputType)) }
+            return encodedMediaImage(image, type: outputType).map { ($0, temporaryImageExtension(outputType)) }
         case .none:
             return nil
         }

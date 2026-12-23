@@ -1,11 +1,11 @@
 import ImageDecodeXPC
-import CoreServices; import Foundation; import LoomCore
+import Foundation
+import LoomCore
 import SwiftSignalKit
 import TelegramCore
 import LoomUI
 import Accelerate
 import RangeSet
-import ImageIO
 import FoundationUtils
 import TelegramUtils
 import TelegramTheme
@@ -18,32 +18,18 @@ public func mapResourceToAvatarSizes(engine: TelegramEngine, resource: EngineMed
             guard data.complete, let image = data.read().flatMap({ isolatedCGImage(data: $0) }) else {
                 return [:]
             }
-            
-            let options = NSMutableDictionary()
-            options.setValue(true as NSNumber, forKey: kCGImageSourceCreateThumbnailFromImageAlways as String)
-            
-            let colorQuality: Float = 0.6
-            options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
-            
-            var result: [Int: Data] = [:]
-            for i in 0 ..< representations.count {
-                if let scaledImage = LoomRaster.image(in: representations[i].dimensions.size.bounds, scale: 1.0, flipped: false, space: deviceColorSpace, draw: { $0.draw(image, in: representations[i].dimensions.size.bounds) }) {
-                    
-                    let mutableData: CFMutableData = NSMutableData() as CFMutableData
-                    if let colorDestination = CGImageDestinationCreateWithData(mutableData, kUTTypeJPEG, 1, options) {
-                        CGImageDestinationSetProperties(colorDestination, nil)
-                        
-                        CGImageDestinationAddImage(colorDestination, scaledImage, options as CFDictionary)
-                        if CGImageDestinationFinalize(colorDestination) {
-                           
-                        }
-                    }
-                    
-                    result[i] = mutableData as Data
-                }
-            }
-            return result
+            return avatarJPEGs(image, sizes: representations.lazy.map { $0.dimensions.size })
+        }
+}
+
+func avatarJPEGs(_ image: LoomPixelImage, sizes: some Sequence<CGSize>) -> [Int: Data] {
+    var result: [Int: Data] = [:]
+    for (index, size) in sizes.enumerated() {
+        let bounds = size.bounds
+        let scaled = LoomRaster.image(in: bounds, scale: 1, flipped: false, space: deviceColorSpace) { $0.draw(image, in: bounds) }
+        result[index] = scaled.flatMap { encodedMediaImage($0, type: "public.jpeg", quality: 0.6) }
     }
+    return result
 }
 
 public func blurredImage(_ image: CGImage, radius: CGFloat, iterations: Int = 3) -> CGImage? {
