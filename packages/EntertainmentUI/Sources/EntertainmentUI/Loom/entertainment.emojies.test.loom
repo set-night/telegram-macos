@@ -29,7 +29,7 @@ test "the emoji pack of a group is not removed or reordered with the installed p
     expectCall("ui.menu", count: 0)
     menu("pack_10")
     expectCall("ui.menu", count: 1)
-    handle("movePack", args: [1, 0])
+    move("pack_20", to: 0)
     expectCall("stickers.reorder", args: ["emoji", ["20", "10"]])
 }
 
@@ -38,8 +38,11 @@ test "moving a pack keeps the place of installed packs that have no tab of their
         ["id": "7", "kind": "installed", "items": [["id": "1_7"]]], ["id": "15", "kind": "installed", "items": []], ["id": "20", "kind": "installed", "items": [["id": "1_2"]]]]])
     menu("pack_7")
     expectCall("ui.menu", count: 1)
-    handle("movePack", args: [1, 0])
+    move("pack_20", to: 0)
     expectCall("stickers.reorder", args: ["emoji", ["20", "10", "7", "15"]])
+    move("pack_20", to: 1)
+    expectCall("stickers.reorder", count: 2)
+    expectCall("stickers.reorder", args: ["emoji", ["10", "20", "7", "15"]])
 }
 
 test "duration formatting matches the previous Swift display across unit boundaries" {
