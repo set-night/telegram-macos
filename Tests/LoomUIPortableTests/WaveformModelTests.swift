@@ -30,6 +30,11 @@ final class WaveformModelTests: XCTestCase {
         XCTAssertEqual(WaveformProgress.playedWidth(progress: 20, trim: 2..<8), 6)
     }
 
+    func testPeaksStayBetweenSilenceAndFull() {
+        XCTAssertEqual(WaveformProgress.peaks(.list([.double(0.25), .int(3), .double(-1), .string("loud")])), [0.25, 1, 0, 0])
+        XCTAssertEqual(WaveformProgress.peaks(.null), [])
+    }
+
     func testBarsFollowWidthMetricsAndTrim() {
         var metrics = WaveformMetrics()
         metrics.bar = 4
