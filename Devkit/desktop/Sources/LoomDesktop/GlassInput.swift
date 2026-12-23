@@ -35,15 +35,10 @@ extension Screen {
         return nil
     }
 
-    func liftToggle(_ e: Element, _ p: CGPoint) {
-        guard painter.glass.enabled, e.kind == .toggle, !e.style.disabled else { return }
-        let k = max(0, min(e.frame.width / 44, e.frame.height / 24))
-        let lens = lens(e)
-        lens.start = p
-        lens.offset = 0
-        lens.dragged = false
-        lens.lift(true, rest: CGSize(width: 26 * k, height: 16 * k), lifted: CGSize(width: 40 * k, height: 24 * k))
-        toggling = e
+    func liftLens(_ e: Element, _ lifted: Bool) {
+        guard let lens = lifted && painter.glass.enabled ? lens(e) : painter.lenses[ObjectIdentifier(e)] else { return }
+        let k = ToggleDrag.unit(e.frame.size)
+        lens.lift(lifted, rest: CGSize(width: 26 * k, height: 16 * k), lifted: CGSize(width: 40 * k, height: 24 * k))
     }
 
     func liftStep(_ e: Element) {
@@ -69,12 +64,6 @@ extension Screen {
             held.press.drag(to: at, time: GlassClock.now())
             loom_host_redraw()
         }
-        if let e = toggling, let lens = painter.lenses[ObjectIdentifier(e)] {
-            let k = Double(max(0, min(e.frame.width / 44, e.frame.height / 24)))
-            let dx = Double(p.x - lens.start.x), on = currentValue(e.style) != 0
-            lens.offset = max(on ? -14 * k : 0, min(on ? 0 : 14 * k, dx))
-            if abs(dx) > 3 { lens.dragged = true }
-        }
         return false
     }
 
@@ -95,22 +84,7 @@ extension Screen {
             stepping = nil
             painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: Painter.stepThumb, lifted: Painter.liftedStepThumb)
         }
-        guard let e = toggling, let lens = painter.lenses[ObjectIdentifier(e)] else {
-            toggling = nil
-            return false
-        }
-        toggling = nil
-        let k = max(0, min(e.frame.width / 44, e.frame.height / 24))
-        lens.lift(false, rest: CGSize(width: 26 * k, height: 16 * k), lifted: CGSize(width: 40 * k, height: 24 * k))
-        guard lens.dragged else { return false }
-        let on = currentValue(e.style) != 0
-        let position = (on ? 1 : 0) + lens.offset / max(1e-6, 14 * Double(k))
-        lens.settle(at: position)
-        lens.offset = 0
-        lens.dragged = false
-        painter.pressed = nil
-        if (position > 0.5) != on { setToggle(e, position > 0.5) }
-        return true
+        return false
     }
 
     func cancelGlass() {
@@ -122,18 +96,11 @@ extension Screen {
         if let e = stepping {
             painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: Painter.stepThumb, lifted: Painter.liftedStepThumb)
         }
-        if let e = toggling, let lens = painter.lenses[ObjectIdentifier(e)] {
-            let k = max(0, min(e.frame.width / 44, e.frame.height / 24))
-            lens.lift(false, rest: CGSize(width: 26 * k, height: 16 * k), lifted: CGSize(width: 40 * k, height: 24 * k))
-            if lens.dragged { painter.pressed = nil }
-            lens.offset = 0
-            lens.dragged = false
-        }
-        if pressingGlass != nil || segmenting != nil || stepping != nil || toggling != nil { loom_host_redraw() }
+        if pressingGlass != nil || segmenting != nil || stepping != nil { loom_host_redraw() }
         pressingGlass = nil
         segmenting = nil
         stepping = nil
-        toggling = nil
+        endToggle()
     }
 
     func hoverSegments(_ p: CGPoint?, top: Element?) {

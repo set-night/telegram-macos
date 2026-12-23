@@ -35,6 +35,7 @@ final class Painter {
     var field: Field?
     var selection: TextSelection?
     var reorder: Reorder?
+    var toggleDrag: ToggleDrag?
     private var liftedCanvas: Canvas?
     private var pinned: [ObjectIdentifier: CGFloat] = [:]
     private var lastPinned: [ObjectIdentifier: CGFloat] = [:]
@@ -1083,17 +1084,16 @@ final class Painter {
     }
 
     private func toggle(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let on = e.style.value != 0
-        let k = max(0, min(bounds.width / 44, bounds.height / 24))
-        let disabled = e.style.disabled
+        let k = ToggleDrag.unit(bounds.size), disabled = e.style.disabled
+        let drag = toggleDrag.flatMap { $0.element === e && $0.motion.isDragged && !disabled ? $0.motion : nil }
+        let on = drag?.isOn ?? (e.style.value != 0), offset = drag?.offset ?? 0
         let track = CGRect(x: bounds.midX - 22 * k, y: bounds.midY - 10 * k, width: 44 * k, height: 20 * k)
         let ink = disabled ? palette.ink(e.style.disabledTint, "disabledTrack") : on ? palette.ink(e.style.tint, "accent") : palette.ink(e.style.offTint, "toggleOff")
         c.fill(track, Radii(Double(track.height) / 2), ink)
-        var knob = CGRect(x: track.minX + (on ? 16 : 2) * k, y: track.minY + 2 * k, width: 26 * k, height: 16 * k)
+        var knob = CGRect(x: track.minX + (on ? LoomSwitchDrag.travel + 2 : 2) * k + offset, y: track.minY + 2 * k, width: 26 * k, height: 16 * k)
         if let lens = liveLens(e) {
             lens.select(on)
-            let shift = lens.slid(at: GlassClock.now()) * Double(14 * k) + lens.offset
-            knob.origin.x = track.minX + 2 * k + CGFloat(shift)
+            knob.origin.x = track.minX + 2 * k + CGFloat(lens.slid(at: GlassClock.now())) * LoomSwitchDrag.travel * k + offset
             if drawLens(lens, e, c, around: CGPoint(x: knob.midX, y: knob.midY)), lens.lifted { return }
         }
         c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 1, Ink(0, 0, 0, 0.2))

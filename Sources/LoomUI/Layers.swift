@@ -3220,7 +3220,6 @@ final class ToggleLayer: LoomLayer {
     }
 
     var unit: CGFloat { max(0, min(bounds.width / 44, bounds.height / 24)) }
-    var travel: CGFloat { 14 * unit }
 
     private var trackFrame: CGRect {
         let s = unit
@@ -3235,7 +3234,7 @@ final class ToggleLayer: LoomLayer {
     }
 
     private var sliderPosition: CGPoint {
-        CGPoint(x: bounds.midX + 14 * unit * (isOn ? 1 : 0), y: bounds.midY)
+        CGPoint(x: bounds.midX + LoomSwitchDrag.travel * unit * (isOn ? 1 : 0), y: bounds.midY)
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {

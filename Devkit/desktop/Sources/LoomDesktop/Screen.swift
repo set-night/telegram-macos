@@ -23,7 +23,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var laidOutGlass: GlassBackend?
     var pressingGlass: Element?
     var segmenting: Element?
-    var toggling: Element?
     var stepping: Element?
     weak var hoveredSegments: Element?
     private var theme: Palette
@@ -71,15 +70,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private static var sessions: UInt32 = 0
     var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
-    var scrollRoute = LoomScrollRoute()
-    var scrollPoint = CGPoint.zero
-    var cancelScrollEnd: () -> Void = {}
     var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
-    var slides: [ObjectIdentifier: Slide] = [:]
-    var landed = false
-    weak var documentLiveScroll: Element?
-    var documentLiveScrollOffset: CGFloat = 0
-    var cancelLiveEnd: () -> Void = {}
     private var swipePress = false
     private var shown = false
     private var drawing = false
@@ -142,7 +133,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         mock = Mock(scenario.libraries, clock: clock)
         type = Typesetter(palette: theme, images: images)
         painter = Painter(type: type, images: images, clock: clock, document: document)
-        environment.type = type
         let images = images
         environment.sizes = { images.size($0) }
         state = scenario.state.merging(extra) { $1 }
@@ -167,7 +157,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         mock = Mock([:], clock: clock)
         type = Typesetter(palette: theme, images: images)
         painter = Painter(type: type, images: images, clock: clock, document: document)
-        environment.type = type
         shade = document.meta["background"]?.asString
         (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, .standard, rightToLeft, [:])
         (self.size, initialSize) = (size, size)
@@ -178,16 +167,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func change(_ animation: Double, _ body: (LoomRuntime) -> Void) {
         if animation > 0 { runtime.animateNextFlush(animation) }
         body(runtime)
-    }
-
-    func setSecretText(_ text: String?, for name: String) {
-        guard !name.isEmpty, type.setSecret(text, for: name) else { return }
-        func relayout(_ e: Element) {
-            if e.kind == .text, e.style.secretText == name { e.invalidateLayout() }
-        }
-        relayout(runtime.root)
-        runtime.root.forEachDescendant(relayout)
-        loom_host_redraw()
     }
 
     func count(_ slot: String) -> Int { runtime.value(of: slot)?.asList?.count ?? 0 }
@@ -226,8 +205,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: installed, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft
-        made.matchedElements = painter.matches
-        made.updateMotion = painter.updates
         made.runtime.actionTimerClock = { kind, seconds, fire in clock.timer(kind, seconds, fire) }
         made.runtime.delegate = self
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
@@ -260,8 +237,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         frameNumber = number
         if size != self.size || !shown { resized?(size) }
         if size != self.size { painter.hostMenu?.finish(nil) }
-        var canvas = canvas
-        canvas.scale = scale
         self.size = size
         shown = true
         drawing = true
@@ -275,17 +250,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             self.nested[name] = child
             child.parent = self
             child.hostElement = element
-            let pose = self.window(element)
-            child.layoutOriginAtPaint = pose.apply(.zero)
-            let shown = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
-            let displaced = self.painter.displaced > 0, rest = displaced ? self.painter.look(element).inner(CGRect(origin: .zero, size: element.frame.size)) : rect
-            child.placement = displaced ? Affine.translation(Double(rest.minX), Double(rest.minY)).then(pose).then(self.placement) : shown
+            child.layoutOriginAtPaint = self.window(element).apply(.zero)
+            child.placement = Affine.translation(Double(rect.minX), Double(rect.minY)).then(canvas.t)
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
-                inner.t = shown
-                child.painter.displaced = displaced ? 1 : 0
-                child.frame(rest.size, scale: scale, time: time, on: inner, rootScreen: rootScreen, number: number)
-                child.painter.displaced = 0
+                inner.t = child.placement
+                child.frame(rect.size, scale: scale, time: time, on: inner, rootScreen: rootScreen, number: number)
             }
             return true
         } }
@@ -305,7 +275,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             laidOutGlass = backend
         }
         if parent == nil { GlassSetting.report() }
-        stepSlides(at: time)
         var root = session.layout(in: size)
         let scrolling = scrollActions.update(self, session: session, size: size, time: time)
         if followBar() { root = session.layout(in: size) }
@@ -332,7 +301,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             wantedFocus = nil
             if focusField(wanted.id, selectAll: wanted.selectAll) { root = session.layout(in: size) }
         }
-        if startSlides(at: time) { root = session.layout(in: size) }
         checkReorder()
         if let e = focused, !LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) { focused = nil }
         if let e = drag, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e),
@@ -343,7 +311,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.pressed = nil
             buttonPressCancelled = true
         }
-        if let e = painter.presses.target ?? painter.ripples.target, e.style.disabled || isBusy(e) { endPress() }
+        if let e = painter.presses.target, e.style.disabled || isBusy(e) { painter.presses.end(at: time) }
         if let selection = painter.selection {
             let e = selection.element
             if e?.parent == nil && e !== root || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
@@ -351,10 +319,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let field = painter.field {
             if field.element.map(Field.opens) == false || !fieldIsVisible(field.element) {
                 focus(nil)
-            } else {
-                let changed = field.sync()
-                reveal(field, always: changed)
-                if changed { onFieldSync?(field, false) }
+            } else if field.sync() {
+                reveal(field)
+                onFieldSync?(field, false)
             }
         }
         adjusted = nil
@@ -381,9 +348,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
-        let rowsChanged = hoveredRows != session.rowGeneration || landed
+        let rowsChanged = hoveredRows != session.rowGeneration
         hoveredRows = session.rowGeneration
-        landed = false
         if let child = hoveredChild, !nested.values.contains(where: { $0 === child }) {
             exitChild(at: nil)
             hoverAfterScroll(childPointer)
@@ -406,7 +372,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         let due = clock.next.map { max(0, $0 - time) }
-        if let next = [wake, due, swiping || scrolling || !slides.isEmpty ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
+        if let next = [wake, due, swiping || scrolling ? 1.0 / 60 : nil].compactMap({ $0 }).min() { loom_host_wake(next) }
     }
 
     var showsGuarded: Bool { painter.showsGuarded || nested.values.contains(where: \.showsGuarded) }
@@ -439,11 +405,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func hitChildren(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
-        for pin in painter.pins(in: e).reversed() {
-            let under = pin.content(p)
-            if let found = hit(pin.row, under, match) { return found }
-            if hit(pin.row, under, { painter.paints($0, at: $1, in: pin.row) }) != nil { return nil }
-        }
         var found: (element: Element, local: CGPoint)?
         painter.forEachShown(e, backwards: true) { child, look in
             found = hit(child, look, p, match)
@@ -480,8 +441,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     static func interactive(_ e: Element) -> Bool {
+        let s = e.style
         if Field.takes(e) { return Field.opens(e) }
-        return e.kind == .colorPicker || e.kind == .timePicker || e.isInteractive
+        if e.kind == .colorPicker || e.kind == .timePicker { return true }
+        if s.disabled && s.onTap == nil { return false }
+        switch e.kind {
+        case .toggle, .slider: return s.binding != nil || s.onTap != nil || s.onChange != nil
+        case .stepSlider, .segments, .button, .chart, .chartPreview, .chartLegend, .pieChart: return !s.disabled
+        default: return s.onTap != nil || s.onLongPress != nil
+        }
     }
 
     static func opensMenu(_ e: Element) -> Bool { e.style.onMenu != nil && !e.style.disabled }
@@ -603,7 +571,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             return [.bool(on), .double(Double(lastHoverPoint.x)), .double(Double(lastHoverPoint.y))]
         }
-        hoverLooks(at: p)
         if found?.element === hoverTarget {
             if let found, found.element.style.hoverPoint, let action = found.element.style.onHover { runtime.perform(action: action, on: found.element, arguments: arguments(true, found.element, found.local)) }
         } else {
@@ -614,7 +581,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         loom_host_redraw()
     }
 
-    func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }) -> Screen? {
+    private func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }) -> Screen? {
         guard !nested.isEmpty, !files.isEmpty || painter.bar.target(at: p, in: self) == nil else { return nil }
         return hit(p) { blocks($0) || ($0.kind == .media && self.nested[Painter.source($0)] != nil) }.flatMap { nested[Painter.source($0.element)] }
     }
@@ -681,7 +648,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if dy != 0, abs(dy) >= abs(dx) { swipes.close() }
         guard precise, Self.reportsLift, abs(dx) > abs(dy), painter.reorder?.isLifted != true, !scrollRouter.isLocked(at: now) else { return false }
         let held = swipes.open?.element.flatMap { e in swipePoint(e, p).map { CGRect(origin: .zero, size: e.frame.size).contains($0) && RowSwipes.claims(e, at: $0.x) } == true ? e : nil }
-        let strip = hit(p) { $0.kind == .hscroll && !$0.isPager && $0.contentSize.width > $0.frame.width + 1 || painter.scrollsTitles($0) }?.element
+        let strip = hit(p) { $0.kind == .hscroll && !$0.isPager && $0.contentSize.width > $0.frame.width + 1 }?.element
         let row = held ?? hit(runtime.root, p) { e, local in
             RowSwipes.claims(e, at: local.x) && (strip == nil || SwipeOption.fields(e).map(SwipeOption.drags) == false)
         }?.element
@@ -699,7 +666,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func lift() -> Bool {
-        endScrollGesture(.ended)
         guard painter.swipes.tracks else { return liftScroll() }
         painter.swipes.lift()
         scrollRouter.claim(at: clock.now)
@@ -713,7 +679,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
-        if scrollRoute.isResolved, scrollPoint != p { endScrollGesture(.ended) }
         if !held {
             cancelReorder()
             releaseBar()
@@ -746,7 +711,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if held { pressedPoint = p }
         if !held { cancelGlass() }
         if held, dragGlass(p) { return loom_host_redraw() }
-        if held, let e = painter.pressed, e.kind == .segments, let local = window(e).inverse?.apply(p) { painter.dragTitles(e, to: local) }
+        if held, dragToggle(to: p) { return hover(p) }
         if held, let e = drag {
             if e.kind == .chartPreview { slideChart(e, p) } else { slide(e, p) }
         }
@@ -755,7 +720,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 if let local = window(e).inverse?.apply(p) { point("drag", e, at: local, modifiers: modifiers, wasFocused: true) }
             } else {
                 if let word = pressedWord {
-                    let reached = field.word(at: character(e, field, under: p))
+                    let reached = field.edit.word(at: character(e, field, under: p))
                     field.edit.select(min(word.lowerBound, reached.lowerBound)..<max(word.upperBound, reached.upperBound), reversed: reached.lowerBound < word.lowerBound)
                 } else {
                     field.place(spot(e, field, p), extending: true)
@@ -778,10 +743,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pull(to: p, modifiers: modifiers)
             dragRow(to: p)
         }
-        if let e = painter.presses.target ?? painter.ripples.target {
-            let inside = held && hit(p, { $0 === e }) != nil
-            if held { painter.presses.track(inside: inside, at: clock.now) } else { painter.presses.end(at: clock.now) }
-            if !inside { painter.ripples.end(at: clock.now) }
+        if let e = painter.presses.target {
+            if held { painter.presses.track(inside: hit(p, { $0 === e }) != nil, at: clock.now) } else { painter.presses.end(at: clock.now) }
         }
         if !held {
             painter.pressed = nil
@@ -791,27 +754,61 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hover(p)
     }
 
-    var highlighted: Element? { painter.hoverColored }
+    private func liftToggle(at p: CGPoint) {
+        guard let t = hit(p, { $0.kind == .toggle && !$0.style.disabled })?.element else { return }
+        painter.toggleDrag = ToggleDrag(element: t, motion: LoomSwitchDrag(isOn: currentValue(t.style) != 0, at: p))
+        liftLens(t, true)
+        gesture = nil
+        cancelReorder()
+    }
 
-    private func hoverLooks(at p: CGPoint?) {
-        var colored: Element?, content: Element?
-        if let p, painter.hoverColors || painter.stateContent {
-            _ = hit(runtime.root, p) { e, _ in
-                guard !e.style.disabled else { return false }
-                if colored == nil, painter.hoverColors, e.style.hoverColor != nil { colored = e }
-                if content == nil, painter.stateContent, Painter.changesContent(e) { content = e }
-                return (colored != nil || !painter.hoverColors) && (content != nil || !painter.stateContent)
-            }
-        }
-        painter.hoverColored = colored.flatMap { isBusy($0) ? nil : $0 }
-        painter.hoverContent = content.flatMap { isBusy($0) ? nil : $0 }
+    private func dragToggle(to p: CGPoint) -> Bool {
+        guard var drag = painter.toggleDrag, let t = drag.element else { return false }
+        pressedPoint = p
+        drag.motion.move(to: p, mirrored: t.style.flipsForRightToLeft, unit: ToggleDrag.unit(t.frame.size))
+        painter.toggleDrag = drag
+        if drag.motion.isDragged { cancelLongPress() }
+        return true
+    }
+
+    private func dropToggle(at p: CGPoint, _ modifiers: UInt32) -> Bool {
+        guard let drag = painter.toggleDrag else { return false }
+        endToggle()
+        guard drag.motion.isDragged else { return false }
+        let pressed = painter.pressed
+        painter.pressed = nil
+        guard let e = pressed, let t = drag.element, painter.below(e, t), fieldIsVisible(t), !isBusy(t), !buttonPressCancelled, !e.style.tapOnPress,
+              e.kind != .button || !e.style.disabled, drag.motion.isOn != (currentValue(t.style) != 0), let local = window(e).inverse?.apply(p) else { return true }
+        activate(e, local, p, modifiers)
+        return true
+    }
+
+    func endToggle() {
+        guard let drag = painter.toggleDrag else { return }
+        painter.toggleDrag = nil
+        guard let t = drag.element else { return }
+        let travel = LoomSwitchDrag.travel * ToggleDrag.unit(t.frame.size)
+        if drag.motion.isDragged, travel > 0 { painter.lenses[ObjectIdentifier(t)]?.nudge(by: Double(drag.motion.offset / travel)) }
+        liftLens(t, false)
+        loom_host_redraw()
+    }
+
+    @discardableResult
+    private func cancelToggle() -> Bool {
+        guard painter.toggleDrag != nil else { return nested.values.contains { $0.cancelToggle() } }
+        endToggle()
+        painter.pressed = nil
+        cancelLongPress()
+        painter.presses.end(at: clock.now)
+        release(at: pressedPoint)
+        return true
     }
 
     var reorder: Reorder? { painter.reorder }
 
     private func pressRow(at p: CGPoint) {
         guard let (loop, row) = hit(p, { _ in true })?.element.reorderableRow else { return }
-        if let control = hit(p, Self.interactive)?.element, Field.takes(control) || [.toggle, .slider, .stepSlider, .segments, .colorPicker].contains(control.kind) { return }
+        if let control = hit(p, Self.interactive)?.element, Field.takes(control) || [.toggle, .slider, .stepSlider, .colorPicker].contains(control.kind) { return }
         guard let reorder = Reorder(loop, row, session: session, at: p) else { return }
         painter.reorder = reorder
         guard reorder.hold else { return }
@@ -831,7 +828,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelGlass()
         gesture = nil
         painter.pressed = nil
-        endPress()
+        painter.presses.end(at: clock.now)
         release(at: reorder.pointer)
         loom_host_redraw()
         return true
@@ -928,7 +925,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.reorder = nil
         }
         painter.pressed = nil
-        endPress()
+        painter.presses.end(at: clock.now)
         painter.followsPointer = true
         runtime.perform(action: action, on: e, arguments: values)
     }
@@ -981,11 +978,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func exit(at point: CGPoint? = nil) {
         exitChild(at: point)
-        endScrollGesture(.cancelled)
         scrollRouter.reset()
         painter.presses.track(inside: false, at: clock.now)
         painter.leftPress = painter.pressed
-        painter.ripples.end(at: clock.now)
         painter.swipes.lift(cancelled: true)
         hover(nil, leavingAt: point)
     }
@@ -994,7 +989,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelLongPress()
         cancelGlass()
         painter.pressed = nil
-        endPress()
+        painter.presses.end(at: clock.now)
         endGlide()
         releaseBar()
         release(at: pressedPoint)
@@ -1010,20 +1005,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         child?.settlePress()
     }
 
-    var ripples: Ripples { painter.ripples }
-
-    private func endPress() {
-        painter.presses.end(at: clock.now)
-        painter.ripples.end(at: clock.now)
-    }
-
     private func cancelLongPress() {
         longPress?()
         longPress = nil
     }
 
     func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
-        if let input = DocumentWindowInput(button: button, modifiers: modifiers) { announce(input, at: p) }
         if button == 0 { pressedLink = nil }
         tooltips.dismiss()
         if let menu = painter.hostMenu {
@@ -1041,7 +1028,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return loom_host_redraw()
         }
         guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
-        if button != 0, painter.reorder?.isHeld == true || painter.bar.isPressed { return }
+        if button != 0, painter.reorder?.isHeld == true || painter.bar.isPressed || painter.toggleDrag != nil { return }
         finishReorder()
         cancelGlass()
         pressedAt = p
@@ -1075,7 +1062,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         buttonPressCancelled = false
         selectingText = false
         (painter.pressed, painter.leftPress) = (nil, nil)
-        endPress()
+        painter.presses.end(at: clock.now)
         release(at: pressedPoint)
         pressedPoint = p
         pressStart = p
@@ -1121,7 +1108,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #else
         painter.pressed = selectingText && painter.selection?.element !== e ? nil : e
         #endif
-        liftToggle(e, p)
+        if painter.pressed != nil { liftToggle(at: p) }
         if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle, .chartPreview].contains(e.kind) { gesture = nil }
         clearing = clears(e, at: local)
         if clearing { return }
@@ -1138,7 +1125,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             focus(e, notify: false)
             if let field = painter.field, field.element === e {
                 settle(field)
-                pressedWord = clicks == 2 ? field.word(at: character(e, field, under: p)) : nil
+                pressedWord = clicks == 2 ? field.edit.word(at: character(e, field, under: p)) : nil
                 selecting = clicks < 3 && e.kind != .codeField
                 if e.kind == .codeField {
                     field.place(spot(e, field, p))
@@ -1190,11 +1177,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             return
         }
-        if e.kind == .segments, !e.style.disabled { painter.holdTitles(e, at: local) }
-        if !selectingText, pressedLink == nil {
-            painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion)
-            painter.ripples.begin(e, at: local, time: clock.now)
-        }
+        if !selectingText, pressedLink == nil { painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion) }
         if let action = e.style.onLongPress, !e.style.disabled, pressedLink == nil {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e, !e.style.disabled else { return }
@@ -1217,8 +1200,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return hover(p)
         }
         painter.bar.isFrozen = false
-        if button == 0, painter.presses.target != nil || painter.ripples.target != nil {
-            endPress()
+        if button == 0, painter.presses.target != nil {
+            painter.presses.end(at: clock.now)
             loom_host_redraw()
         }
         if let menu = painter.hostMenu {
@@ -1242,7 +1225,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         cancelLongPress()
         if button == 0 { release(at: p) }
-        if button == 0, releaseGlass(p) { return loom_host_redraw() }
+        if button == 0, releaseGlass(p) || dropToggle(at: p, modifiers) { return loom_host_redraw() }
         if let e = drag, e.kind == .colorPicker {
             drag = nil
             return change(e, .string(ColorPicker.of(e).hex))
@@ -1278,11 +1261,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             runtime.perform(action: action, on: double, arguments: [.double(Double(doubleLocal.x)), .double(Double(doubleLocal.y))], directInput: true)
         }
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider, e.kind != .chartPreview else { return }
-        if e.kind == .segments {
-            let picked = painter.releaseTitles(e, at: window(e).inverse?.apply(p))
-            guard fieldIsVisible(e), !e.style.disabled, !e.style.tapOnPress, !isBusy(e), let picked else { return }
-            return pick(e, picked)
-        }
         if e.kind == .chart, hypot(p.x - pressStart.x, p.y - pressStart.y) >= 4 { return }
         guard !e.style.tapOnPress, let (now, local) = hit(p, { $0 === e }), now === e else { return }
         activate(e, local, p, modifiers)
@@ -1368,16 +1346,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return runtime.slots[Int(slot)].asDouble ?? 0
     }
 
-    private func pick(_ e: Element, _ index: Int) {
-        if Double(index) != currentValue(e.style).rounded(.towardZero) { change(e, .int(index)) }
-        if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
-    }
-
     func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32) {
         menuPoint = p
         let s = e.style
         if e.kind == .segments {
-            if let index = painter.segment(of: e, at: local) { pick(e, index) }
+            guard !s.disabled, let i = painter.segmentFrames(of: e).firstIndex(where: { e.rightToLeft ? local.x >= $0.minX : local.x < $0.maxX }) else { return }
+            if Double(i) != currentValue(s).rounded(.towardZero) { change(e, .int(i)) }
+            if let action = s.onTap { runtime.perform(action: action, on: e, arguments: [.int(i)], directInput: true) }
             return
         }
         if e.kind == .chartLegend, !s.disabled {
@@ -1385,7 +1360,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if e.kind == .chart, !s.disabled, zoomChart(e, local) { return }
-        if e.kind == .pieChart, !s.disabled {
+        if e.kind == .pieChart {
             if let id = PieChart.of(e).click(at: local), let action = s.onChange { runtime.perform(action: action, on: e, arguments: [.string(id)], directInput: true) }
             return loom_host_redraw()
         }
@@ -1408,34 +1383,34 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func chip(_ e: Element, _ p: CGPoint) -> Int? {
-        ChartLegendLayout.hit(at: p, frames: ChartLegend.of(e).frames(type, width: e.frame.width))
+        ChartLegendLayout.hit(at: p, frames: type.chips(ChartState.of(e).data.series.map(\.name), width: e.frame.width).frames)
     }
 
     private func toggleSeries(_ e: Element, _ index: Int, alone: Bool) {
-        let legend = ChartLegend.of(e)
-        guard let ids = legend.state.change(index, solo: alone, display: legend) else { return }
-        if e.style.chartVisibleBinding == nil {
-            let near = ChartState.neighbours(e)
-            for other in [near.chart, near.preview] { other.map(ChartState.of)?.select(ids) }
+        guard let ids = ChartState.of(e).toggled(index, alone: alone) else { return }
+        ChartState.of(e).select(ids)
+        for kind in [NodeKind.chart, .chartPreview] where e.style.chartVisibleBinding == nil {
+            if let other = ChartState.neighbour(e, kind) { ChartState.of(other).select(ids) }
         }
         runtime.writeChartVisible(e, ids)
+        loom_host_redraw()
     }
 
     private func slideChart(_ e: Element, _ p: CGPoint) {
         guard !e.style.disabled, let local = window(e).inverse?.apply(p), let range = ChartState.of(e).drag(to: local, in: e.frame.size) else { return }
-        choose(range, in: e, dragging: true)
+        choose(range, in: e)
     }
 
-    private func choose(_ range: ClosedRange<Double>, in e: Element, dragging: Bool = false) {
-        let state = ChartState.of(e), chart = ChartState.neighbours(e).chart
+    private func choose(_ range: ClosedRange<Double>, in e: Element) {
+        let state = ChartState.of(e), chart = ChartState.neighbour(e, .chart)
         state.select(range)
-        if let chart, state.zoom != nil || chart.style.chartRangeBinding == e.style.chartRangeBinding { ChartState.of(chart).select(range, dragging: dragging) }
+        if let chart, state.zoom != nil || chart.style.chartRangeBinding == e.style.chartRangeBinding { ChartState.of(chart).select(range) }
         if state.zoom == nil { runtime.writeChartRange(e, range) }
         loom_host_redraw()
     }
 
     private func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
-        let state = ChartState.of(e), options = state.options, preview = ChartState.neighbours(e).preview.map(ChartState.of)
+        let state = ChartState.of(e), options = state.options, preview = ChartState.neighbour(e, .chartPreview).map(ChartState.of)
         guard !options.loading, options.error.isEmpty, !state.data.isEmpty else { return false }
         var click = ChartClick.onZoomOutButton(at: p, button: state.zoomOut, options: options, showsPie: state.zoom != nil)
         if click == .none {
@@ -1652,7 +1627,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return type.content(e).marks.contains { $0.link != nil } && Self.chain(e).contains { $0.style.onLink != nil }
     }
 
-    private func offersCopy(_ e: Element) -> Bool { e.kind == .text && e.style.secretText.isEmpty && (e.style.selectable || copiesAnywhere(e)) }
+    private func offersCopy(_ e: Element) -> Bool { e.kind == .text && (e.style.selectable || copiesAnywhere(e)) }
 
     private func openCopyMenu(_ e: Element, _ local: CGPoint, _ p: CGPoint) -> Bool {
         let placed = type.placed(e), marks = type.marks(e, at: local, slop: 1)
@@ -1718,7 +1693,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     @discardableResult
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
-        announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p)
         tooltips.dismiss()
         endGlide()
         if let menu = painter.hostMenu {
@@ -1737,7 +1711,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if input == nil, Field.takes(e) { input = e }
             return container != nil && input != nil
         }
-        let needsTop = runtime.hasSwallowsScroll || runtime.hasBlocksPaging
+        let needsTop = runtime.hasSwallowsScroll
         _ = hit(runtime.root, p) { e, local in
             if needsTop, topHit == nil { topHit = (e, local) }
             if actionHit == nil, e.style.onScroll != nil && !e.style.disabled { actionHit = (e, local) }
@@ -1746,7 +1720,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let handler = actionHit.flatMap { isBusy($0.element) ? nil : $0 }
         let top = topHit.flatMap { isBusy($0.element) ? nil : $0.element }
-        let swallower = top.flatMap { LoomWheelGuard.guards($0, by: { $0.style.swallowsScroll }) ? $0 : nil }
+        let swallower = top.flatMap { Self.chain($0).contains { $0.style.swallowsScroll } ? $0 : nil }
         let under = child(p)
         let pointerChanged = hoveredChild !== under || (under == nil ? pointer != p : childPointer != p)
         if let child = under { enterChild(child, at: p) }
@@ -1759,8 +1733,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if pointerChanged { hoverAfterScroll(p) }
             return true
         }
-        let receiver = handler.flatMap { yieldsToScroll($0.element, at: p) ? nil : $0.element }
-        if let e = scrollView(receiver, at: p, dx: dx, dy: dy, precise: precise) {
+        if let (e, local) = handler, let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
+            let wheelLineHeight = 40.0
+            performScroll(action, on: e, at: local, dx: precise ? dx : dx / wheelLineHeight, dy: precise ? dy : dy / wheelLineHeight, precise: precise)
             glideOwner = GlideOwner(e, .action)
             hoverAfterScroll(p)
             return true
@@ -1775,14 +1750,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
-        let turnsPages = !LoomWheelGuard.holdsPages(under: top)
         var node = container
         while let e = node {
             if e.kind == .scroll {
                 let id = String(describing: ObjectIdentifier(e))
                 targets.append(ScrollTarget(id: id, axis: .vertical, offset: Double(e.scrollOffset.y), maxOffset: Double(max(0, e.maxScrollOffset))))
                 elements[id] = e
-            } else if e.kind == .hscroll, !e.isPager || (turnsPages || pageSwipes[ObjectIdentifier(e)] != nil) && !e.style.disabled {
+            } else if e.kind == .hscroll, !(e.isPager && e.style.disabled) {
                 let id = String(describing: ObjectIdentifier(e))
                 var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
                 target.mapsVerticalWheel = !e.isPager && !e.style.stripWheel
@@ -1790,14 +1764,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 elements[id] = e
             }
             node = e.parent
-        }
-        let continues = elements.contains { id, e in pageSwipes[ObjectIdentifier(e)] != nil || scrollRouter.ownerID == id && scrollRouter.isLocked(at: clock.now) }
-        let titles = !continues && (abs(dx) > abs(dy) || precise) ? hit(p, painter.scrollsTitles)?.element : nil
-        if let titles {
-            let id = String(describing: ObjectIdentifier(titles)), limit = Double(painter.segmentsLayout(titles).limit), offset = Double(painter.strip(titles).offset)
-            targets.removeAll { $0.axis == .horizontal }
-            targets.insert(ScrollTarget(id: id, axis: .horizontal, offset: titles.rightToLeft ? limit - offset : offset, maxOffset: limit), at: 0)
-            elements[id] = titles
         }
         let firstField = input.flatMap { !isBusy($0) ? $0 : nil }
         let editor = painter.field.flatMap { field in
@@ -1816,12 +1782,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 continue
             }
             guard let e = elements[step.targetID] else { continue }
-            if e === titles {
-                let offset = CGFloat(step.newOffset)
-                painter.scrollTitles(e, to: e.rightToLeft ? painter.segmentsLayout(e).limit - offset : offset)
-                continue
-            }
-            scrollLive(step, on: e, precise: precise)
+            apply(step, to: e)
         }
         let moved = result.steps.last?.targetID ?? scrollRouter.ownerID
         glideOwner = GlideOwner(of: moved, in: elements, field: editor?.id == moved ? editor?.field : nil)
@@ -1841,8 +1802,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func apply(_ step: ScrollStep, to e: Element, fromAction: Bool = false) {
         if !fromAction { scrollActions.cancel(e) }
-        slides[ObjectIdentifier(e)] = nil
-        _ = e.takeRevealAnimation()
         if step.axis == .vertical {
             e.scrollOffset.y = CGFloat(step.newOffset)
             e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
@@ -1948,12 +1907,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func window(_ e: Element) -> Affine {
-        var pose = painter.pose(e), child = e
-        while let x = child.parent {
-            pose = pose.pinned(child, in: x)
+        var pose = painter.pose(e), parent = e.parent
+        while let x = parent {
             if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
             if !x.kind.isTransparent { pose = pose.then(painter.pose(x)) }
-            child = x
+            parent = x.parent
         }
         return pose
     }
@@ -2382,11 +2340,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         focus(nil)
     }
 
-    private func reveal(_ field: Field, always: Bool = true) {
+    private func reveal(_ field: Field) {
         guard let e = field.element, e.kind != .codeField else { return }
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
-        guard always || layout.sizes != field.revealed else { return }
-        field.revealed = layout.sizes
         if Field.multiline(e) {
             let caret = layout.caret(field.edit.caret), kept = min(field.scroll, layout.overflow)
             let above = Double(caret.minY) - Field.margin, below = Double(caret.maxY - layout.area.height) + Field.margin
@@ -2394,7 +2350,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         let width = Double(layout.area.width), x = Double(layout.caret(field.edit.caret).minX) - layout.left
-        field.shift = max(0, min(max(0, layout.textWidth + 2 - width), x < field.shift ? x : max(field.shift, x + 2 - width)))
+        field.shift = max(0, min(max(0, Double(layout.block.size.width) + 2 - width), x < field.shift ? x : max(field.shift, x + 2 - width)))
     }
 
     private func publish() {
@@ -2681,7 +2637,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             key(name, modifiers: modifiers)
             return true
         }
-        if name == "escape", cancelReorder() { return true }
+        if name == "escape", cancelToggle() || cancelReorder() { return true }
         if name == "escape", painter.menu == nil, closeSwipes() { return true }
         if operate(name) { return true }
         if let child = keyboardChild, child.takes(name, modifiers: modifiers) { return true }
@@ -2698,7 +2654,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             menu.press(Self.documented[name])
             return loom_host_redraw()
         }
-        if name == "escape", cancelReorder() { return }
+        if name == "escape", cancelToggle() || cancelReorder() { return }
         let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)
         loom_host_redraw()
         if let action = painter.menu?.press(Self.documented[name]) {
@@ -2734,8 +2690,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.kind == .codeField, moveInCode(name, field, e) { return }
         let edit = field.edit, selection = edit.selection
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
-        func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? field.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
-        func right() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? field.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
+        func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? edit.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
+        func right() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? edit.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
         func move(_ offset: Int) { edited(field) { $0.place(offset, extending: extending) } }
         func move(to spot: FieldSpot) {
             field.place(spot, extending: extending)
@@ -2850,7 +2806,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             activate(e, window(e).inverse?.apply(middle) ?? .zero, middle, 0)
         case .menu:
             guard let menu = s.onMenu,
-                  let area = e.kind == .segments ? segmentFrames(of: e).dropFirst(Int(node.part)).first : CGRect(origin: .zero, size: e.frame.size) else { return }
+                  let area = e.kind == .segments ? Painter.segmentFrames(e, type).dropFirst(Int(node.part)).first : CGRect(origin: .zero, size: e.frame.size) else { return }
             let local = CGPoint(x: area.midX, y: area.midY)
             showMenu(e, menu, local, window(e).apply(local))
         case .increment, .decrement:
@@ -2931,9 +2887,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }
-            guard scroll.kind.isScroll, pages || !scroll.isPager else { continue }
-            land(scroll)
-            guard let back = window(scroll).inverse else { continue }
+            guard scroll.kind.isScroll, pages || !scroll.isPager, let back = window(scroll).inverse else { continue }
             let frame = window(e).then(back).bounds(part ?? CGRect(origin: .zero, size: e.frame.size)), size = scroll.frame.size
             let top = max(0, scroll.contentInsetTop), bottom = size.height - max(0, scroll.contentInsetBottom)
             let room = top < bottom ? (top: top, bottom: bottom) : (top: 0, bottom: size.height)

@@ -3615,17 +3615,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func dragToggle(to p: CGPoint) -> Bool {
         guard var d = toggleDrag, let l = liftedToggle else { return false }
-        let dx = (p.x - d.start.x) * (d.element?.style.flipsForRightToLeft == true ? -1 : 1)
-        d.dragged = d.dragged || hypot(dx, p.y - d.start.y) >= 3
+        var motion = LoomSwitchDrag(isOn: d.initial, at: d.start, isDragged: d.dragged)
+        motion.move(to: p, mirrored: d.element?.style.flipsForRightToLeft == true, unit: l.unit)
+        d.dragged = motion.isDragged
         toggleDrag = d
         guard d.dragged else { return true }
-        let travel = max(l.travel, 0.001)
-        let position = (d.initial ? 1 : 0) + dx / travel
-        let snapped = position == 0.5 ? d.initial : position > 0.5
-        let displacement = (position - (snapped ? 1 : 0)) * travel
-        let limit = 3 * l.unit
-        l.setDragOffset(limit > 0 ? displacement / (abs(displacement) + limit) * limit : 0)
-        if snapped != l.isOn { l.move(to: snapped, animated: true) }
+        l.setDragOffset(motion.offset)
+        if motion.isOn != l.isOn { l.move(to: motion.isOn, animated: true) }
         return true
     }
 
