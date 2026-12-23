@@ -12,7 +12,9 @@ LoomDesktop runs Loom screens in a GPUI window on macOS, Linux and Windows. Loom
 
 Without arguments it opens a list of screens. Escape returns to the list unless the screen takes the key. `--help` prints every option.
 
-Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig and libxkbcommon.
+Video needs `ffmpeg` with libvpx beside the program or on PATH. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
+
+On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device, with the built-in sounds only. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
 ## Liquid Glass
 
@@ -28,7 +30,7 @@ Not drawn: `contentLensing` (the children are drawn as they are), and the rounde
 python3 sync-fixtures.py <telegram checkout>
 ```
 
-This fills `assets`. To see the Telegram screens in a downloaded package, copy `assets` next to the program.
+This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude, a `TextField` without a background has no plate, like in Telegram (`nativeControls`). To see the Telegram screens in a downloaded package, copy `assets` next to the program.
 
 ## Build
 
@@ -183,6 +185,10 @@ A click and the Enter or Space key activate the icon, the middle button is the s
 
 `Platform.current.workspace` opens links and files with the program Windows has for them, shows files in Explorer and names the default browser. Links open only for `http`, `https`, `mailto` and `tel`. If no app is set for a link, Windows asks for one. A file that Windows can't open or that lies on a network share returns false. After a second without an answer from Windows the call returns true. `recycle` only moves files to the Recycle Bin. A file that is too big for it or lies on a network drive stays where it is and the call reports an error, while the other files of the same call still move. `willSleep` and `didWake` come from the power events of Windows. `willSleep` may arrive only after the computer is back on, but always before `didWake`. Locking the session and turning the display off are not reported.
 
+## Windows location, camera and microphone
+
+`Platform.current.location` finds one place through `Geolocator`. A request asks Windows for access first, and cancelling it stops the search. An altitude, heading or speed that Windows doesn't know is left out. `Platform.current.capturePermissions` reads and asks for access to the camera and the microphone through `AppCapability`. When this Windows can't answer, the access counts as granted, as `WindowsCapturePermissions` decides. LoomDesktop doesn't open the camera itself.
+
 ## Linux file panels and notifications
 
 With the same PlatformServices package, LoomDesktop on Linux installs file panels backed by the FileChooser portal. The Rust host owns the D-Bus connection and checks every reply: the sender must own the portal's name, and a selection holds at most 4,096 `file://` URIs of up to 32 KiB each. Swift receives only the result. Without a session bus the installed panels stay in place.
@@ -200,6 +206,10 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 ## Linux location
 
 `Platform.current.location` uses the Location portal over the connection of the file panels. A request opens a session, waits for permission, takes the first place and closes the session. The host drops a place whose latitude, longitude or accuracy is missing, not finite or out of range. An altitude, speed, heading or time that is unknown or broken is left out. The permission dialog has no parent window yet.
+
+## Linux camera
+
+`Platform.current.capturePermissions` asks for the camera through the Camera portal over the same connection. Until the portal answers, the status is undetermined. Desktop apps on Linux need no permission for the microphone. The host only asks for access and doesn't open the camera.
 
 ## Linux tray icon
 

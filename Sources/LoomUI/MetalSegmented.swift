@@ -1,7 +1,5 @@
 import AppKit
-import IOSurface
 import LoomCore
-import Metal
 
 enum LoomGlassSegmentedText {
     static let font = NSFont.systemFont(ofSize: CGFloat(MetalGlassSegmentedLayout.fontSize))
@@ -29,10 +27,6 @@ struct LoomGlassVibrant {
     var offscreen8 = false
     var glow = false
     var direct = false
-
-    static func cloneNeedsOffscreen(_ box: CGRect, lens: CGRect, radius: Double) -> Bool {
-        MetalGlassVibrant.cloneNeedsOffscreen(box, lens: lens, radius: radius)
-    }
 
     static func offset(_ o: Double) -> [Double] { MetalGlassVibrant.offset(o) }
 
@@ -192,37 +186,6 @@ final class LoomGlassLabelRaster {
     }
 }
 
-struct LoomGlassSegmentedFrame {
-    var layout: MetalGlassSegmentedLayout
-    var state: MetalGlassSegmentedLens.State
-    var dark: Bool
-    var key: Bool
-    var origin: CGPoint
-
-    var core: GlassProgramSegmented { GlassProgramSegmented(layout: layout, state: state, dark: dark, key: key, origin: origin) }
-    var pillOffset: Double { core.pillOffset }
-    var labelOffset: Double { core.labelOffset }
-}
-
-enum LoomGlassSegmentedScenes {
-    private static var cache: [String: MetalGlassScene] = [:]
-
-    static func scene(_ name: String) -> MetalGlassScene? {
-        if let s = cache[name] { return s }
-        let s = MetalGlassControlScenes.scene(name)
-        cache[name] = s
-        return s
-    }
-
-    static func platter(_ size: MetalGlassSegmentSize, dark: Bool, key: Bool) -> MetalGlassScene? {
-        scene("\(size.rawValue)_\(dark ? "dark" : "light")_\(key ? "key" : "nonkey")")
-    }
-
-    static func lens(frame: CGRect, canvas: [Double], scale: Double) -> MetalGlassScene? {
-        MetalGlassControlScenes.lens(frame: frame, canvas: canvas, scale: scale)
-    }
-}
-
 @available(macOS 10.14, *)
 final class LoomGlassSegmentedRenderer {
     static let shared = LoomGlassSegmentedRenderer()
@@ -318,7 +281,7 @@ final class LoomGlassSegmentedRenderer {
             let k = st.labelScale, c = pt(l.cloneAnchor(i)), tb = rect(l.labelTextBox(i))
             let box = CGRect(x: c.x + k * (tb.minX - c.x), y: c.y + k * (tb.minY - c.y), width: tb.width * k, height: tb.height * k)
             var v = LoomGlassVibrant(matrix: labelM, mask: m, clip: (lens, lensR))
-            v.offscreen8 = st.clonesGrouped || LoomGlassVibrant.cloneNeedsOffscreen(box, lens: lens, radius: lensR)
+            v.offscreen8 = st.clonesGrouped || MetalGlassVibrant.cloneNeedsOffscreen(box, lens: lens, radius: lensR)
             if !pipelines.vibrant(cb, out, v, canvas: canvas, scale: s, gamma: gamma) { return false }
         }
         if st.p > 0, let ls = LoomGlassSegmentedScenes.lens(frame: lensK,
@@ -368,9 +331,7 @@ final class LoomGlassSegmentedControl {
     var redraw: (() -> Void)?
     var onPick: ((Int) -> Void)?
     private var link: LoomFrameLink?
-    private var surfaces: [IOSurface] = []
-    private var surfaceSpace = ""
-    private var next = 0
+    private var targets = LoomMetalGlassTargets()
     private var inFlight = 0
     private var signature: Int?
     var dirty = true
@@ -432,7 +393,7 @@ final class LoomGlassSegmentedControl {
         link = nil
         output.removeFromSuperlayer()
         output.contents = nil
-        surfaces = []
+        targets.clear()
         host = nil
     }
 
@@ -572,12 +533,7 @@ final class LoomGlassSegmentedControl {
               let backdrop = pipelines.capture(copy, origin: plan.canvas.origin, width: plan.width, height: plan.height, scale: scale,
                                                background: background, space: space.cgSpace, owner: self) else { return false }
         lastCopiedLayers = limit.copied
-        if surfaces.count < 3 || surfaces[0].width != plan.width || surfaces[0].height != plan.height || surfaceSpace != space.name {
-            surfaces = (0..<3).compactMap { _ in LoomShaders.shared.makeStillTarget(width: plan.width, height: plan.height, space: space.cgSpace.copyPropertyList())?.0 }
-            surfaceSpace = space.name
-        }
-        guard surfaces.count == 3,
-              let target = pipelines.device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(plan.width, plan.height), iosurface: surfaces[next], plane: 0) else { return false }
+        guard let target = targets.texture(for: plan, on: pipelines.device, space: space, resetOnResize: false) else { return false }
         let renderer = LoomGlassSegmentedRenderer.shared
         let content: (MTLCommandBuffer, MTLTexture) -> Bool = { cb, out in
             pipelines.drawsGPUI(plan, over: out, commandBuffer: cb) { renderer.program($0, frame: f, plan: plan) }
@@ -590,8 +546,7 @@ final class LoomGlassSegmentedControl {
             let image = LoomShaders.readBack(composite)
             output.contents = space.name == LoomMetalGlassSpace.sRGB.name ? image : image?.copy(colorSpace: space.cgSpace)
         } else {
-            let surface = surfaces[next]
-            next = (next + 1) % 3
+            let rendered = targets.advance()
             inFlight += 1
             let placed = { [weak self] in
                 guard let self else { return }
@@ -604,7 +559,7 @@ final class LoomGlassSegmentedControl {
                 guard ok, self.host != nil else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                self.output.contents = surface
+                rendered.present(on: self.output)
                 placed()
                 CATransaction.commit()
             }) != nil else {

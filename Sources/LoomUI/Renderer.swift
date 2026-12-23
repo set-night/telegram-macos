@@ -559,6 +559,11 @@ final class Renderer {
         }
     }
 
+    static func prepareContentLayer(_ content: CALayer) {
+        content.anchorPoint = .zero
+        content.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
+    }
+
     init(theme: LoomTheme, root: CALayer) {
         self.theme = theme
         self.root = root
@@ -1801,6 +1806,7 @@ final class Renderer {
         prefetchWanted = false
         TextRasterizer.shared.asyncEnabled = asyncText
         defer { TextRasterizer.shared.asyncEnabled = false }
+        LoomLayerTransaction.joinRunLoopCommit()
         CATransaction.begin()
         if let rootFrame, root.frame != rootFrame {
             CATransaction.setDisableActions(true)
@@ -1919,6 +1925,7 @@ final class Renderer {
         animation = 0
         animatesEverything = false
         if outer {
+            LoomLayerTransaction.joinRunLoopCommit()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
         }
@@ -2649,7 +2656,11 @@ final class Renderer {
         e.walkStatic = false
         let layoutFrame = e.frame.offsetBy(dx: offset.x, dy: offset.y)
         let preservesFractionalFrame = (fractionalFrames && e.style.fractionalFrame) || (!fractionalLayerFrameIDs.isEmpty && fractionalLayerFrameIDs.contains(e.style.id))
-        let frame = preservesFractionalFrame && LoomRuntimeLimits.isSane(layoutFrame) ? layoutFrame : snap(layoutFrame)
+        var frame = preservesFractionalFrame && LoomRuntimeLimits.isSane(layoutFrame) ? layoutFrame : snap(layoutFrame)
+        if !preservesFractionalFrame, layoutFrame.origin == .zero, e.style.maxWidth == .infinity, e.style.maxHeight == .infinity,
+           let tile = (host as? LoomLayer)?.owner, tile.frame.size == layoutFrame.size, tile.isLazyGridCell {
+            frame.size = host.bounds.size
+        }
         var childRevisit = revisit
         var still = false
         var shift = rowLevel ? pendingShift : 0
@@ -2758,25 +2769,26 @@ final class Renderer {
                 CATransaction.setAnimationDuration(animate ? s.animation : recolor?.duration ?? 0)
             }
             l.declaresMove = animate
-            let insetsLayer = e.kind == .divider || e.kind == .image || e.kind == .spinner || e.kind == .svg || e.kind == .media || e.kind == .segments
+            let insetsLayer = e.insetsLayer
             var box = insetsLayer ? frame.inset(by: s.padding) : frame
             if insetsLayer && !preservesFractionalFrame { box = snap(box) }
             if e.kind == .divider {
-                box = grid.divider(box, slot: e.frame.inset(by: s.padding).size, vertical: e.layoutParentKind == .hstack)
+                box = grid.divider(box, slot: e.frame.inset(by: s.padding).size, vertical: e.isInRow)
             }
             if keepsFlip { box.origin = .zero }
             if e.kind == .text, s.pushesContent, (e.textLayout as? TextBox)?.string.length ?? 0 == 0 { box.size.height = 0 }
             let oldSize = l.bounds.size
             let sizeChanged = oldSize != box.size
             let grouped = zoomGroup != nil
-            let zoomCandidate = sizeChanged && zoomPreEligible(e, layer: l, animated: l.animating, created: created, still: still)
-            let oldVisualRoot = (grouped || zoomCandidate) ? visualFrameInRoot(l) : nil
+            let zoomCandidate = sizeChanged && zoomPreEligible(e, layer: l, animated: l.animating, created: created)
+            let oldVisualRoot = grouped || (zoomCandidate && !still) ? visualFrameInRoot(l) : nil
             let zooming = zoomCandidate && oldVisualRoot.map { zoomEligible(l, oldVisual: $0, newSize: box.size) } == true
+            let settleGeometry = grouped || zooming || (zoomCandidate && still)
             let recordsGlassMotion = l.curve != nil && !rowMotion && blendingGlassGroupCount > 0
             let previousGlassMotionRecording = recordsGlassMotion ? Renderer.glassMotionRecording : nil
             if recordsGlassMotion { Renderer.glassMotionRecording = (ObjectIdentifier(l), glassPlacementClock) }
             if sizeChanged {
-                if zooming || grouped {
+                if settleGeometry {
                     withoutLayerActions { l.bounds = CGRect(origin: .zero, size: box.size) }
                 } else {
                     l.bounds = CGRect(origin: .zero, size: box.size)
@@ -2811,7 +2823,7 @@ final class Renderer {
                 counters.moved &+= 1
                 noteHostGeometry(e, l, fresh: created && !promoted)
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
-                if zooming || grouped {
+                if settleGeometry {
                     withoutLayerActions { l.position = center }
                 } else {
                     l.position = center
@@ -4206,3 +4218,10 @@ extension Renderer {
     }
 }
 
+extension Renderer: LoomPausedLayerStore {
+    func holdsPaused(_ layer: LoomPausableLayer) -> Bool { (layer as? CALayer).map(pausedLayers.contains) ?? false }
+
+    func notePaused(_ layer: LoomPausableLayer) {
+        if let layer = layer as? CALayer { pausedLayers.add(layer) }
+    }
+}

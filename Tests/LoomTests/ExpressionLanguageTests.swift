@@ -571,6 +571,19 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(texts(rt.root)[1], "b")
     }
 
+    func testIntegerLiteralsKeepDigitsBeyondDoublePrecision() throws {
+        let doc = try LoomCompiler.compile("""
+        let sticker = 5368324170671202286
+        VStack {
+            Text("\\(sticker)")
+            Text(sticker == 5368324170671202287 ? "same" : "different")
+            Text(str(9000000000000001))
+            Text(str(9_000_000_000_000_001))
+        }
+        """)
+        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["5368324170671202286", "different", "9000000000000001", "9000000000000001"])
+    }
+
     func testMinByAndMaxByIgnoreItemsWithoutKeys() throws {
         let doc = try LoomCompiler.compile("""
         state empty = [["id": 1], ["id": 2]]
@@ -606,6 +619,27 @@ final class ExpressionLanguageTests: XCTestCase {
         state tickets: [Ticket] = []
         Text(join(map(tickets, t => t.title), ","))
         """))
+    }
+
+    func testCollectionFunctionsOverTypedRecordsReturnLists() throws {
+        let doc = try LoomCompiler.compile("""
+        type Votes { yes: int, no: int, blank: int? }
+        state votes: Votes = ["yes": 3, "no": 5]
+        func ranking(answers: record) -> [record] = sortBy(answers, e => -e.value)
+        func chosen(answers: Votes) -> [record] = filter(answers, e => e.value > 3)
+        VStack {
+            let ranked = sortBy(votes, e => -e.value)
+            Text("\\(ranked.count) \\(ranked[0].key) \\(ranked.first.value)")
+            Text(join(map(ranking(votes), e => e.key), ","))
+            Text(join(map(chosen(votes), e => e.key), ","))
+        }
+        """)
+        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["2 no 5", "no,yes", "no"])
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        type Votes { yes: int }
+        state polls: [Votes] = [["yes": 1]]
+        Text(sortBy(polls, p => p.yes)[0].no)
+        """)) { XCTAssertEqual(($0 as? CompileError)?.message, "unknown field no on Votes") }
     }
 
     func testSpreadsOfTypedRecordsKeepTheFieldsTheyAdd() throws {

@@ -42,6 +42,25 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(root.contentSize.width, 40)
     }
 
+    func testTallerScrollViewThatOnceRubberBandedStaysWithinItsContent() throws {
+        let document = try LoomCompiler.compile("""
+        ScrollView {
+            Rect().frame(height: 500)
+        }.id("scroll")
+        """)
+        let runtime = LoomRuntime(document: document)
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        engine.layout(runtime.root, in: CGSize(width: 100, height: 200))
+        let scroll = find(runtime.root, "scroll")
+        scroll.elasticOffsets = true
+        scroll.scrollOffset.y = 300
+        engine.layout(runtime.root, in: CGSize(width: 100, height: 300))
+        XCTAssertEqual(scroll.scrollOffset.y, 200)
+        scroll.scrollOffset.y = 220
+        engine.layout(runtime.root, in: CGSize(width: 100, height: 350))
+        XCTAssertEqual(scroll.scrollOffset.y, 170)
+    }
+
     func testNaturalScrollHeightIncludesBothContentInsets() throws {
         let root = try layout("""
         VStack(spacing: 0) {
@@ -93,6 +112,21 @@ final class BoxModelTests: XCTestCase {
         }.frame(width: 200)
         """, CGSize(width: 200, height: CGFloat.infinity))
         XCTAssertEqual(find(plain, "field").frame, CGRect(x: 0, y: 24, width: 200, height: 30))
+    }
+
+    func testWrapKeepsItsRowWithAFractionalSpacing() throws {
+        let root = try layout("""
+        VStack(spacing: 0, alignment: .leading) {
+            Wrap(spacing: 4.4) {
+                Rect().frame(width: 40, height: 20)
+                Rect().frame(width: 40, height: 20).id("last")
+            }
+            Rect().frame(width: 10, height: 10).id("next")
+        }.fillWidth()
+        """, CGSize(width: 300, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "last").frame.minX, 44.4, accuracy: 0.001)
+        XCTAssertEqual(find(root, "last").frame.minY, 0)
+        XCTAssertEqual(find(root, "next").frame.minY, 20)
     }
 
     func testLeadingChildTracksMirroredParentResize() throws {
@@ -165,6 +199,51 @@ final class BoxModelTests: XCTestCase {
                 XCTAssertEqual(updated.padding, expected.padding, "\(chain) compact \(compact)")
                 XCTAssertEqual(updated.margin, expected.margin, "\(chain) compact \(compact)")
             }
+        }
+    }
+
+    func testModifiersOfAGroupFollowTheState() throws {
+        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        state open = false
+        state log = []
+        component Details() { Group { Text("One"); Text("Two") } }
+        VStack {
+            Group { Text("Direct").id("text") }.hidden(!open).color(open ? "#FF0000" : "#0000FF").id("direct").onChange(of: open) { log.append(newValue) }
+            Details().hidden(!open).id("component")
+            for row in [1, 2] key row { Group { Text("Row") }.hidden(open == (row == 1)).id("row-\\(row)") }
+        }
+        """))
+        _ = rt.flush()
+        for open in [false, true, false] {
+            rt.set("open", .bool(open))
+            _ = rt.flush()
+            XCTAssertEqual(find(rt.root, "direct").style.hidden, !open)
+            XCTAssertEqual(find(rt.root, "component").style.hidden, !open)
+            XCTAssertEqual(find(rt.root, "row-1").style.hidden, open)
+            XCTAssertEqual(find(rt.root, "row-2").style.hidden, !open)
+            XCTAssertEqual(find(rt.root, "text").effectiveForeground, ColorRef(.string(open ? "#FF0000" : "#0000FF")))
+        }
+        XCTAssertEqual(rt.value(of: "log"), .list([.bool(true), .bool(false)]))
+    }
+
+    func testHiddenGroupsAndConditionsLeaveNoGap() throws {
+        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        state open = false
+        component Label(open) { if open { Text("Open") } else { Text("Closed") } }
+        component Rows() { for row in [1, 2] key row { Text("Row") } }
+        VStack(spacing: 4) {
+            Group { Text("One"); Text("Two") }.hidden(!open)
+            Label(open: open).hidden(!open)
+            Rows().hidden(!open)
+            Text("Last").id("last")
+        }
+        """))
+        let engine = LayoutEngine(measurer: FixedMeasurer())
+        for open in [false, true, false] {
+            rt.set("open", .bool(open))
+            _ = rt.flush()
+            engine.layout(rt.root, in: CGSize(width: 200, height: CGFloat.infinity))
+            XCTAssertEqual(find(rt.root, "last").frame.minY, open ? 100 : 0)
         }
     }
 
@@ -451,6 +530,28 @@ final class BoxModelTests: XCTestCase {
         """, CGSize(width: 400, height: 200))
         XCTAssertEqual(find(root, "capped").frame.size, CGSize(width: 100, height: 50))
         XCTAssertEqual(find(root, "raised").frame.size, CGSize(width: 120, height: 60))
+    }
+
+    func testMinimumWidthWrapsTheContentAtThatWidth() throws {
+        let label = "Text(\"aaaaaaaaaaaaaaaa\").frame(minWidth: 140).id(\"label\")"
+        for parent in ["VStack(spacing: 0, alignment: .leading)", "ZStack", "ScrollView", "Wrap"] {
+            let root = try layout("\(parent) { \(label) }", CGSize(width: 70, height: 100))
+            XCTAssertEqual(find(root, "label").frame.size, CGSize(width: 140, height: 16), parent)
+        }
+        let value = "Text(\"bbbbbbbbbbbbbbbbbbbb\")"
+        for siblings in ["Rect().frame(width: 100, height: 10)", value, "\(value); \(value)"] {
+            let root = try layout("HStack(spacing: 0, alignment: .top) { \(label); \(siblings) }", CGSize(width: 200, height: CGFloat.infinity))
+            XCTAssertEqual(find(root, "label").frame.size, CGSize(width: 140, height: 16), siblings)
+        }
+    }
+
+    func testTextPlacedBelowItsMinimumWidthKeepsAllItsLines() throws {
+        let label = "Text(\"aaaaaaaaaaaaaaaa\").frame(minWidth: 140).id(\"label\")"
+        for source in ["List { \(label) }", "Grid(columns: 1) { \(label) }", "ViewThatFits { \(label) }",
+                       "VStack(alignment: .stretch) { \(label) }", "VStack { \(label).fillWidth() }", "ZStack { \(label).fillWidth() }"] {
+            let root = try layout(source, CGSize(width: 70, height: CGFloat.infinity))
+            XCTAssertEqual(find(root, "label").frame.size, CGSize(width: 70, height: 32), source)
+        }
     }
 
     func testBoxPropertiesCompile() throws {

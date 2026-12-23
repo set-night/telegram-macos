@@ -214,6 +214,22 @@ final class AssignmentTargetTests: XCTestCase {
         ]))
     }
 
+    func testOwnFunctionsNamedLikeHelpersDoNotChangeSpreadOrRemove() throws {
+        let runtime = try run("""
+        state user = ["name": "Ann"]
+        state cart = [["id": 7, "notes": ["a", "b"]]]
+        func mergeRecord(base, patch) = [...base, ...patch]
+        func removeAt(list, id) = filter(list, x => x.id != id)
+        on go() {
+            user = [...user, "age": 3]
+            cart[0].notes.remove(at: 0)
+        }
+        Text("x")
+        """)
+        XCTAssertEqual(runtime.value(of: "user"), .record(["name": .string("Ann"), "age": .int(3)]))
+        XCTAssertEqual(runtime.value(of: "cart")?.asList?.first?.fields?["notes"], .list([.string("b")]))
+    }
+
     func testRemoveAcceptsVariableNamedAt() throws {
         let runtime = try run("""
         state items = ["a", "b", "c"]
@@ -271,6 +287,20 @@ final class AssignmentTargetTests: XCTestCase {
         for change in ["x = 1", "x.append(1)"] {
             let error = compileError("state x = []\ncomponent Row(x) { Button(\"Go\") { \(change) } }\nRow(x: 1)")
             XCTAssertEqual(error?.message.contains("pass $slot"), true, "\(change): \(error?.message ?? "compiled")")
+        }
+    }
+
+    func testChangesToALoopValueCatchErrorOrFunctionParameterDoNotWriteTheSlot() {
+        for change in ["x = 1", "x += 1", "x.append(1)", "x[0] = 1", "x.f = 1"] {
+            for body in [
+                "Button(\"Go\") { for x in [1] { \(change) } }",
+                "Button(\"Go\") { for i, x in [1] { \(change) } }",
+                "Button(\"Go\") { try { await time.sleep(1) } catch x { \(change) } }",
+                "func apply(x) { \(change) }\nButton(\"Go\") { apply(1) }",
+            ] {
+                let error = compileError("import time\nstate x = []\n\(body)")
+                XCTAssertEqual(error?.message.contains("x is a let"), true, "\(body): \(error?.message ?? "compiled")")
+            }
         }
     }
 

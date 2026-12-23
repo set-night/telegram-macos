@@ -45,6 +45,8 @@ final class AudioEngineTests: XCTestCase {
         engine.engine.outputConnectionPoints(for: node, outputBus: 0).first?.bus
     }
 
+    func inputBus(_ player: LoomAudioPlayer) -> AVAudioNodeBus? { (player as? LoomAudioNodePlayer).flatMap { inputBus($0.node) } }
+
     func testAMixerInUseNeverGetsAHigherInputBus() {
         session.settings.maxVoices = 40
         let clip = tone(0.5)
@@ -298,6 +300,17 @@ final class AudioEngineTests: XCTestCase {
         for i in 0..<4 { session.play(tone(1, freq: 900 + Double(i)), key: "l\(i)", loop: true, limit: 4) }
         XCTAssertFalse(session.play(tone(1, freq: 2000), limit: 4))
         XCTAssertEqual(session.stats.drops, 1)
+    }
+
+    func testAOneShotOfTheOtherVoiceKindIsStolenAtTheVoiceLimit() {
+        var s = session.settings
+        s.maxVoices = 2
+        session.update(settings: s)
+        for i in 0..<2 { XCTAssertTrue(session.play(tone(1, freq: 200 + Double(i) * 50))) }
+        XCTAssertTrue(session.play(tone(1, freq: 400), pitch: 1.5))
+        XCTAssertEqual(session.activeVoices, 2)
+        XCTAssertEqual(session.stats.steals, 1)
+        XCTAssertEqual(session.stats.drops, 0)
     }
 
     func testLoweringTheVoiceLimitAppliesToReusedVoices() {

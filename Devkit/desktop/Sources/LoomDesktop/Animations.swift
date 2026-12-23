@@ -19,6 +19,13 @@ extension CGSize: Blended {
     }
 }
 
+extension Insets: Blended {
+    func blended(_ to: Insets, _ t: Double) -> Insets {
+        func side(_ from: CGFloat, _ to: CGFloat) -> CGFloat { max(0, CGFloat(Double(from).blended(Double(to), t))) }
+        return Insets(top: side(top, to.top), leading: side(leading, to.leading), bottom: side(bottom, to.bottom), trailing: side(trailing, to.trailing))
+    }
+}
+
 extension Radii: Blended {
     func blended(_ to: Radii, _ t: Double) -> Radii {
         var out = Radii()
@@ -110,6 +117,7 @@ extension Track where Value == CGPoint {
 
 struct Shown {
     var frame: CGRect
+    var padding: Insets
     var opacity: Double
     var turn: Turn
     var radii: Radii
@@ -118,13 +126,55 @@ struct Shown {
     var edge: Tone
 }
 
+private struct DesktopKeyframes {
+    let source: LoomKeyframes
+    let clock: LoomKeyframeClock
+    let tracks: [String: LoomKeyframeTrack]
+
+    init(_ k: LoomKeyframes, at now: Double) {
+        source = k
+        var start = (k.since ?? now) + k.delay
+        if k.globalPhase && k.since == nil {
+            let period = max(0.001, k.duration) * (k.autoreverse ? 2 : 1)
+            start -= start.truncatingRemainder(dividingBy: period)
+        }
+        clock = LoomKeyframeClock(k, start: start)
+        var channels: [String: LoomKeyframeTrack] = [:]
+        for name in ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius"] {
+            if let values = k.values[name], !values.isEmpty {
+                channels[name] = LoomKeyframeTrack(values, in: k, named: name)
+            }
+        }
+        tracks = channels
+    }
+
+    func apply(_ e: Element, to look: inout Shown, at now: Double) -> Bool {
+        let scrub = e.style.scrub.map { Double($0) }
+        guard !tracks.isEmpty, let u = scrub ?? clock.progress(at: now) else { return false }
+        func sample(_ name: String) -> Double? {
+            guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
+            return value
+        }
+        if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
+        if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
+        if let value = sample("y") { look.turn.y = value }
+        if let value = sample("rotation") { look.turn.angle = value }
+        let scale = sample("scale")
+        if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
+        if let value = sample("scaleY") ?? scale { look.turn.sy = value }
+        if let value = sample("cornerRadius") { look.radii = Radii(max(0, value)) }
+        return scrub == nil
+    }
+}
+
 final class Animations {
     private final class Motion {
         weak var element: Element?
         let link: ElementLink
         let host: ObjectIdentifier?
+        var frames: DesktopKeyframes?
         var paint = 0
-        var center: Track<CGPoint>, size: Track<CGSize>, opacity: Track<Double>, turn: Track<Turn>
+        var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>
 
         init(_ e: Element, _ look: Shown) {
@@ -133,6 +183,7 @@ final class Animations {
             host = e.layoutParent.map(ObjectIdentifier.init)
             center = Track(CGPoint(x: look.frame.midX, y: look.frame.midY))
             size = Track(look.frame.size)
+            padding = Track(look.padding)
             opacity = Track(look.opacity)
             turn = Track(look.turn)
             radii = Track(look.radii)
@@ -149,7 +200,7 @@ final class Animations {
         }
 
         var running: Bool {
-            center.running || size.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running
+            center.running || size.running || padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running
         }
     }
 
@@ -166,7 +217,7 @@ final class Animations {
     var update: LoomCurve?
 
     init(_ document: Document) {
-        nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .animation || $0.key == .colorAnimation } }.map(Int32.init))
+        nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .animation || $0.key == .colorAnimation || $0.key == .keyframes } }.map(Int32.init))
     }
 
     func follow(_ more: Set<Int32>) { nodes.formUnion(more) }
@@ -201,13 +252,23 @@ final class Animations {
         return lastOffsets[id].map { $0 != e.scrollOffset } ?? false
     }
 
-    func shown(_ e: Element, _ look: Shown) -> (look: Shown, running: Bool) {
+    func shown(_ e: Element, _ look: Shown, reduced: Bool) -> (look: Shown, running: Bool) {
         let id = ObjectIdentifier(e), s = e.style
+        func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
+            guard !reduced, let k = s.keyframes else {
+                motion.frames = nil
+                return (model, motion.running)
+            }
+            if motion.frames?.source != k { motion.frames = DesktopKeyframes(k, at: time) }
+            var output = model
+            let playing = motion.frames?.apply(e, to: &output, at: time) == true
+            return (output, playing || motion.running)
+        }
         guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
             let made = Motion(e, look.withCorners(of: e))
             made.paint = paint
             motions[id] = made
-            return (look, false)
+            return present(made, look)
         }
         motion.paint = paint
         let own = s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
@@ -223,12 +284,13 @@ final class Animations {
         if motion.size.running || motion.center.running {
             out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
         }
+        out.padding = motion.padding.aim(look.padding, curve, at: time)
         out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, curve, at: time)))
         out.turn = motion.turn.aim(look.turn, curve, at: time)
         out.radii = motion.radii.aim(look.withCorners(of: e).radii, curve, at: time)
         out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time)
         out.border = max(0, motion.border.aim(look.border, curve, at: time))
         out.edge = motion.edge.aim(look.edge, recolor, at: time)
-        return (out, motion.running)
+        return present(motion, out)
     }
 }

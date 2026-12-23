@@ -470,6 +470,33 @@ final class ChartMathTests: XCTestCase {
         }
     }
 
+    func testClusteredDatesSeparateWhenZoomingIn() {
+        let day = 86_400.0
+        let x = [0, 8, 13, 15, 16, 17, 31, 40, 55, 60].map { 1_704_067_200 + Double($0) * day }
+        func ticks(_ range: ClosedRange<Double>) -> [Int] {
+            ChartMath.horizontalTicks(x: x, plotWidth: 420, sideInset: 16, xFormat: .day, stepInterval: 8 * day, range: range).map(\.index)
+        }
+        XCTAssertEqual(ticks(0...1), [1, 5, 7, 9])
+        XCTAssertEqual(ticks(0.2...0.3), [2, 3, 4, 5, 6])
+    }
+
+    func testRepeatedTimestampsShareALabelAndExactSpacingFits() {
+        let x = [0.0, 10, 20, 32, 40, 40, 80]
+        var indices: [Int] = []
+        func ticks(_ format: ChartXFormat) -> [Int] {
+            ChartMath.horizontalTickIndices(x: x, plotWidth: 400, sideInset: 0, format: format, stepInterval: 10, range: 0...1, type: .line, into: &indices)
+            return indices
+        }
+        XCTAssertEqual(ticks(.day), [1, 2, 3, 6])
+        XCTAssertEqual(ticks(.hour), [1, 2, 3, 4, 6])
+    }
+
+    func testAClippedTickDoesNotDisplaceTheLastVisibleLabel() {
+        let x = [0.0, 20, 40, 49, 50, 53, 100]
+        let ticks = ChartMath.horizontalTicks(x: x, plotWidth: 400, sideInset: 16, xFormat: .day, stepInterval: 20, range: 0...0.5)
+        XCTAssertEqual(ticks.map(\.index), [0, 1, 2, 4])
+    }
+
     func testDateFormattingUsesGraphUICalendarAndDateStyles() {
         let timestamp = 1_704_196_800.0
         let date = Date(timeIntervalSince1970: timestamp)
@@ -777,6 +804,12 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(ChartMath.formatUsd(2_000_000_000, currency: "TON", rate: 5.2), "~$10.4")
         XCTAssertEqual(ChartMath.formatUsd(1, currency: "XTR", rate: 1.0), "~$1.000")
         XCTAssertEqual(ChartMath.formatUsd(1, currency: "XTR", rate: 1.01), "~$1.0")
+    }
+
+    func testNegativeUsdAmountsKeepTheDecimalsOfPositiveOnes() {
+        XCTAssertEqual(ChartMath.formatUsd(-500, currency: "XTR", rate: 1.0), "~$-500.0")
+        XCTAssertEqual(ChartMath.formatUsd(-2_000_000_000, currency: "TON", rate: 5.2), "~$-10.4")
+        XCTAssertEqual(ChartMath.formatUsd(-0.5, currency: "XTR", rate: 1.0), "~$-0.500")
     }
 
     func testVerticalTicksCoverSuffixesCurrenciesRatesAndEmptySpan() {
