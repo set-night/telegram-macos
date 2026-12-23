@@ -33,6 +33,28 @@ final class ClientAppTests: XCTestCase {
         shut(kept)
     }
 
+    private static let documents = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../app/fixtures").standardized
+
+    private func sample() throws -> ClientApp {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return try ClientApp(ClientOptions(["--root", root.path, "--documents", Self.documents.path, "--sample"]))
+    }
+
+    func testEveryDocumentAfterSignInOpens() throws {
+        let app = try sample(), files = try FileManager.default.contentsOfDirectory(atPath: Self.documents.path).filter { $0.hasSuffix(".loom") }
+        let imported = try files.reduce(into: Set<String>()) { found, file in
+            let text = try String(contentsOf: Self.documents.appendingPathComponent(file), encoding: .utf8)
+            for line in text.split(separator: "\n") where line.hasPrefix("import ") {
+                let parts = line.split(separator: "\"")
+                if parts.count > 1, parts[1].hasPrefix("./") { found.insert(String(parts[1].dropFirst(2))) }
+            }
+        }
+        let opened = files.filter { !imported.contains($0) && !$0.hasPrefix("auth.") }.sorted()
+        XCTAssertTrue(Set(["client.window.loom", "client.profile.loom", "chatlist.list.loom", "chat.history.list.drawn.loom", "settings.root.loom"]).isSubset(of: opened))
+        for file in opened { XCTAssertNoThrow(try app.screen(String(file.dropLast(5)), libraries: { _ in }), file) }
+    }
+
     func testWarningSurvivesWithoutErrorOutput() {
         var recorded: [String] = []
         Log.record = { recorded.append($0) }
