@@ -28,6 +28,7 @@ final class Painter {
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
     var presses = PressScales()
+    var shakes = Shakes()
     var field: Field?
     var selection: TextSelection?
     var reorder: Reorder?
@@ -82,6 +83,7 @@ final class Painter {
         wake = nil
         (showsGuarded, isGuarded) = (false, false)
         presses.removeSettled(at: time)
+        shakes.removeSettled(at: time)
         fades.update(pressed: pressLook, at: time)
         animations.begin(at: time, size: size, tracking: followsPointer)
         followsPointer = false
@@ -230,6 +232,7 @@ final class Painter {
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
+        if !shakes.isEmpty, let aside = shake(e, along: canvas.t) { (beside.t, c.t) = (beside.t.then(aside), c.t.then(aside)) }
         if let swipe { paint(swipe, under: e, on: beside, at: c.t) }
         defer { if let swipe { paint(swipe, beside) } }
         if let press = presses.current(e, at: time) {
@@ -1235,6 +1238,8 @@ final class Painter {
         let face = Face(family: Palette.monospaced, size: 24, weight: Palette.weight("medium"))
         let ink = palette.ink(.token(e.style.disabled ? "secondary" : "text"), "text")
         for (index, cell) in FieldLayout(e, type, field: active, texts: texts).cells.enumerated() {
+            var c = c
+            if !shakes.isEmpty, let aside = shake(e, cell: index, along: c.t) { c.t = c.t.then(aside) }
             let current = !e.style.disabled && index == active.map { min($0.edit.caret, Field.limit(e) - 1) }
             c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: current ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
             guard digits.indices.contains(index) else { continue }

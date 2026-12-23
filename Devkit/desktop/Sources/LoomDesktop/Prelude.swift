@@ -108,8 +108,16 @@ struct Prelude {
             }))
         }
         let registry = LoomLibraries.standard.merged(with: declared)
-        if registry.function("ui.pass", kind: .action) != nil {
-            registry.implementAction("ui.pass") { _, call in (call.origin as? Screen)?.passEvent() }
+        let actions: [String: (Screen, [Value]) -> Void] = [
+            "ui.pass": { screen, _ in screen.passEvent() },
+            "ui.shake": { screen, args in screen.shake(Shakes.Request(id: args.first?.text ?? "", silent: args.count > 1 && args[1].isTruthy)) },
+            "ui.shakeWhole": { screen, args in screen.shake(Shakes.Request(id: args.first?.text ?? "", whole: true)) },
+        ]
+        for (name, perform) in actions where registry.function(name, kind: .action) != nil {
+            registry.implementAction(name) { args, call in
+                guard let screen = call.origin as? Screen else { return }
+                perform(screen, args)
+            }
         }
         return registry
     }

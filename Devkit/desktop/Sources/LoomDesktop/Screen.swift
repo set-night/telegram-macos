@@ -88,7 +88,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var childPointer = CGPoint.zero
     private weak var pressedChild: Screen?
     private weak var draggedChild: Screen?
-    private var placement = Affine()
+    private(set) var placement = Affine()
     var embedded: ((String) -> Screen?)?
     var emitted: ((String, [Value]) -> Bool)?
     var onFieldSync: ((Field?, Bool) -> Void)?
@@ -322,6 +322,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             GlassHost.scale = scale
             GlassClock.frame(time)
         }
+        startShakes(in: root, at: time)
         painter.time = time
         painter.reducesMotion = reducesMotion
         painter.tilts.pointer = pointer
