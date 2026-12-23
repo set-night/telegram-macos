@@ -49,7 +49,7 @@ index dfc39a6..629421d 100644
 +        let artwork = try XCTUnwrap(info?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)
 +        let pixelSize = CGSize(width: 12, height: 8)
 +        XCTAssertEqual(artwork.bounds.size, pixelSize)
-+        let native = artwork.image(at: pixelSize)
++        let native = try XCTUnwrap(artwork.image(at: pixelSize))
 +        XCTAssertEqual(native.size, pixelSize)
 +        let rendered = try XCTUnwrap(native.cgImage(forProposedRect: nil, context: nil, hints: nil))
 +        XCTAssertEqual(rendered.width, 12)
