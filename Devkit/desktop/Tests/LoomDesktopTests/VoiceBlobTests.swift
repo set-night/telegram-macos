@@ -43,6 +43,28 @@ final class VoiceBlobTests: XCTestCase {
         XCTAssertEqual(try wakes(blob("level: 0.5, animated: true"), at: [0, 1], reduceMotion: true), [nil, nil])
     }
 
+    func testADelayedCopyShowsTheBlobAsItWas() {
+        let blob = VoiceBlob(seed: 7), frames = 240, late = 30
+        var shown: [[LoomVoiceBlobModel.Shape]] = []
+        for frame in 0..<frames {
+            let now = Double(frame) / 64
+            blob.model.update(level: frame < 90 ? 0.8 : 0.1, max: 1, animated: frame >= 10 && frame < 150, ranges: .null, size: size, reduceMotion: false, at: now)
+            shown.append(blob.shown(late: 0, at: now).shapes)
+            let copy = blob.shown(late: Double(late) / 64, at: now)
+            let expected = shown[max(0, frame - late)]
+            XCTAssertEqual(copy.shapes.map(\.scale), expected.map(\.scale), "\(frame)")
+            XCTAssertEqual(copy.shapes.map(\.outline), expected.map(\.outline), "\(frame)")
+            if frame > 10, frame < 150 + late { XCTAssertTrue(copy.moves, "\(frame)") }
+        }
+        XCTAssertFalse(blob.shown(late: 0, at: Double(frames - 1) / 64).moves)
+        XCTAssertFalse(blob.shown(late: Double(late) / 64, at: Double(frames - 1) / 64).moves)
+    }
+
+    func testAReplicatedBlobAsksForFramesUntilTheLastCopySettles() throws {
+        let circle = blob("level: 1, animated: true, blobs: [[0.5, 1], [0, 0], [0, 0]]")
+        XCTAssertEqual(try wakes("ZStack { \(circle) }.replicate(count: 2, delay: 3)", at: [0, 0.5, 3, 10]), [VoiceBlob.frame, VoiceBlob.frame, VoiceBlob.frame, nil])
+    }
+
     private func shot(_ body: String, wait: Double = 1, state: [String: Value] = [:]) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: size, state: state)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")

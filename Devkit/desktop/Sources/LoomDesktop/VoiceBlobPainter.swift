@@ -4,9 +4,29 @@ import LoomCore
 
 final class VoiceBlob {
     static let frame = 1.0 / 60
+    static let mostKept = 3600
     var model: LoomVoiceBlobModel
 
+    private var past: [(time: Double, model: LoomVoiceBlobModel, moves: Bool)] = []
+    private var longest = 0.0
+
     init(seed: UInt64) { model = LoomVoiceBlobModel(random: LoomVoiceBlobRandom(seed: seed)) }
+
+    func shown(late lag: Double, at now: Double) -> (shapes: [LoomVoiceBlobModel.Shape], moves: Bool) {
+        let moves = model.isMoving(at: now)
+        longest = max(longest, lag)
+        guard longest > 0 else { return (model.shapes(at: now), moves) }
+        if let last = past.last, last.time == now || !moves && !last.moves {
+            past[past.count - 1] = (last.time, model, moves)
+        } else {
+            past.append((now, model, moves))
+        }
+        let settled = past.lastIndex { $0.time <= now - longest } ?? 0
+        past.removeFirst(max(settled, past.count - Self.mostKept))
+        let then = now - lag, index = past.lastIndex { $0.time <= then } ?? 0, step = past[index]
+        let time = max(then, step.time)
+        return (step.model.shapes(at: time), index < past.count - 1 || step.model.isMoving(at: time))
+    }
 }
 
 extension Painter {
@@ -21,7 +41,7 @@ extension Painter {
     func voiceBlob(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area) {
         let s = e.style, blob = model(e)
         blob.model.update(level: s.value, max: s.maxValue, animated: s.animated, ranges: s.blobs, size: bounds.size, reduceMotion: reducesMotion, at: time)
-        let shapes = blob.model.shapes(at: time)
+        let (shapes, moves) = blob.shown(late: lag, at: time)
         let reach = max(1, shapes.lazy.map(\.scale).max() ?? 0)
         guard reach.isFinite, c.t.area(bounds.insetBy(dx: bounds.width * (1 - reach) / 2, dy: bounds.height * (1 - reach) / 2)).touches(visible) else { return }
         let ink = palette.ink(s.foreground ?? s.tint, "accent")
@@ -40,6 +60,6 @@ extension Painter {
             loom_path_close()
             loom_path_fill(ink.faded(Double(shape.opacity) * c.alpha).packed, false)
         }
-        if blob.model.isMoving(at: time) { again(VoiceBlob.frame) }
+        if moves { again(VoiceBlob.frame) }
     }
 }
