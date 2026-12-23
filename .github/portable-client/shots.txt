@@ -1,0 +1,4 @@
+long-waits --theme Day --wait 8 --click 150,85 --wait 3 --wait 3 --wait 3
+short-waits --theme Day --wait 8 --click 150,85 $play
+short-round --theme Day --wait 8 --click 150,295 $play
+short-emoji --theme Day --wait 8 --click 150,155 $play
