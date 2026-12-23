@@ -1,0 +1,132 @@
+name: Portable client
+
+on:
+  push:
+    branches: ['ci/portable-client*']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: generated
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NAME: generated-${{ hashFiles('.github/portable-client/generate.sh', '.github/portable-client/ios-commit') }}
+        run: |
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          python3 .github/portable-client/restore.py "$NAME" "$RUNNER_TEMP/generated.zip"
+          if [ -f "$RUNNER_TEMP/generated.zip" ]; then
+            unzip -q "$RUNNER_TEMP/generated.zip" -d generated
+          else
+            .github/portable-client/sources.sh
+            .github/portable-client/generate.sh "$PWD/generated"
+            echo "fresh=1" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.generated.outputs.fresh == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.generated.outputs.name }}
+          path: generated
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-sources
+          path: generated
+
+  client:
+    needs: generate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    container: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOME: /root
+      CARGO_HOME: /var/tmp/rust/cargo
+      RUSTUP_HOME: /var/tmp/rust/rustup
+    steps:
+      - run: apt-get update -q && apt-get install -yq --no-install-recommends $PACKAGES
+        env:
+          PACKAGES: build-essential cmake nasm rsync patch python3 curl ca-certificates zstd pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev unzip mesa-vulkan-drivers fonts-dejavu-core fonts-noto-color-emoji ffmpeg
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-sources
+          path: generated
+      - name: Restore the last build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/portable-client/restore.py build-state /var/tmp/state.zip
+          if [ -f /var/tmp/state.zip ]; then
+            unzip -p /var/tmp/state.zip | zstd -dc | tar -xpf - -C /var/tmp
+            rm /var/tmp/state.zip
+          fi
+      - name: Stage
+        id: stage
+        run: |
+          git config --global --add safe.directory '*'
+          .github/portable-client/sources.sh
+          .github/portable-client/stage.sh "$PWD/generated" /var/tmp/portable-client
+      - name: Native libraries
+        run: .github/portable-client/native.sh /var/tmp/portable-client/tree
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-libraries
+          path: /var/tmp/portable-client/libs
+      - name: Build
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: .github/portable-client/build.sh 2>&1 | tee /var/tmp/build.log
+      - name: Collect the client
+        run: .github/portable-client/collect.sh /var/tmp/client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client
+          path: /var/tmp/client
+      - name: Pictures
+        run: .github/portable-client/shots.sh /var/tmp/client /var/tmp/shots
+      - name: Tests
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: .github/portable-client/tests.sh 2>&1 | tee /var/tmp/shots/tests.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-and-pictures
+          path: |
+            /var/tmp/build.log
+            /var/tmp/shots
+      - name: Pack the build
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: |
+          tar --format=posix --exclude=target --exclude='portable-client/base' --exclude=ClientProbe --exclude=libPortableClient.a -C /var/tmp -cf - portable-client | zstd -T0 -3 -q -o /var/tmp/build-state.tar.zst
+          ls -l /var/tmp/build-state.tar.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-state
+          if-no-files-found: ignore
+          path: /var/tmp/build-state.tar.zst
+          compression-level: 0
+      - name: Release package
+        run: |
+          . .github/portable-client/options
+          if [ "$package" = 1 ]; then .github/portable-client/package.sh; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: /var/tmp/package/*.tar.gz
+          compression-level: 0
+          if-no-files-found: ignore
