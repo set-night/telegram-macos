@@ -16,7 +16,7 @@ final class Painter {
             if active { dustTime = time }
         }
     }
-    private var active = false
+    private(set) var active = false
     var lag = 0.0
     private var dustTime = 0.0
     var dustLimit: Int?
@@ -131,6 +131,7 @@ final class Painter {
         let kept = e.renderObject
         if let known = (kept as? Look) ?? StoryRingState.of(e)?.look, known.stamp == e.styleStamp, known.palette == type.generation { return known }
         let made = Look(e, palette, type.generation)
+        if let old = kept as? Look { made.pathRun = old.pathRun }
         if kept == nil || kept is Look { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
@@ -789,7 +790,7 @@ final class Painter {
         let s = e.style
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
-        case .text: text(e, look, c, inner)
+        case .text: text(e, look, c, inner, visible)
         case .image:
             picture(e, look, c, inner, s.clip ? radii : Radii())
             if !s.checkmark.isEmpty { checkmark(e, look, c, inner, turn: turn) }
@@ -850,8 +851,9 @@ final class Painter {
         }
     }
 
-    private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect) {
+    private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
         let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil), content = text.content, block = text.block
+        if let path = look.path, alongPath(path, look, block, tint: content.tint, c, e.frame.size, visible) { return }
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
         if let selection, selection.element === e {

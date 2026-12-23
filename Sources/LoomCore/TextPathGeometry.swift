@@ -31,6 +31,33 @@ public struct LoomTextPathSpec: Equatable {
         copies = max(1, min(8, r["repeat"]?.asInt ?? 1))
         tracking = max(-1000, min(1000, number("tracking")))
     }
+
+    public func distance(_ cluster: CGFloat, copy: Int, travelled: CGFloat, length: CGFloat) -> CGFloat {
+        cluster + offset + travelled + CGFloat(copy) * (length / CGFloat(copies))
+    }
+}
+
+public struct LoomTextPathCluster {
+    public let line, location: Int
+    public let x, advance, lineStart: CGFloat
+
+    public init(line: Int, location: Int, x: CGFloat, advance: CGFloat, lineStart: CGFloat) {
+        self.line = line
+        self.location = location
+        self.x = x
+        self.advance = advance
+        self.lineStart = lineStart
+    }
+
+    public static func distances(_ clusters: [LoomTextPathCluster], tracking: CGFloat) -> [CGFloat] {
+        let order = clusters.indices.sorted { (clusters[$0].lineStart + clusters[$0].x, clusters[$0].location) < (clusters[$1].lineStart + clusters[$1].x, clusters[$1].location) }
+        var distances = [CGFloat](repeating: 0, count: clusters.count)
+        for (rank, index) in order.enumerated() {
+            let cluster = clusters[index]
+            distances[index] = cluster.lineStart + cluster.x + cluster.advance / 2 + tracking * (CGFloat(rank) + 0.5)
+        }
+        return distances
+    }
 }
 
 public struct LoomRoundedRectPath {
