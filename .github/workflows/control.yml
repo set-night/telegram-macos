@@ -1,0 +1,25 @@
+name: Linux memory control
+
+on:
+  push:
+    branches: ['ci/loom-linux-memory*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk libfontconfig1 libxcb-xkb1 libxkbcommon-x11-0 mesa-vulkan-drivers
+      - uses: actions/download-artifact@v4
+        with: { name: memory, path: out, run-id: 51213008121, github-token: '${{ github.token }}' }
+      - run: bash .github/control.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: control, path: control, retention-days: 3 }
