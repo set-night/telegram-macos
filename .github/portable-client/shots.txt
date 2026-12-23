@@ -1,0 +1,2 @@
+drafts-Day --theme Day --click 150,435 --wait 3 --type "I will bring the maps and" --wait 2 --click 150,85 --wait 4 --scroll 700,400,0,1 --wait 1
+drafts-Night --theme Night --click 150,435 --wait 3 --type "I will bring the maps and" --wait 2 --click 150,85 --wait 4 --scroll 700,400,0,1 --wait 1
