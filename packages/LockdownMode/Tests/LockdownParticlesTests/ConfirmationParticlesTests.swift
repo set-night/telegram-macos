@@ -1,10 +1,10 @@
+import LockdownParticles
 import XCTest
-@testable import LockdownDialogs
 
 final class ConfirmationParticlesTests: XCTestCase {
     func testFramesStayBoundedAcrossEdgeInputsAndTheRingWraps() {
         let particles = ConfirmationParticles()
-        let inputs: [(CGSize, CGFloat, Int)] = [(.zero, 0, 1), (CGSize(width: 1, height: 1), 1, 1), (CGSize(width: 46, height: 40), 0.5, 3), (CGSize(width: 10_000, height: 40), 0.999, 100)]
+        let inputs: [(CGSize, CGFloat, Int)] = [(CGSize(width: 0, height: 0), 0, 1), (CGSize(width: 1, height: 1), 1, 1), (CGSize(width: 46, height: 40), 0.5, 3), (CGSize(width: 10_000, height: 40), 0.999, 100)]
         let frames = (inputs + Array(repeating: (CGSize(width: 300, height: 40), 0.5, 1), count: 500)).map { particles.advance(size: $0.0, progress: $0.1, steps: $0.2) }
         XCTAssertTrue(frames.allSatisfy { $0.count == 242 && $0[121] == ConfirmationParticleValue(0, -100, 0, 0) })
         XCTAssertTrue(frames.allSatisfy { $0.sprites.count == ConfirmationParticles.instanceCount })
@@ -80,28 +80,16 @@ final class ConfirmationParticlesTests: XCTestCase {
         XCTAssertEqual(left.sprites.count, ConfirmationParticles.instanceCount)
     }
 
-    func testConfirmationStaysUsableWithoutDrawingParticles() {
-        AlertsTestTheme.installIfNeeded()
-        let slider = ConfirmationSlider()
-        var landed: [CGFloat] = []
-        slider.slide(to: 1, duration: 0.3) { landed.append(1) }
-        slider.slide(to: 0, duration: 0.36) { landed.append(0) }
-        XCTAssertEqual(landed, [1, 0])
-        XCTAssertNotNil(slider.layer(for: "lockdownConfirm:particles"))
-        XCTAssertNotNil(slider.layer(for: "lockdownConfirm:ash"))
-
-        let session = LockdownConfirmationSession { _ in }
-        var results: [Bool] = []
-        let cancelling = LockdownConfirmationSession { results.append($0) }
-        cancelling.finish(.bool(false))
-        cancelling.finish(.bool(true))
-        cancelling.close()
-        XCTAssertEqual(results, [false])
-        var confirmed: [Bool] = []
-        let confirming = LockdownConfirmationSession { confirmed.append($0) }
-        confirming.finish(.bool(true))
-        confirming.close()
-        XCTAssertEqual(confirmed, [true])
-        session.close()
+    func testUniformsPlaceTheTrackInsideItsOverflowAndWrapTheShimmer() {
+        func uniforms(time: TimeInterval, canvas: CGSize? = nil) -> ConfirmationParticleUniforms {
+            ConfirmationParticleUniforms(size: CGSize(width: 330, height: 46), scale: 2, time: time, color: (0.25, 0.5, 0.75), caption: CGRect(origin: CGPoint(x: 40, y: 12), size: CGSize(width: 250, height: 22)), canvas: canvas, origin: CGPoint(x: 0, y: 24))
+        }
+        let track = uniforms(time: 0.5)
+        XCTAssertEqual(track.color, ConfirmationParticleValue(0.25, 0.5, 0.75, 1))
+        XCTAssertEqual(track.view, ConfirmationParticleValue(330, 94, 2, 0.5))
+        XCTAssertEqual(track.caption, ConfirmationParticleValue(40, 12, 250, 22))
+        XCTAssertEqual(track.track, ConfirmationParticleValue(0, 24, 330, 46))
+        XCTAssertEqual(uniforms(time: 1.6 * 100_000 + 0.5).view.w, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(uniforms(time: 0, canvas: CGSize(width: 370, height: 420)).view, ConfirmationParticleValue(370, 420, 2, 0))
     }
 }

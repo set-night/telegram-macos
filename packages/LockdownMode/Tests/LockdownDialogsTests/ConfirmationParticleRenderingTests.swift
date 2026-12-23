@@ -1,6 +1,7 @@
-import AppKit
 import Colors
 import ImageIO
+import LoomCore
+import LoomUI
 import Metal
 import XCTest
 @testable import LockdownDialogs
@@ -249,6 +250,38 @@ final class ConfirmationParticleRenderingTests: XCTestCase {
             XCTAssertLessThanOrEqual(ashDistribution, 0.15, "\(themeName) ash distribution differs from the original shader")
         }
         XCTAssertEqual(compared, themes.count * progress.count * 2)
+    }
+
+    func testTheCaptionTextureKeepsTheOriginalPixels() throws {
+        guard let renderer = ConfirmationParticleRenderer.shared else {
+            throw XCTSkip("Metal is unavailable")
+        }
+        let previous = (renderer.captionTexture, renderer.captionRect)
+        defer { (renderer.captionTexture, renderer.captionRect) = previous }
+        let label = LoomCoreTextBackend.Label("Slide to confirm", font: LoomFont.systemFont(ofSize: 14, weight: .medium), color: PlatformColor(red: 0.9, green: 0.4, blue: 0.1, alpha: 0.8).cgColor)
+        let rect = CGRect(x: 40, y: 12, width: 125.3, height: 20.2)
+        for scale in [1, 2] as [CGFloat] {
+            let width = Int(ceil(rect.width * scale)), height = Int(ceil(rect.height * scale))
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.scaleBy(x: scale, y: scale)
+            label.draw(in: CGRect(origin: .zero, size: rect.size), context: context)
+            let original = [UInt8](try XCTUnwrap(context.makeImage()?.dataProvider?.data) as Data)
+            renderer.prepareCaption(label, rect: rect, scale: scale)
+            let texture = try XCTUnwrap(renderer.captionTexture)
+            let updated = [UInt8](try XCTUnwrap(renderer.snapshot(texture)?.dataProvider?.data) as Data)
+            XCTAssertEqual([texture.width, texture.height], [width, height])
+            XCTAssertEqual(renderer.captionRect, rect)
+            XCTAssertEqual(original.count, updated.count)
+            XCTAssertGreaterThan(original.max() ?? 0, 0)
+            var worst = 0
+            for pixel in stride(from: 0, to: original.count, by: 4) {
+                for (rgba, bgra) in [(0, 2), (1, 1), (2, 0), (3, 3)] {
+                    let before = Int(original[pixel + rgba]), after = Int(updated[pixel + bgra])
+                    worst = max(worst, abs(before - after))
+                }
+            }
+            XCTAssertLessThanOrEqual(worst, 1)
+        }
     }
 
     private func addCoverage(_ before: [UInt8], _ after: [UInt8], width: Int, height: Int, beforeTotal: inout Double, afterTotal: inout Double, beforeRows: inout [Double], afterRows: inout [Double], beforeColumns: inout [Double], afterColumns: inout [Double]) {

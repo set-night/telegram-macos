@@ -2,14 +2,20 @@
 
 import PackageDescription
 
+#if os(macOS)
+let portableOnly = Context.environment["LOOM_PORTABLE"] == "1"
+#else
+let portableOnly = true
+#endif
+
 let package = Package(
     name: "LockdownMode",
     platforms: [.macOS(.v10_13)],
-    products: [
+    products: portableOnly ? [] : [
         .library(name: "LockdownMode", targets: ["LockdownMode"]),
         .library(name: "LockdownDialogs", targets: ["LockdownDialogs"]),
     ],
-    dependencies: [
+    dependencies: portableOnly ? [] : [
         .package(name: "InputDataUI", path: "../InputDataUI"),
         .package(name: "Loom", path: "../Loom"),
         .package(name: "PlatformMac", path: "../PlatformMac"),
@@ -20,11 +26,13 @@ let package = Package(
         .package(name: "TelegramUtils", path: "../TelegramUtils"), .package(name: "LoomAppKit", path: "../LoomAppKit"),
     ],
     targets: [
+        .target(name: "LockdownParticles"), .testTarget(name: "LockdownParticlesTests", dependencies: ["LockdownParticles"]),
+    ] + (portableOnly ? [] : [
         .target(name: "LockdownMode", dependencies: [.product(name: "PlatformServices", package: "PlatformServices")]),
         .target(
             name: "LockdownDialogs",
             dependencies: [
-                "LockdownMode",
+                "LockdownMode", "LockdownParticles",
                 .product(name: "InputDataUI", package: "InputDataUI"),
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomUI", package: "Loom"),
@@ -47,5 +55,5 @@ let package = Package(
                 .product(name: "TelegramTheme", package: "TelegramTheme"), .product(name: "LoomAppKit", package: "LoomAppKit"),
             ],
             path: "Tests/LockdownDialogsTests"),
-    ]
+    ])
 )

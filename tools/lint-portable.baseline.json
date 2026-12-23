@@ -1,5 +1,5 @@
 {
-  "total": 121,
+  "total": 120,
   "packages": {
     "AIAssistantUI": 4,
     "AuthUI": 2,
@@ -15,7 +15,6 @@
     "InputView": 4,
     "InstantPageRendering": 2,
     "InstantPageUI": 1,
-    "LockdownMode": 1,
     "LoomPlugins": 6,
     "LottiePlayer": 1,
     "MediaDecodeXPC": 6,
@@ -76,7 +75,6 @@
     "packages/InstantPageRendering/Sources/InstantPageRendering/DocumentPreviewRenderer.swift": ["AppKit"],
     "packages/InstantPageRendering/Sources/InstantPageRendering/InstantPageTextItem.swift": ["Cocoa"],
     "packages/InstantPageUI/Sources/InstantPageUI/instantPageWebEmbedView.swift": ["WebKit"],
-    "packages/LockdownMode/Sources/LockdownDialogs/LockdownParticleField.swift": ["Cocoa"],
     "packages/LoomPlugins/Sources/LoomPlugins/PluginComposer.swift": ["AppKit"],
     "packages/LoomPlugins/Sources/LoomPlugins/PluginConfirmationField.swift": ["AppKit"],
     "packages/LoomPlugins/Sources/LoomPlugins/PluginInterface.swift": ["AppKit"],
@@ -152,7 +150,7 @@
     "packages/WidgetRenderXPC/Sources/WidgetRenderXPC/RemoteWidgetRenderer.swift": ["AppKit", "QuartzCore"],
     "packages/WidgetRenderXPC/Sources/WidgetRenderXPC/RemoteWidgetView.swift": ["AppKit", "QuartzCore"]
   },
-  "drawing_total": 543,
+  "drawing_total": 542,
   "drawing": {
     "packages/AIAssistantUI/Sources/AIAssistantUI/AIDuckFrost.swift": {"CoreGraphics": 1, "types": 1},
     "packages/AIAssistantUI/Sources/AIAssistantUI/AIDuckRemote.swift": {"CoreGraphics": 1},
@@ -224,7 +222,6 @@
     "packages/InputView/Sources/InputView/ChatInputTextView.swift": {"types": 2},
     "packages/InstantPageRendering/Sources/InstantPageRendering/DocumentPreviewRenderer.swift": {"types": 5},
     "packages/InstantPageRendering/Sources/InstantPageRendering/InstantPageTextItem.swift": {"types": 3},
-    "packages/LockdownMode/Sources/LockdownDialogs/LockdownParticleField.swift": {"types": 1},
     "packages/LoomPlugins/Sources/LoomPlugins/PluginGallery.swift": {"CoreGraphics": 1, "types": 1},
     "packages/LoomPlugins/Sources/LoomPlugins/PluginImages.swift": {"CoreGraphics": 1, "types": 1},
     "packages/LoomPlugins/Sources/LoomPlugins/PluginOverlays.swift": {"types": 8},

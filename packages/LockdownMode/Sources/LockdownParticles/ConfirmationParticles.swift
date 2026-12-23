@@ -1,81 +1,78 @@
 import Foundation
 
-struct ConfirmationParticleValue: Equatable {
-    var x: Float
-    var y: Float
-    var z: Float
-    var w: Float
+package struct ConfirmationParticleValue: Equatable {
+    package var x: Float
+    package var y: Float
+    package var z: Float
+    package var w: Float
 
-    init(_ x: Float = 0, _ y: Float = 0, _ z: Float = 0, _ w: Float = 0) {
-        self.x = x
-        self.y = y
-        self.z = z
-        self.w = w
+    package init(_ x: Float = 0, _ y: Float = 0, _ z: Float = 0, _ w: Float = 0) {
+        (self.x, self.y, self.z, self.w) = (x, y, z, w)
     }
 }
 
-struct ConfirmationParticleSprite: Equatable {
-    var x: Float
-    var y: Float
-    var radius: Float
-    var alpha: Float
-    var shade: Float
+package struct ConfirmationParticleSprite: Equatable {
+    package var x, y, radius, alpha, shade: Float
 }
 
-struct ConfirmationParticleInput {
-    var size: CGSize
-    var progress: CGFloat
-    var steps: Int
-    var delta: Double
-    var reducedMotion: Bool
-    var emitting: Bool
+package struct ConfirmationParticleInput {
+    package var size: CGSize
+    package var progress: CGFloat
+    package var steps: Int
+    package var delta: Double
+    package var reducedMotion: Bool
+    package var emitting: Bool
 
-    init(size: CGSize, progress: CGFloat, steps: Int = 1, delta: Double = 1 / 60, reducedMotion: Bool = false, emitting: Bool = true) {
-        self.size = size
-        self.progress = progress
-        self.steps = steps
-        self.delta = delta
-        self.reducedMotion = reducedMotion
-        self.emitting = emitting
+    package init(size: CGSize, progress: CGFloat, steps: Int = 1, delta: Double = 1 / 60, reducedMotion: Bool = false, emitting: Bool = true) {
+        (self.size, self.progress, self.steps) = (size, progress, steps)
+        (self.delta, self.reducedMotion, self.emitting) = (delta, reducedMotion, emitting)
     }
 }
 
-struct ConfirmationParticleFrame: Equatable {
-    var values: [ConfirmationParticleValue]
-    var sprites: [ConfirmationParticleSprite]
-    var spriteBuffer: [Float]
-    var width: Float
-    var height: Float
+package struct ConfirmationParticleFrame: Equatable {
+    package var values: [ConfirmationParticleValue]
+    package var sprites: [ConfirmationParticleSprite]
+    package var spriteBuffer: [Float]
+    package var width: Float
+    package var height: Float
 
-    var count: Int { values.count }
+    package var count: Int { values.count }
 
-    subscript(index: Int) -> ConfirmationParticleValue {
-        values[index]
-    }
+    package subscript(index: Int) -> ConfirmationParticleValue { values[index] }
+    package subscript(range: ClosedRange<Int>) -> ArraySlice<ConfirmationParticleValue> { values[range] }
+    package subscript(range: Range<Int>) -> ArraySlice<ConfirmationParticleValue> { values[range] }
+}
 
-    subscript(range: ClosedRange<Int>) -> ArraySlice<ConfirmationParticleValue> {
-        values[range]
-    }
+package struct ConfirmationParticleUniforms: Equatable {
+    package static let shimmerPeriod = 1.6
+    package let color, view, caption, track: ConfirmationParticleValue
 
-    subscript(range: Range<Int>) -> ArraySlice<ConfirmationParticleValue> {
-        values[range]
+    package init(size: CGSize, scale: CGFloat, time: TimeInterval, color: (red: CGFloat, green: CGFloat, blue: CGFloat), caption: CGRect, canvas: CGSize?, origin: CGPoint) {
+        let canvas = canvas ?? CGSize(width: size.width, height: size.height + ConfirmationParticles.overflow * 2)
+        func value(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat, _ w: CGFloat) -> ConfirmationParticleValue { .init(Float(x), Float(y), Float(z), Float(w)) }
+        self.color = value(color.red, color.green, color.blue, 1)
+        view = value(canvas.width, canvas.height, scale, CGFloat(time.truncatingRemainder(dividingBy: Self.shimmerPeriod)))
+        self.caption = value(caption.origin.x, caption.origin.y, caption.size.width, caption.size.height)
+        track = value(origin.x, origin.y, size.width, size.height)
     }
 }
 
-final class ConfirmationParticles {
-    static let overflow: CGFloat = 24
-    static let instanceCount = 120 * 64 + 120 * 32
-    static let particleQueue = DispatchQueue(label: "LockdownConfirmation.particles", qos: .userInteractive)
+package final class ConfirmationParticles {
+    package static let overflow: CGFloat = 24
+    package static let instanceCount = 120 * 64 + 120 * 32
+    package static let particleQueue = DispatchQueue(label: "LockdownConfirmation.particles", qos: .userInteractive)
     private var births = [ConfirmationParticleValue](repeating: ConfirmationParticleValue(0, -100, 0, 0), count: 242)
     private var time: Float = 0
     private var cursor = 1
     private var previousEdge: CGFloat = 0
 
-    func advance(size: CGSize, progress: CGFloat, steps: Int, delta: Double = 1 / 60, reduced: Bool = false, emitting: Bool = true) -> ConfirmationParticleFrame {
+    package init() {}
+
+    package func advance(size: CGSize, progress: CGFloat, steps: Int, delta: Double = 1 / 60, reduced: Bool = false, emitting: Bool = true) -> ConfirmationParticleFrame {
         advance(ConfirmationParticleInput(size: size, progress: progress, steps: steps, delta: delta, reducedMotion: reduced, emitting: emitting))
     }
 
-    func advance(_ input: ConfirmationParticleInput) -> ConfirmationParticleFrame {
+    package func advance(_ input: ConfirmationParticleInput) -> ConfirmationParticleFrame {
         let size = input.size
         let progress = input.progress
         time += Float(min(input.delta, 0.05) * Double(input.steps))

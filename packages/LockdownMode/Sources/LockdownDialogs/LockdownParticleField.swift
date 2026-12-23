@@ -1,7 +1,8 @@
 import Colors
-import Metal
-import Cocoa
+import Foundation
+@_exported import LockdownParticles
 import LoomUI
+import Metal
 import TelegramTheme
 
 final class ConfirmationParticleRenderer {
@@ -120,6 +121,8 @@ final class ConfirmationParticleRenderer {
         captionTexture?.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &clear, bytesPerRow: 4)
     }
 
+    private static func vector(_ value: ConfirmationParticleValue) -> SIMD4<Float> { SIMD4(value.x, value.y, value.z, value.w) }
+
     func snapshot(_ source: MTLTexture) -> CGImage? {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: source.pixelFormat, width: source.width, height: source.height, mipmapped: false)
         descriptor.storageMode = .shared
@@ -137,14 +140,11 @@ final class ConfirmationParticleRenderer {
     }
 
     func prepareCaption(_ label: LoomCoreTextBackend.Label, rect: CGRect, scale: CGFloat) {
-        let width = max(1, Int(ceil(rect.width * scale)))
-        let height = max(1, Int(ceil(rect.height * scale)))
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let bytes = context.data else { return }
-        context.scaleBy(x: scale, y: scale)
-        label.draw(in: CGRect(origin: .zero, size: rect.size), context: context)
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
+        let bounds = CGRect(origin: .zero, size: rect.size)
+        guard let image = LoomRaster.image(in: bounds, scale: scale, flipped: false, draw: { label.draw(in: bounds, context: $0) }), let pixels = image.dataProvider?.data else { return }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: image.width, height: image.height, mipmapped: false)
         guard let texture = device.makeTexture(descriptor: descriptor) else { return }
-        texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes, bytesPerRow: width * 4)
+        texture.replace(region: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0, withBytes: [UInt8](pixels as Data), bytesPerRow: image.bytesPerRow)
         captionTexture = texture
         captionRect = rect
     }
@@ -158,9 +158,9 @@ final class ConfirmationParticleRenderer {
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         if !frame.values.isEmpty {
             let rgb = background.sRGB
-            let canvas = canvasSize ?? CGSize(width: size.width, height: size.height + ConfirmationParticles.overflow * 2)
-            var uniforms = (SIMD4<Float>(Float(rgb.redComponent), Float(rgb.greenComponent), Float(rgb.blueComponent), 1), SIMD4(Float(canvas.width), Float(canvas.height), Float(scale), Float(ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 1.6))), SIMD4(Float(captionRect.minX), Float(captionRect.minY), Float(captionRect.width), Float(captionRect.height)), SIMD4(Float(trackOrigin.x), Float(trackOrigin.y), Float(size.width), Float(size.height)))
-            let values = frame.values.map { SIMD4<Float>($0.x, $0.y, $0.z, $0.w) }
+            let input = ConfirmationParticleUniforms(size: size, scale: scale, time: ProcessInfo.processInfo.systemUptime, color: (rgb.redComponent, rgb.greenComponent, rgb.blueComponent), caption: captionRect, canvas: canvasSize, origin: trackOrigin)
+            var uniforms = (Self.vector(input.color), Self.vector(input.view), Self.vector(input.caption), Self.vector(input.track))
+            let values = frame.values.map(Self.vector)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout.size(ofValue: uniforms), index: 0)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout.size(ofValue: uniforms), index: 0)
             encoder.setFragmentBytes(values, length: values.count * MemoryLayout<SIMD4<Float>>.stride, index: 1)
