@@ -68,6 +68,8 @@ final class Screen: LoomRuntimeDelegate {
     private let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
     private(set) weak var focused: Element?
+    private var wantedFocus: (id: String, selectAll: Bool)?
+    private weak var leaving: Field?
     var nested: [String: Screen] = [:]
     private weak var parent: Screen?
     private weak var hoveredChild: Screen?
@@ -187,7 +189,6 @@ final class Screen: LoomRuntimeDelegate {
         if size != self.size { painter.hostMenu?.finish(nil) }
         self.size = size
         shown = true
-        nested = [:]
         painter.embed = embedded.map { find in { [weak self] name, canvas, rect, radii in
             guard let self, let child = find(name) else { return false }
             self.nested[name] = child
@@ -226,6 +227,17 @@ final class Screen: LoomRuntimeDelegate {
             let appeared = session.runAppearanceHandlers(), measured = runtime.publishGeometry(feedback: .heldUntilSettled)
             guard appeared || measured else { break }
             root = session.layout(in: size)
+        }
+        if let field = leaving {
+            leaving = nil
+            if painter.field === field {
+                focus(nil)
+                root = session.layout(in: size)
+            }
+        }
+        if let wanted = wantedFocus {
+            wantedFocus = nil
+            if focusField(wanted.id, selectAll: wanted.selectAll) { root = session.layout(in: size) }
         }
         checkReorder()
         if let e = focused, !LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) { focused = nil }
@@ -266,6 +278,7 @@ final class Screen: LoomRuntimeDelegate {
         painter.tilts.pointer = pointer
         painter.tilts.scale = scale
         painter.focusRing = focused == nil ? nil : { [weak self] in self?.focusRing }
+        nested = [:]
         let wake = painter.paint(root, size: size, background: background, on: canvas)
         if parent == nil { closeStaleMenu() }
         if parent == nil, painter.hostMenu == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, on: canvas) }
@@ -887,7 +900,7 @@ final class Screen: LoomRuntimeDelegate {
         if Field.takes(e) {
             guard !keep || painter.field?.element === e else { return }
             focus(e, notify: false)
-            if let field = painter.field {
+            if let field = painter.field, field.element === e {
                 settle(field)
                 let spot = spot(e, field, p), at = spot.offset
                 if clicks == 2 {
@@ -1312,7 +1325,7 @@ final class Screen: LoomRuntimeDelegate {
         hideTooltips()
         painter.selection = nil
         focus(e, notify: false)
-        guard let field = painter.field else { return }
+        guard let field = painter.field, field.element === e else { return }
         settle(field)
         let at = spot(e, field, p)
         if !field.edit.selection.contains(at.offset) { field.place(at) }
@@ -1545,12 +1558,14 @@ final class Screen: LoomRuntimeDelegate {
         composed = nil
         painter.menu = nil
         if let old = painter.field {
+            painter.field = nil
             if old.editor.endSession().committed { save(old) }
             if let slot = focusedFieldSlot { runtime.set(slot: slot, .string("")) }
             if let element = old.element, KeyEntry.holds(element) { report(element, KeyEntry.focus(false), directInput: false) }
             if let element = old.element, let action = element.style.onFocus {
                 runtime.perform(action: action, on: element, arguments: [.bool(false), .bool(false), .bool(true)])
             }
+            if painter.field != nil { return }
         }
         painter.field = e.map {
             Self.sessions = Self.sessions == .max ? 1 : Self.sessions + 1
@@ -1693,7 +1708,11 @@ final class Screen: LoomRuntimeDelegate {
         }
         save(field)
         refresh(field)
-        onFieldSync?(field, false)
+        tellHost(field)
+    }
+
+    private func tellHost(_ field: Field) {
+        if painter.field === field { onFieldSync?(field, false) }
     }
 
     private func refresh(_ field: Field) {
@@ -1763,13 +1782,17 @@ final class Screen: LoomRuntimeDelegate {
     @discardableResult
     func focus(on key: String, selectAll: Bool = false) -> Bool {
         guard let e = input(key), !e.style.disabled else { return false }
+        return focus(e, selectAll: selectAll)
+    }
+
+    private func focus(_ e: Element, selectAll: Bool) -> Bool {
         if painter.field?.element !== e {
             var top = self
             while let next = top.parent { top = next }
             top.blur()
             focus(e)
         }
-        if selectAll, let field = painter.field, !KeyEntry.holds(e) { edited(field) { $0.select(0..<$0.length) } }
+        if selectAll, let field = painter.field, field.element === e, !KeyEntry.holds(e) { edited(field) { $0.select(0..<$0.length) } }
         return true
     }
 
@@ -1783,7 +1806,7 @@ final class Screen: LoomRuntimeDelegate {
         guard !result.rejected else { return false }
         if result.committed { save(field) }
         refresh(field)
-        if field.editor.batchDepth == 0 { onFieldSync?(field, false) }
+        if field.editor.batchDepth == 0 { tellHost(field) }
         return true
     }
 
@@ -1925,6 +1948,7 @@ final class Screen: LoomRuntimeDelegate {
         guard !Field.secret(e) || kind == 0 || kind == 4 else { return }
         tooltips.dismiss()
         painter.menu = nil
+        if kind == 4, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(), painter.field === field else { return } }
         if KeyEntry.holds(e) {
             if kind == 4 || kind == 0 && !text.isEmpty { enter(e, KeyEntry.text(kind == 4 ? "paste" : "insert", text)) }
             return
@@ -1959,6 +1983,13 @@ final class Screen: LoomRuntimeDelegate {
         return spot(e, field, p).offset
     }
 
+    func paste(_ text: String) {
+        if painter.hostMenu != nil { return }
+        if painter.field == nil, let child = nested.values.first(where: \.editing) { return child.paste(text) }
+        if let e = painter.field?.element, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField() else { return } }
+        type(text)
+    }
+
     func type(_ text: String) {
         if painter.hostMenu != nil { return }
         hideTooltips()
@@ -1983,7 +2014,7 @@ final class Screen: LoomRuntimeDelegate {
         _ = field.unsaved()
         keep(e, code, kind: "paste")
         refresh(field)
-        onFieldSync?(field, false)
+        tellHost(field)
     }
 
     static var copy: (String) -> Bool = { text in
@@ -2006,7 +2037,10 @@ final class Screen: LoomRuntimeDelegate {
     var nestedScreens: [Screen] { Array(nested.values) }
     var holdsKeyboard: Bool { painter.field?.element != nil || focused != nil || nested.values.contains(where: \.holdsKeyboard) }
 
-    func unfocus() { focus(nil) }
+    func unfocus() {
+        wantedFocus = nil
+        focus(nil)
+    }
 
     var editing: Bool { painter.field?.element != nil || nested.values.contains(where: \.editing) }
 
@@ -2025,6 +2059,67 @@ final class Screen: LoomRuntimeDelegate {
     func face(_ spec: FontSpec) -> Face { type.palette.face(spec) }
 
     func passEvent() { passed = true }
+
+    private func handles(_ name: String) -> Bool { document.handlers.contains { $0.name == name } }
+
+    private func offers(_ name: String, _ arguments: [Value]) -> Bool {
+        let outer = passed
+        defer { passed = outer }
+        passed = false
+        return runtime.handle(name, arguments) && !passed
+    }
+
+    private func documentID(_ e: Element, _ handler: String) -> String? {
+        handles(handler) && [.textField, .searchField].contains(e.kind) ? LoomFocusTraversal.fieldId(e) : nil
+    }
+
+    private func documentTakes(_ name: String, typedInto e: Element, modifiers: UInt32) -> Bool? {
+        guard name != "space", let key = name == "tab" ? name : Self.documented[name], let id = documentID(e, "fieldKey") else { return nil }
+        let send = name == "enter" && modifiers & 5 == 0
+        return offers("fieldKey", [.string(key), .string(id), .bool(send), Self.modifiers(modifiers)])
+            || handles("key") && offers("key", [.string(key), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)])
+    }
+
+    private func documentTakes(_ text: String, pastedInto e: Element) -> Bool? {
+        documentID(e, "paste").map { offers("paste", [.string($0), .string(e.style.secretField.isEmpty ? text : "")]) }
+    }
+
+    private func settleField() -> Bool {
+        let changed = runtime.hasPendingChanges
+        if changed {
+            session.keptElements = keptElements
+            _ = session.layout(in: size)
+        }
+        guard let field = painter.field, field.element.map(Field.opens) == true, fieldIsVisible(field.element) else { return false }
+        if changed, field.sync() {
+            refresh(field)
+            tellHost(field)
+        }
+        return true
+    }
+
+    func wantFocus(_ id: String, selectAll: Bool) {
+        leaving = nil
+        if runtime.hasPendingChanges || !focusField(id, selectAll: selectAll) { wantedFocus = (id, selectAll) }
+        loom_host_redraw()
+    }
+
+    func endEditing() {
+        wantedFocus = nil
+        leaving = painter.field
+        loom_host_redraw()
+    }
+
+    private func focusField(_ id: String, selectAll: Bool) -> Bool {
+        var found: Element?
+        forEachVisibleField { e in
+            if found == nil, !e.style.disabled, Self.chain(e).contains(where: { $0.style.id == id }) { found = e }
+        }
+        guard let found else { return false }
+        unrevealed = found
+        if selectAll, painter.field?.element === found { _ = painter.field?.sync() }
+        return focus(found, selectAll: selectAll)
+    }
 
     func takes(_ name: String, modifiers: UInt32) -> Bool {
         if painter.hostMenu != nil {
@@ -2063,6 +2158,9 @@ final class Screen: LoomRuntimeDelegate {
         if name == "escape", painter.field?.edit.marked == nil, closeSwipes() { return }
         if painter.field == nil, focused == nil, let child = nested.values.first(where: \.holdsKeyboard) ?? hoveredChild { return child.key(name, modifiers: modifiers) }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key, name, field.edit.selection) == true { return }
+        if let field = painter.field, let e = field.element, field.edit.marked == nil, let taken = documentTakes(name, typedInto: e, modifiers: modifiers) {
+            guard !taken, settleField() else { return }
+        }
         if name == "tab" { return tab(back: extending) }
         if operate(name) { return }
         guard let field = painter.field, let e = field.element else { return page(name, back: extending) }
@@ -2080,7 +2178,7 @@ final class Screen: LoomRuntimeDelegate {
         func move(to spot: FieldSpot) {
             field.place(spot, extending: extending)
             refresh(field)
-            onFieldSync?(field, false)
+            tellHost(field)
         }
         func step(_ lines: Int) {
             move(to: layout.step(extending ? edit.caret : lines < 0 ? selection.lowerBound : selection.upperBound, lines: lines))
