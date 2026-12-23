@@ -47,6 +47,26 @@ public enum LoomTextMeasure {
         return style
     }
 
+    static let spanFontFields = ["size", "weight", "design", "monospaced", "digits", "features", "name", "kern", "style"]
+
+    public static func spanFontValue(_ span: LoomRecord, base: Value) -> Value {
+        var fields: [String: Value] = [:]
+        switch base {
+        case let .record(r): for (k, v) in r { fields[k] = v }
+        case .null: break
+        default: fields["size"] = base
+        }
+        for name in spanFontFields { if let v = span[name], v != .null { fields[name] = v } }
+        if let mono = span["mono"], mono != .null { fields["monospaced"] = mono }
+        if span["rounded"]?.isTruthy == true { fields["design"] = .string("rounded") }
+        switch span["font"] {
+        case let .record(r)?: for (k, v) in r { fields[k] = v }
+        case let v? where v.asDouble != nil: fields["size"] = v
+        default: break
+        }
+        return .record(LoomRecord(fields))
+    }
+
     static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
         let spans: Value
         switch args.first ?? .null {
@@ -452,8 +472,6 @@ public enum LoomTextMeasure {
 
     public static let spanLimit = 512
 
-    static let spanFontFields = ["size", "weight", "design", "monospaced", "digits", "features", "name", "kern", "style"]
-
     public static func spanFont(_ span: LoomRecord, base: Value) -> FontKey {
         spanFontKey(span, base: base)
     }
@@ -464,21 +482,7 @@ public enum LoomTextMeasure {
     }
 
     static func spanFontKey(_ span: LoomRecord, base: Value) -> FontKey {
-        var fields: [String: Value] = [:]
-        switch base {
-        case let .record(r): for (k, v) in r { fields[k] = v }
-        case .null: break
-        default: fields["size"] = base
-        }
-        for name in spanFontFields { if let v = span[name], v != .null { fields[name] = v } }
-        if let mono = span["mono"], mono != .null { fields["monospaced"] = mono }
-        if span["rounded"]?.isTruthy == true { fields["design"] = .string("rounded") }
-        switch span["font"] {
-        case let .record(r)?: for (k, v) in r { fields[k] = v }
-        case let v? where v.asDouble != nil: fields["size"] = v
-        default: break
-        }
-        return fontKey(.record(LoomRecord(fields)))
+        fontKey(spanFontValue(span, base: base))
     }
 
     public static func attributed(_ spans: [Value], font base: Value, fonts: LoomTextFontProvider? = nil) -> LoomTypesetter.Text? {
