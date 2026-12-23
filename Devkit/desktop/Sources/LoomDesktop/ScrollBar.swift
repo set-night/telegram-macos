@@ -46,7 +46,7 @@ final class ScrollBar {
     var isFrozen = false
 
     func target(at p: CGPoint, in screen: Screen) -> (track: Track, at: CGPoint)? {
-        #if os(Android)
+        #if os(Android) || os(Linux)
         return nil
         #else
         guard !isFrozen, let (e, at) = screen.hit(p, { $0.kind == .scroll && $0.maxScrollOffset > 0 }), let track = Track(e), track.contains(at),
