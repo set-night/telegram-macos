@@ -118,6 +118,11 @@ struct Track<Value: Blended> {
 }
 
 extension Track where Value == CGPoint {
+    mutating func carry(by shift: CGPoint) {
+        if let start { self.start = (CGPoint(x: start.value.x + shift.x, y: start.value.y + shift.y), start.time, start.curve) }
+        target = CGPoint(x: target.x + shift.x, y: target.y + shift.y)
+    }
+
     mutating func carry(to point: CGPoint) {
         if let start {
             let value = CGPoint(x: start.value.x + point.x - target.x, y: start.value.y + point.y - target.y)
@@ -254,6 +259,7 @@ final class Animations {
         var paint = 0
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>
+        var seen = false
 
         init(_ e: Element, _ look: Shown) {
             element = e
@@ -284,6 +290,7 @@ final class Animations {
 
     private var nodes: Set<Int32>
     private var motions: [ObjectIdentifier: Motion] = [:]
+    private var passing: Set<ObjectIdentifier> = []
     private var offsets: [ObjectIdentifier: CGPoint] = [:]
     private var lastOffsets: [ObjectIdentifier: CGPoint] = [:]
     private var paint = 0
@@ -292,8 +299,9 @@ final class Animations {
     private var tracking = false
     private var size = CGSize.zero
     var carried = false
+    var shift = CGPoint.zero
     weak var reordered: Element?
-    var update: LoomCurve?
+    var update: LoomAnimatedUpdate?
 
     init(_ document: Document) {
         nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .animation || $0.key == .colorAnimation || $0.key == .keyframes } }.map(Int32.init))
@@ -301,19 +309,36 @@ final class Animations {
 
     func follow(_ more: Set<Int32>) { nodes.formUnion(more) }
 
-    func covers(_ e: Element) -> Bool { !nodes.isEmpty && nodes.contains(e.node) }
+    func covers(_ e: Element) -> Bool { declares(e) || !passing.isEmpty && passing.contains(ObjectIdentifier(e)) }
+
+    private func declares(_ e: Element) -> Bool { !nodes.isEmpty && nodes.contains(e.node) }
+
+    func keeps(_ e: Element) -> Bool {
+        let id = ObjectIdentifier(e)
+        if let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) {
+            motion.seen = false
+            return false
+        }
+        if !declares(e) { passing.insert(id) }
+        return true
+    }
 
     func begin(at time: Double, size: CGSize, tracking: Bool) {
-        guard !nodes.isEmpty else { return }
         if !motions.isEmpty { motions = motions.filter { $0.value.paint == paint } }
+        for id in passing where motions[id].map({ $0.seen && !$0.running }) ?? true {
+            motions[id] = nil
+            passing.remove(id)
+        }
         paint += 1
         still = size != self.size
         self.tracking = tracking
         self.time = time
         self.size = size
+        carried = false
+        shift = .zero
+        guard !nodes.isEmpty else { return }
         swap(&offsets, &lastOffsets)
         offsets.removeAll(keepingCapacity: true)
-        carried = false
     }
 
     func place(_ e: Element, _ look: Shown, from start: Shown, _ curve: LoomCurve) {
@@ -351,17 +376,22 @@ final class Animations {
             return present(made, look)
         }
         motion.paint = paint
+        motion.seen = true
         let lands = still || tracking
         let own = s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
-        let curve = lands ? nil : own ?? (motion.running ? update : nil)
+        let geometry = lands ? nil : own ?? update?.curve, curve = lands ? nil : own ?? (update?.animatesEverything == true ? update?.curve : nil)
         let recolor = lands ? nil : s.colorCurve ?? curve
         let center = CGPoint(x: look.frame.midX, y: look.frame.midY)
         let slides = reordered != nil && e.layoutParent === reordered
-        if slides || carried && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
+        if slides || update == nil && carried && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) {
+            motion.center.carry(to: center)
+        } else if shift != .zero, update?.holdsRows(e) == false {
+            motion.center.carry(by: shift)
+        }
         let state = look.fill.state || motion.fill.target.state
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
         var out = look
-        let size = motion.size.aim(look.frame.size, curve, at: time), middle = motion.center.aim(center, curve, at: time)
+        let size = motion.size.aim(look.frame.size, geometry, at: time), middle = motion.center.aim(center, geometry, at: time)
         if motion.size.running || motion.center.running {
             out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
         }
