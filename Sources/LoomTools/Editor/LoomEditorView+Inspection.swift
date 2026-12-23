@@ -1,4 +1,3 @@
-import AppKit
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -43,9 +42,8 @@ extension LoomEditorView {
 
     @discardableResult
     public func hoverCode(symbol: String) -> LoomDocEntry? {
-        let range = (codeView.string as NSString).range(of: symbol)
-        guard range.location != NSNotFound else { return nil }
-        return hoverCode(at: range.location + max(0, range.length - 1))
+        guard let offset = EditorReplay.symbolOffset(symbol, in: source) else { return nil }
+        return hoverCode(at: offset)
     }
 
     public func hideCodeHover() {
@@ -59,9 +57,8 @@ extension LoomEditorView {
 
     @discardableResult
     public func jumpToDefinition(symbol: String) -> Bool {
-        let range = (codeView.string as NSString).range(of: symbol)
-        guard range.location != NSNotFound else { return false }
-        return jumpToDefinition(at: range.location + max(0, range.length - 1))
+        guard let offset = EditorReplay.symbolOffset(symbol, in: source) else { return false }
+        return jumpToDefinition(at: offset)
     }
 
     public func searchLibraryBrowser(_ query: String) {
@@ -98,21 +95,23 @@ extension LoomEditorView {
     }
 
     public func type(_ text: String) {
-        window?.makeFirstResponder(codeView)
-        for ch in text {
-            if ch == "\n" {
-                codeView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-            } else {
-                codeView.insertText(String(ch), replacementRange: NSRange(location: NSNotFound, length: 0))
-            }
-        }
-        if pendingCompile != nil { compile(immediately: true) }
+        replayEditorInput(.type(text))
     }
 
     public func saveForTesting() { save() }
 
     public func acceptCompletion() {
-        codeView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        replayEditorInput(.acceptCompletion)
+    }
+
+    private func replayEditorInput(_ input: EditorReplay) {
+        input.perform(focus: {
+            window?.makeFirstResponder(codeView)
+        }, insert: { text in
+            codeView.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }, newline: {
+            codeView.doCommand(by: #selector(LoomCodeTextView.insertNewline(_:)))
+        })
         if pendingCompile != nil { compile(immediately: true) }
     }
 

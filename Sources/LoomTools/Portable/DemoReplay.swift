@@ -1,6 +1,30 @@
 import Foundation
 @_spi(LoomTools) import LoomCore
 
+enum EditorReplay {
+    case type(String)
+    case acceptCompletion
+
+    static func symbolOffset(_ symbol: String, in source: String) -> Int? {
+        let range = (source as NSString).range(of: symbol)
+        guard range.location != NSNotFound else { return nil }
+        return range.location + max(0, range.length - 1)
+    }
+
+    func perform(focus: () -> Void, insert: (String) -> Void, newline: () -> Void) {
+        switch self {
+        case let .type(text):
+            focus()
+            for character in text {
+                if character == "\n" { newline() }
+                else { insert(String(character)) }
+            }
+        case .acceptCompletion:
+            newline()
+        }
+    }
+}
+
 struct DemoReplayLog {
     enum Step {
         case tap(String)

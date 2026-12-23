@@ -121,6 +121,11 @@ struct Access {
             if node.link == nil, Self.linked(rich) { found.append(contentsOf: links(e)) }
             guard s.accessibilityRole.hasSuffix("WithChildren") else { return }
         }
+        if e.isPager {
+            let pages = e.layoutChildren
+            if !pages.isEmpty { visit(pages[e.selectedPage], &found) }
+            return
+        }
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, &found) }
     }
 
@@ -276,7 +281,7 @@ struct Access {
     }
 
     private func segments(_ e: Element) -> [Node] {
-        let s = e.style, pose = place(e), frames = Painter.segmentFrames(e, type)
+        let s = e.style, pose = place(e), frames = screen.segmentFrames(of: e)
         return zip(SegmentOption.read(s.steps), frames).enumerated().map { index, item in
             Node(element: e, screen: screen, part: UInt32(index), role: .radioButton, frame: pose.bounds(item.1), label: item.0.title, help: s.accessibilityHelp, enabled: !s.disabled,
                  on: index == Int(s.value), allowed: s.disabled ? [.reveal] : [.press, .reveal])

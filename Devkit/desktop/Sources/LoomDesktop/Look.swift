@@ -15,8 +15,10 @@ final class Look {
 
         init(_ e: Element, _ type: Typesetter, width: CGFloat) {
             self.width = width
-            content = type.content(e, drawing: true)
-            block = type.block(e, content: content, width: width)
+            var prepared = type.content(e, drawing: true)
+            block = type.block(e, content: prepared, width: width)
+            prepared.spans = block.spans
+            content = prepared
         }
     }
 
@@ -25,6 +27,7 @@ final class Look {
     let hidden: Bool
     let skipped: Bool
     let raised: Bool
+    let groups: Bool
     let draws: Bool
     let clips: Bool
     let bounded: Bool
@@ -44,6 +47,7 @@ final class Look {
         hidden = s.hidden
         skipped = s.hidden || s.maskContent
         raised = s.zIndex != 0
+        groups = s.glassGroup >= 0
         draws = Self.draws(e.kind)
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
@@ -93,7 +97,7 @@ final class Look {
             return text
         }
         let made = Text(e, type, width: width)
-        text = made.content.marks.contains { $0.image != nil || $0.spoiler } ? nil : made
+        text = made.content.reusable ? made : nil
         return made
     }
 }
