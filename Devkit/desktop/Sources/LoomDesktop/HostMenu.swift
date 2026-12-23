@@ -354,7 +354,8 @@ extension Painter {
     private func glassPanel(_ level: HostMenu.Level, over root: Element, on canvas: Canvas) -> Bool {
         guard glass.enabled, Self.isShift(canvas.t) else { return false }
         let dark = palette.isDark, frame = level.frame, radii = Radii(HostMenu.corner).clamped(frame.size)
-        let look = GlassLook(dark: dark, keyWindow: glass.keyWindow(), radius: radii.tl)
+        var look = GlassLook()
+        (look.dark, look.keyWindow, look.radius) = (dark, glass.keyWindow(), CGFloat(radii.tl))
         guard glass.glass([GlassMember(element: root, rect: canvas.t.bounds(frame), look: look)], id: ObjectIdentifier(level.panel), spacing: nil, opacity: canvas.alpha) else { return false }
         canvas.fill(frame, radii, palette.ink(.token("background"), "background").opaque(0.35), border: 1, borderInk: Ink(1, 1, 1, dark ? 0.1 : 0.5))
         canvas.fill(frame.insetBy(dx: -0.5, dy: -0.5), Radii(radii.tl + 0.5), nil, border: 0.5, borderInk: Ink(0, 0, 0, dark ? 0.85 : 0.2))
