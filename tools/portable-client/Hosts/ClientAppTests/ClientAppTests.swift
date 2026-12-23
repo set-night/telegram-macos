@@ -2,6 +2,7 @@
 import ClientPlatform
 import Foundation
 import ImageDecodeIsolated
+import LoomCore
 import PlatformServices
 import Postbox
 import TelegramCore
@@ -53,6 +54,30 @@ final class ClientAppTests: XCTestCase {
         let opened = files.filter { !imported.contains($0) && !$0.hasPrefix("auth.") }.sorted()
         XCTAssertTrue(Set(["client.window.loom", "client.profile.loom", "chatlist.list.loom", "chat.history.list.drawn.loom", "settings.root.loom"]).isSubset(of: opened))
         for file in opened { XCTAssertNoThrow(try app.screen(String(file.dropLast(5)), libraries: { _ in }), file) }
+    }
+
+    private static let size = CGSize(width: 900, height: 640)
+
+    private static let chat: [String: Value] = ["stage": "main", "chat": ["title": "Ada Park", "status": "", "typing": "", "writable": true, "muted": false]]
+
+    func testShiftEnterStartsANewLineAndEnterSends() throws {
+        let window = try sample().screen("client.window", state: Self.chat, libraries: { _ in })
+        var sent: [String] = []
+        window.emitted = { name, arguments in
+            if name == "send" { sent.append(arguments.first?.asString ?? "") }
+            return true
+        }
+        window.frame(Self.size, scale: 1, time: 0)
+        XCTAssertTrue(window.focus(on: "draft"))
+        window.type("one")
+        window.key("enter", modifiers: 1)
+        window.type("two")
+        XCTAssertEqual(sent, [])
+        XCTAssertEqual(window.value("draft").asString, "one\ntwo")
+        window.frame(Self.size, scale: 1, time: 0.1)
+        window.key("enter", modifiers: 0)
+        XCTAssertEqual(sent, ["one\ntwo"])
+        XCTAssertEqual(window.value("draft").asString, "")
     }
 
     func testWarningSurvivesWithoutErrorOutput() {
