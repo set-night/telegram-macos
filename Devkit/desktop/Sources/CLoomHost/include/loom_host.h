@@ -90,6 +90,7 @@ uint32_t loom_image_width(uint32_t id);
 uint32_t loom_image_height(uint32_t id);
 double loom_image_duration(uint32_t id);
 bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity);
+bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity);
 
 bool loom_host_run(const char *_Nonnull title, float width, float height,
                    void (*_Nonnull frame)(float width, float height, float scale, double time),
@@ -120,6 +121,17 @@ void loom_access_action(const char *_Nonnull name);
 void loom_host_redraw(void);
 bool loom_host_active(void);
 void loom_host_wake(double seconds);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;
+bool loom_audio_start(void (*_Nonnull fill)(uint32_t frames), void (*_Nonnull lost)(void));
+void loom_audio_pause(void);
+bool loom_audio_playing(void);
+void loom_audio_push(LoomAudioSamples samples);
+static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
+    if (length > 0) { loom_audio_push((LoomAudioSamples){data, length}); }
+}
+#endif
+
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
 #ifdef _WIN32

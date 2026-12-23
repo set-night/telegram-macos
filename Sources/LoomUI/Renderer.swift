@@ -559,6 +559,11 @@ final class Renderer {
         }
     }
 
+    static func prepareContentLayer(_ content: CALayer) {
+        content.anchorPoint = .zero
+        content.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
+    }
+
     init(theme: LoomTheme, root: CALayer) {
         self.theme = theme
         self.root = root
@@ -1801,6 +1806,7 @@ final class Renderer {
         prefetchWanted = false
         TextRasterizer.shared.asyncEnabled = asyncText
         defer { TextRasterizer.shared.asyncEnabled = false }
+        LoomLayerTransaction.joinRunLoopCommit()
         CATransaction.begin()
         if let rootFrame, root.frame != rootFrame {
             CATransaction.setDisableActions(true)
@@ -1919,6 +1925,7 @@ final class Renderer {
         animation = 0
         animatesEverything = false
         if outer {
+            LoomLayerTransaction.joinRunLoopCommit()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
         }
@@ -2758,7 +2765,7 @@ final class Renderer {
                 CATransaction.setAnimationDuration(animate ? s.animation : recolor?.duration ?? 0)
             }
             l.declaresMove = animate
-            let insetsLayer = e.kind == .divider || e.kind == .image || e.kind == .spinner || e.kind == .svg || e.kind == .media || e.kind == .segments
+            let insetsLayer = e.insetsLayer
             var box = insetsLayer ? frame.inset(by: s.padding) : frame
             if insetsLayer && !preservesFractionalFrame { box = snap(box) }
             if e.kind == .divider {
@@ -4206,3 +4213,10 @@ extension Renderer {
     }
 }
 
+extension Renderer: LoomPausedLayerStore {
+    func holdsPaused(_ layer: LoomPausableLayer) -> Bool { (layer as? CALayer).map(pausedLayers.contains) ?? false }
+
+    func notePaused(_ layer: LoomPausableLayer) {
+        if let layer = layer as? CALayer { pausedLayers.add(layer) }
+    }
+}
