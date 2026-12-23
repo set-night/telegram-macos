@@ -1,6 +1,6 @@
 import Foundation
-import LoomGeometry
 #if canImport(AppKit) && canImport(CoreText)
+import AppKit
 import CoreText
 
 public protocol LoomTextFontProvider: AnyObject {
@@ -68,16 +68,6 @@ public enum LoomTextMeasure {
         guard w.isFinite, h.isFinite, w >= 0, h >= 0, result.lines >= 0 else { return nil }
         if name == "text.drawingSize" { return .list([.double(w), .double(h)]) }
         return .list([.double(name == "text.measure" ? w.rounded(.up) : w), .double(h), .int(result.lines)])
-    }
-
-    static func outlineTransform(at position: LoomPoint, advance: CGFloat) -> LoomTransform {
-        LoomTransform(a: 1, b: 0, c: 0, d: -1, tx: position.x - advance / 2, ty: -position.y)
-    }
-
-    static func outlineRect(_ bounds: LoomRect, scale: CGFloat) -> LoomRect {
-        let ink = bounds.insetBy(dx: -2 / scale, dy: -2 / scale)
-        return LoomRect(x: floor(ink.minX * scale) / scale, y: floor(ink.minY * scale) / scale,
-                        width: ceil(ink.width * scale + 1) / scale, height: ceil(ink.height * scale + 1) / scale)
     }
 
     #if canImport(AppKit) && canImport(CoreText)
@@ -249,9 +239,8 @@ public enum LoomTextMeasure {
 
     public static func outline(_ text: String, font: LoomFont, scale: CGFloat) -> (path: CGPath, rect: CGRect)? {
         guard scale > 0 else { return nil }
-        let string = LoomTypesetter.Text(text, font: font)
-        let advance = string.size.width
-        let line = string.line
+        let advance = (text as NSString).size(withAttributes: [.font: font]).width
+        let line = LoomTypesetter.line(text, font: font)
         let path = CGMutablePath()
         for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
             let count = CTRunGetGlyphCount(run)
@@ -263,12 +252,13 @@ public enum LoomTextMeasure {
             CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
             for i in 0..<count {
                 guard let glyphPath = CTFontCreatePathForGlyph(ctFont, glyphs[i], nil) else { continue }
-                let transform = outlineTransform(at: LoomPoint(positions[i]), advance: advance)
-                path.addPath(glyphPath, transform: transform.cgAffineTransform)
+                path.addPath(glyphPath, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[i].x - advance / 2, ty: -positions[i].y))
             }
         }
         guard !path.isEmpty else { return nil }
-        return (path, outlineRect(LoomRect(path.boundingBoxOfPath), scale: scale).cgRect)
+        let ink = path.boundingBoxOfPath.insetBy(dx: -2 / scale, dy: -2 / scale)
+        let rect = CGRect(x: floor(ink.minX * scale) / scale, y: floor(ink.minY * scale) / scale, width: ceil(ink.width * scale + 1) / scale, height: ceil(ink.height * scale + 1) / scale)
+        return (path, rect)
     }
 
     static let linesLimit = 16_384

@@ -75,13 +75,8 @@ public struct LoomElementSource {
         let old = try LoomElementSource(prior)
         let a = try old.node(id), b = try node(id)
         guard a.name == b.name else { throw problem("Element kind changed") }
-        let previous = try old.range(a, property: property)
-        let current = try range(b, property: property)
-        if current.isEmpty, let index = a.modifiers.firstIndex(where: { $0.name == property }) {
-            return try insertingModifier(at: index, of: a, from: old, into: b)
-        }
-        let replacement = old.source.substring(with: NSRange(previous))
-        let result = source.replacingCharacters(in: NSRange(current), with: replacement)
+        let replacement = old.source.substring(with: NSRange(try old.range(a, property: property)))
+        let result = source.replacingCharacters(in: NSRange(try range(b, property: property)), with: replacement)
         guard result != source as String else { throw problem("Nothing to restore") }
         return result
     }
