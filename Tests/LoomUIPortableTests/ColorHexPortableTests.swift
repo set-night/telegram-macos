@@ -1,6 +1,6 @@
 import Foundation
+import LoomCore
 import XCTest
-@testable import LoomUI
 
 final class ColorHexPortableTests: XCTestCase {
     func testRGBPreservesRoundingClampingAndCase() {

@@ -59,6 +59,70 @@ public enum LoomMotionPreferences {
 
 extension NSImage: LoomPictureSource {
     package func picture(in rect: inout CGRect) -> CGImage? { cgImage(forProposedRect: &rect, context: nil, hints: nil) }
+
+    public var _cgImage: CGImage? { cgImage(forProposedRect: nil, context: nil, hints: nil) }
+}
+
+public final class LoomSystemHapticPerformer: LoomHapticPerformer {
+    public init() {}
+
+    public func perform(_ kind: LoomHapticKind, timing: LoomHapticTiming) {
+        NSHapticFeedbackManager.defaultPerformer.perform(kind.feedbackPattern, performanceTime: timing.performanceTime)
+    }
+}
+
+private extension LoomHapticKind {
+    var feedbackPattern: NSHapticFeedbackManager.FeedbackPattern {
+        switch self {
+        case .generic: return .generic
+        case .alignment: return .alignment
+        case .levelChange: return .levelChange
+        }
+    }
+}
+
+private extension LoomHapticTiming {
+    var performanceTime: NSHapticFeedbackManager.PerformanceTime {
+        switch self {
+        case .now: return .now
+        case .drawCompleted: return .drawCompleted
+        }
+    }
+}
+
+public extension NSTextField {
+    func setCursorToEnd() {
+        let end = NSRange(location: stringValue.utf16.count, length: 0)
+        textView?.setSelectedRange(end)
+    }
+
+    var textView: NSTextView? {
+        let textView = window?.fieldEditor(true, for: self) as? NSTextView
+        textView?.backgroundColor = .clear
+        textView?.drawsBackground = true
+        return textView
+    }
+}
+
+public extension MTLDevice {
+    var loomUnifiedMemory: Bool {
+        if #available(macOS 10.15, *) { return hasUnifiedMemory }
+        return false
+    }
+}
+
+public extension ProcessInfo {
+    var loomLowPowerMode: Bool {
+        if #available(macOS 12.0, *) { return isLowPowerModeEnabled }
+        return false
+    }
+}
+
+extension MTLCommandBuffer {
+    package var loomGPUSeconds: Double {
+        guard #available(macOS 10.15, *) else { return 0 }
+        return gpuEndTime - gpuStartTime
+    }
 }
 
 public extension LoomHost {
