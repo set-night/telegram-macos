@@ -1,0 +1,228 @@
+name: Check Instant Page and Lockdown on arm64
+on:
+  push:
+    branches: ['ci/instant-lockdown-arm-e738b1971']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, fetch-depth: 3 }
+      - name: Check Xcode and the original revisions
+        id: machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          sw_vers
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 26.6'
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+          swift --version | grep -F 'Swift version 6.3.3'
+          test "$(git rev-parse HEAD^)" = e738b1971980700aa8b2149090ebfebd7fbd6e2c
+          test "$(git rev-parse HEAD^^2)" = f5dd0cf6fd07926f9360150c1e4d8e489cb85051
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/check.yml
+      - name: Instant Page inputs at e738b1971
+        id: page
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git ls-tree HEAD packages/{PlatformMac,PlatformServices,InstantPageUI,Loom}
+          test "$(git rev-parse HEAD:packages/PlatformMac)" = 7c2a75de0d9cde2a9c5ed880c07d532dd5829242
+          test "$(git rev-parse HEAD:packages/PlatformServices)" = a3d3f41fc48a941252e2d852784a0cc57f2b3388
+          test "$(git rev-parse HEAD:packages/InstantPageUI)" = 2838e8f0b357b1709e2c0d03638cad304ed2d1d4
+          test "$(git rev-parse HEAD:packages/Loom)" = 38a246add08f1fa8792afd3b32c47bccfdc90476
+          test "$(git rev-parse HEAD:packages/LoomTelegram)" = 343f725d56f7abb2c4fb0ade65398399d200fd4b
+          test "$(git rev-parse HEAD:packages/Strings)" = d9ef6f6c0e1eb2bf60393500d2b06c6b22acefd8
+          test "$(git rev-parse HEAD:packages/PlatformIsolation)" = ae8e68d861ac72a32c6566c34e713c50524f0fd3
+          test "$(git rev-parse HEAD:packages/BoundedInflate)" = a0b31bee37540eefa861abca8fd0fc41f9cea9ac
+          test "$(git rev-parse HEAD:packages/LoomAppKit/Sources/LoomAppKit)" = 7d1a7a0c269015a05d5b57ca0f5952235d706d7d
+          previous=942a26ad51027a226402b95aee46fb94d207423f
+          git fetch --depth=1 --no-tags origin "$previous"
+          test "$(git rev-parse "$previous:packages/InstantPageHarness")" = c5a6452d110adf542501ad7bbe1a122683dc871d
+          test "$(git rev-parse "$previous:packages/LoomCI")" = 0715391c387f8b22d1193736e71b7d52d9c661f7
+          git restore --source="$previous" --worktree -- packages/InstantPageHarness packages/LoomCI
+          test "$(git hash-object packages/LoomCI/Sources/LoomCore/VoiceBlob.swift)" = ccb27993b285107f003956e27da6a79326cb3ef3
+          echo "Isolated harness only. No private telegram-ios, app, or Metal shaders."
+          echo "Uses Telegram module and LoomScreenController stand-ins, plus the earlier embed for comparison."
+          mv packages/InstantPageHarness/Sources/InstantPageUI/PictureReader.swift "$RUNNER_TEMP/"
+          verified=0
+          for file in packages/InstantPageHarness/Sources/{InstantPageUI,InstantPageState}/*.swift packages/InstantPageHarness/Sources/InstantPageUI/Loom/* packages/InstantPageHarness/Tests/{InstantPageStateTests/InstantPageStateTests,InstantPageUITests/InstantPageGifFocusTests}.swift; do
+            real=packages/InstantPageUI/${file#packages/InstantPageHarness/}
+            case $file in */Stand.swift) echo "stand-in $file";; *) cmp "$file" "$real"; verified=$((verified+1)); echo "same $real";; esac
+          done
+          test "$verified" = 17
+          harness=packages/InstantPageHarness
+          test "$(git rev-parse "$previous:$harness/Sources/FoundationUtils")" = "$(git rev-parse HEAD:packages/FoundationUtils/Sources/FoundationUtils)"
+          cmp "$harness/Sources/InAppSettings/Shortcuts.swift" packages/InAppSettings/Sources/InAppSettings/Shortcuts.swift
+          cp -R packages/LoomAppKit/Sources/LoomAppKit/. "$harness/Sources/LoomAppKit/"
+          diff -qr packages/LoomAppKit/Sources/LoomAppKit "$harness/Sources/LoomAppKit"
+          matched=0
+          while IFS= read -r path; do
+            cmp "$harness/Sources/LoomAppKit/$path" "packages/LoomAppKit/Sources/LoomAppKit/$path"
+            matched=$((matched+1))
+            echo "same LoomAppKit/$path"
+          done < <(git ls-tree -r --name-only HEAD:packages/LoomAppKit/Sources/LoomAppKit)
+          test "$matched" = 25
+          echo "Matched $verified Instant Page and $matched LoomAppKit inputs."
+          python3 -I - <<'PY'
+          from pathlib import Path
+          manifest = Path("packages/InstantPageHarness/Package.swift")
+          data = manifest.read_text()
+          data = data.replace('let pictures = Context.environment["PICTURES"] == "1"\n\n', '')
+          data = data.split('    ] + (pictures ? [')[0] + '    ]\n)\n'
+          manifest.write_text(data)
+          PY
+          test "$(git hash-object packages/InstantPageHarness/Package.swift)" = e31cbe65946df543bc613a9f064c2955d70134d5
+          sed -i '' 's@path: "../Loom"@path: "../LoomCI"@' packages/{PlatformMac,LoomTelegram}/Package.swift
+          sed -i '' 's/\.macOS(\.v10_13)/.macOS(.v12)/' packages/{LoomCI,InstantPageHarness,InstantPageUI,PlatformMac,PlatformIsolation,PlatformServices,BoundedInflate,LoomTelegram,Strings}/Package.swift
+          git diff --exit-code HEAD -- packages/{PlatformMac,PlatformServices,InstantPageUI,LoomAppKit}/{Sources,Tests}
+          swift package --package-path "$harness" dump-package > "$RUNNER_TEMP/manifest.json"
+      - name: Six PlatformMac tests with WKWebView
+        id: wk
+        if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path packages/PlatformMac --scratch-path "$RUNNER_TEMP/article-spm" --jobs 3 --filter MacWebEmbedTests 2>&1 | tee "$RUNNER_TEMP/web.log"
+          grep -F "Test Suite 'MacWebEmbedTests' passed" "$RUNNER_TEMP/web.log"
+          grep -F 'Executed 6 tests, with 0 failures' "$RUNNER_TEMP/web.log"
+      - name: Isolated article, navigation, state, GIF and old vs new embeds
+        id: article
+        if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path packages/InstantPageHarness --scratch-path "$RUNNER_TEMP/article-spm" --jobs 3 2>&1 | tee "$RUNNER_TEMP/article.log"
+          grep -F 'Executed 15 tests, with 0 failures' "$RUNNER_TEMP/article.log"
+      - name: Lockdown candidate on f5dd0cf6f in a separate tree
+        id: lockdown
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=f5dd0cf6fd07926f9360150c1e4d8e489cb85051
+          test "$(git rev-parse "$base:packages/PlatformMac")" = 0295110d2bd1b275e02dfe838c964d038bbaefb5
+          test "$(git rev-parse "$base:packages/PlatformServices")" = 7114a82b8c1061f7d2f3a848fb5ba53640b2b96f
+          test "$(git rev-parse "$base:packages/PlatformIsolation")" = ae8e68d861ac72a32c6566c34e713c50524f0fd3
+          test "$(git rev-parse "$base:packages/BoundedInflate")" = a0b31bee37540eefa861abca8fd0fc41f9cea9ac
+          test "$(git rev-parse "$base:packages/LoomTelegram")" = 343f725d56f7abb2c4fb0ade65398399d200fd4b
+          test "$(git rev-parse "$base:packages/Strings")" = d9ef6f6c0e1eb2bf60393500d2b06c6b22acefd8
+          test "$(git rev-parse "$base:packages/LoomAppKit/Sources/LoomAppKit")" = 7d1a7a0c269015a05d5b57ca0f5952235d706d7d
+          test "$(git rev-parse "$base:packages/InAppSettings/Sources/InAppSettings/Shortcuts.swift")" = d1e77995464c5fb9939c28da0a13fe317fa40301
+          test "$(git rev-parse "$base:packages/Loom")" = 38a246add08f1fa8792afd3b32c47bccfdc90476
+          test "$(git rev-parse "$base:packages/LockdownMode")" = 2e2cf18fd846e916ba68b49fc3fe73f9050bad16
+          out="$RUNNER_TEMP/lockdown-source"
+          mkdir "$out"
+          git archive "$base" packages/PlatformMac packages/PlatformServices packages/PlatformIsolation packages/BoundedInflate packages/LoomTelegram packages/Strings packages/LoomAppKit/Sources/LoomAppKit packages/InAppSettings/Sources/InAppSettings/Shortcuts.swift | tar -xf - -C "$out"
+          previous=3b61cf56557a2160e5970203b237fe5340559d88
+          git fetch --depth=1 --no-tags origin "$previous"
+          test "$(git rev-parse "$previous:packages/LockdownMode")" = f0f155819d6585d528f42eac6a8411e2b963cacd
+          test "$(git rev-parse "$previous:packages/LockdownHarness")" = 88aeed208c8c48d1f265491e72a2152cb203aca3
+          test "$(git rev-parse "$previous:packages/LoomCI")" = 0715391c387f8b22d1193736e71b7d52d9c661f7
+          git archive "$previous" packages/LockdownHarness packages/LoomCI | tar -xf - -C "$out"
+          cd "$out"
+          test "$(git hash-object packages/LoomCI/Sources/LoomCore/VoiceBlob.swift)" = ccb27993b285107f003956e27da6a79326cb3ef3
+          harness=packages/LockdownHarness
+          verified=0
+          for file in "$harness"/Sources/LockdownDialogs/*.swift "$harness"/Sources/LockdownDialogs/Resources/LockdownWarning.tgs "$harness"/Sources/LockdownParticles/*.swift "$harness"/Tests/LockdownParticlesTests/*.swift "$harness"/Tests/LockdownDialogsTests/*.swift; do
+            case "$file" in */AlertsTestTheme.swift) continue;; esac
+            path=packages/LockdownMode/${file#packages/LockdownHarness/}
+            test "$(git hash-object "$file")" = "$(git -C "$GITHUB_WORKSPACE" rev-parse "$previous:$path")"
+            git -C "$GITHUB_WORKSPACE" ls-tree "$previous" "$path"
+            verified=$((verified+1))
+          done
+          test "$verified" = 9
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse "$previous:packages/LockdownHarness/Sources/FoundationUtils")" = "$(git -C "$GITHUB_WORKSPACE" rev-parse f5dd0cf6fd07926f9360150c1e4d8e489cb85051:packages/FoundationUtils/Sources/FoundationUtils)"
+          cmp "$harness/Sources/InAppSettings/Shortcuts.swift" packages/InAppSettings/Sources/InAppSettings/Shortcuts.swift
+          cp -R packages/LoomAppKit/Sources/LoomAppKit/. "$harness/Sources/LoomAppKit/"
+          diff -qr packages/LoomAppKit/Sources/LoomAppKit "$harness/Sources/LoomAppKit"
+          matched=0
+          while IFS= read -r path; do
+            cmp "$harness/Sources/LoomAppKit/$path" "packages/LoomAppKit/Sources/LoomAppKit/$path"
+            matched=$((matched+1))
+            echo "same LoomAppKit/$path"
+          done < <(git -C "$GITHUB_WORKSPACE" ls-tree -r --name-only f5dd0cf6fd07926f9360150c1e4d8e489cb85051:packages/LoomAppKit/Sources/LoomAppKit)
+          test "$matched" = 25
+          echo "Matched $verified Lockdown and $matched LoomAppKit inputs."
+          sed -i '' 's@path: "../Loom"@path: "../LoomCI"@' packages/{PlatformMac,LoomTelegram}/Package.swift
+          sed -i '' 's/\.macOS(\.v10_13)/.macOS(.v12)/' packages/{LoomCI,LockdownHarness,PlatformMac,PlatformIsolation,PlatformServices,BoundedInflate,LoomTelegram,Strings}/Package.swift
+          echo "Only the isolated harness. Theme and InputDataUI stand-ins. No Telegram app, private Telegram iOS or Loom metal shader assets."
+          cat > "$harness/Tests/LockdownDialogsTests/CaptionRasterTests.swift" <<'SWIFT'
+          import Colors
+          import CoreGraphics
+          import Foundation
+          import LoomCore
+          import LoomUI
+          import Metal
+          import PlatformServices
+          import XCTest
+
+          final class CaptionRasterTests: XCTestCase {
+              func testCaptionPixelsBeforeMetalUpload() throws {
+                  print("Default Metal device", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")
+                  AlertsTestTheme.installIfNeeded()
+                  let label = LoomCoreTextBackend.Label("Slide to confirm", font: LoomFont.systemFont(ofSize: 14, weight: .medium), color: PlatformColor(red: 0.9, green: 0.4, blue: 0.1, alpha: 0.8).cgColor)
+                  let bounds = CGRect(x: 0, y: 0, width: 125.3, height: 20.2)
+                  for scale in [1, 2] as [CGFloat] {
+                      let width = Int(ceil(bounds.width * scale)), height = Int(ceil(bounds.height * scale))
+                      let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                      context.scaleBy(x: scale, y: scale)
+                      label.draw(in: bounds, context: context)
+                      let original = [UInt8](try XCTUnwrap(context.makeImage()?.dataProvider?.data) as Data)
+                      let image = try XCTUnwrap(LoomRaster.image(in: bounds, scale: scale, flipped: false, draw: { label.draw(in: bounds, context: $0) }))
+                      let updated = [UInt8](try XCTUnwrap(image.dataProvider?.data) as Data)
+                      guard image.width == width, image.height == height, image.bytesPerRow >= width * 4,
+                            updated.count >= image.bytesPerRow * height, original.count >= width * height * 4 else {
+                          XCTFail("Unexpected bitmap dimensions or stride")
+                          return
+                      }
+                      XCTAssertGreaterThan(original.max() ?? 0, 0)
+                      var worst = 0
+                      for y in 0..<height {
+                          for x in 0..<width {
+                              for (rgba, bgra) in [(0, 2), (1, 1), (2, 0), (3, 3)] {
+                                  let a = Int(original[(y * width + x) * 4 + rgba])
+                                  let b = Int(updated[y * image.bytesPerRow + x * 4 + bgra])
+                                  worst = max(worst, abs(a - b))
+                              }
+                          }
+                      }
+                      print("Caption scale", scale, "size", width, height, "stride", image.bytesPerRow, "maximum channel delta", worst)
+                      XCTAssertLessThanOrEqual(worst, 1)
+                  }
+              }
+          }
+          SWIFT
+
+          swift package --package-path "$harness" dump-package > "$RUNNER_TEMP/lockdown-manifest.json"
+      - name: Run particle rules, session, no-drawing fallback and native CPU raster comparison
+        id: particle
+        if: ${{ !cancelled() && steps.lockdown.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lockdown-source"
+          swift test --package-path packages/LockdownHarness --scratch-path "$RUNNER_TEMP/lockdown-spm" --jobs 3 --filter 'ConfirmationParticlesTests|LockdownConfirmationSessionTests|ConfirmationWithoutParticlesTests|CaptionRasterTests' 2>&1 | tee "$RUNNER_TEMP/lockdown.log"
+          grep -F "Test Suite 'CaptionRasterTests' passed" "$RUNNER_TEMP/lockdown.log"
+          grep -F 'Executed 11 tests, with 0 failures' "$RUNNER_TEMP/lockdown.log"
+      - name: Report Metal results separately including any skips
+        id: metal
+        if: ${{ !cancelled() && steps.particle.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lockdown-source"
+          swift test --package-path packages/LockdownHarness --scratch-path "$RUNNER_TEMP/lockdown-spm" --skip-build --filter 'ConfirmationParticleRenderingTests' 2>&1 | tee "$RUNNER_TEMP/metal.log"
+          grep -F 'Executed 2 tests' "$RUNNER_TEMP/metal.log"
+          if grep -Ei 'skipped|Metal is unavailable' "$RUNNER_TEMP/metal.log"; then
+            echo '::notice::One or more GPU checks skipped. No GPU parity conclusion.'
+          fi
