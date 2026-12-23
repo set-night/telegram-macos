@@ -90,6 +90,108 @@ final class LoomRaisedView: NSView {
     }
 }
 
+public final class LoomInteractionView: NSView {
+    weak var host: LoomView?
+    let elementId: String
+    var capturesSnapshot = true
+
+    init(host: LoomView, elementId: String) {
+        self.host = host
+        self.elementId = elementId
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override var isFlipped: Bool { true }
+
+    public override var isHidden: Bool {
+        didSet { if isHidden != oldValue { syncHold() } }
+    }
+
+    public override func makeBackingLayer() -> CALayer {
+        let layer = LoomInteractionLayer()
+        layer.onOpacity = { [weak self] in self?.syncHold() }
+        return layer
+    }
+
+    private(set) var isHeld = false
+
+    private func syncHold() {
+        let hold = LoomInteractionRules.isHeld(isHidden: isHidden, opacity: layer?.opacity)
+        guard hold != isHeld, let host else { return }
+        isHeld = hold
+        host.setInteractionHeld(hold, id: elementId)
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    public override func accessibilityIsIgnored() -> Bool { true }
+
+    public var elementSnapshot: CGImage? {
+        capturesSnapshot ? host?.snapshot(id: elementId) : nil
+    }
+
+    public override func copy() -> Any {
+        let view = NSView(frame: bounds)
+        view.wantsLayer = true
+        view.layer?.contents = elementSnapshot
+        view.layer?.contentsGravity = .resize
+        view.layer?.masksToBounds = true
+        if let host = host, let e = host.element(id: elementId), let layer = e.interactionLayer {
+            view.layer?.cornerRadius = layer.cornerRadius
+        }
+        return view
+    }
+}
+
+final class LoomInteractionLayer: CALayer {
+    var onOpacity: (() -> Void)?
+
+    override var opacity: Float {
+        didSet { if opacity != oldValue { onOpacity?() } }
+    }
+}
+
+public extension LoomView {
+    func interactionView(id: String) -> NSView? {
+        interactionView(id: id, capturesSnapshot: true)
+    }
+
+    func interactionView(id: String, capturesSnapshot: Bool) -> NSView? {
+        guard let e = element(id: id) else {
+            dropInteractionProxy(id: id)
+            return nil
+        }
+        let frame = rect(of: e)
+        guard LoomInteractionRules.hasProxy(frame, in: bounds) else {
+            dropInteractionProxy(id: id)
+            return nil
+        }
+        let proxy: LoomInteractionView
+        if let current = interactionProxies[id] {
+            proxy = current
+        } else {
+            pruneDetachedInteractionProxies()
+            proxy = LoomInteractionView(host: self, elementId: id)
+            interactionProxies[id] = proxy
+        }
+        proxy.capturesSnapshot = capturesSnapshot
+        if proxy.frame != frame { proxy.frame = frame }
+        let cornerRadius = Self.interactionCornerRadius(e, frame: frame)
+        if proxy.layer?.cornerRadius != cornerRadius { proxy.layer?.cornerRadius = cornerRadius }
+        if proxy.superview !== self { addSubview(proxy, positioned: .below, relativeTo: nil) }
+        return proxy
+    }
+}
+
+extension Element {
+    var interactionLayer: CALayer? { renderObject as? CALayer }
+}
+
 extension Renderer {
     static func reaches(_ l: CALayer, _ top: CALayer) -> Bool {
         var x: CALayer? = l
