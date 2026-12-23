@@ -389,3 +389,122 @@ extension LoomDeveloperTools {
                      phases: [openPhase, updatePhase, scrollPhase], functions: functions, faults: faults)
     }
 }
+
+enum LoomPreviewInk {
+    struct Symbol {
+        private let image: NSImage
+
+        init?(_ name: String, size: Double) {
+            guard #available(macOS 11.0, *), let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: .regular)) else { return nil }
+            self.image = image
+        }
+
+        func tinted(_ color: CGColor?, scale: CGFloat) -> CGImage? {
+            let color = color.flatMap(NSColor.init(cgColor:)) ?? .gray
+            let tinted = NSImage(size: image.size, flipped: false) { rect in
+                image.draw(in: rect)
+                color.setFill()
+                rect.fill(using: .sourceIn)
+                return true
+            }
+            return LoomTheme.rasterize(tinted, scale: scale)
+        }
+    }
+
+    static func label(_ text: String, in rect: CGRect, on canvas: CGContext) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        (text as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white, .paragraphStyle: paragraph])
+    }
+
+    static func png(_ image: CGImage) -> Data? { NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
+
+    static func image(at url: URL) -> CGImage? {
+        NSImage(contentsOf: url).flatMap { image in
+            var rect = CGRect(origin: .zero, size: image.size)
+            return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+        }
+    }
+}
+
+extension LoomTheme {
+    static func rasterize(_ image: NSImage, scale: CGFloat) -> CGImage? {
+        let width = Int((image.size.width * scale).rounded(.up)), height = Int((image.size.height * scale).rounded(.up))
+        guard (1...1024).contains(width), (1...1024).contains(height),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: CGRect(origin: .zero, size: image.size))
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
+}
+
+#if DEBUG
+extension DevInspectorTree {
+    public static func windowRect(_ rect: CGRect, in view: NSView) -> CGRect {
+        let converted = view.convert(rect, to: nil)
+        let height = view.window?.contentView?.bounds.height ?? converted.maxY
+        return CGRect(x: converted.minX, y: height - converted.maxY, width: converted.width, height: converted.height)
+    }
+
+    public static func loom(_ view: LoomView, screen: String?, depth: Int, limit: Int, element: String? = nil, question: String? = nil, tokens: Int = 8000) -> [String: Any] {
+        var flags: [String: Element] = [:]
+        for element in view.elements(where: { !$0.style.id.isEmpty }, limit: max(limit, 1) * 4) where flags[element.style.id] == nil {
+            flags[element.style.id] = element
+        }
+        let active = view.activeElement
+        let items = view.agentTree(limit: limit, details: true, element: element, question: question, tokens: tokens)
+        return tree(title: view.runtime.document.title, bounds: view.bounds, screen: screen, depth: depth, items: items, convert: { windowRect($0, in: view) }) { id in
+            guard let element = flags[id] else { return nil }
+            return (element.style.disabled, element === active, !view.automationVisible(element))
+        }
+    }
+
+    public static func element(_ id: String, in view: LoomView) -> CGRect? {
+        guard let element = view.elements(where: { $0.style.id == id }, limit: 1).first else { return nil }
+        return view.absoluteFrame(element)
+    }
+
+    public static func loomViews(in root: NSView) -> [LoomView] {
+        var out: [LoomView] = []
+        func visit(_ view: NSView) {
+            if view.isHidden { return }
+            if let loom = view as? LoomView {
+                out.append(loom)
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(root)
+        return out
+    }
+
+    public static func legacy(_ root: NSView, depth: Int, limit: Int) -> [[String: Any]] {
+        var out: [[String: Any]] = []
+        func visit(_ view: NSView, _ level: Int) {
+            guard out.count < limit, level <= depth, !view.isHidden, view.alphaValue > 0 else { return }
+            let text = view is NSSecureTextField ? nil : (view as? NSTextField)?.stringValue
+            let loom = view is LoomView
+            out.append(legacyItem(name: NSStringFromClass(type(of: view)), depth: level, frame: windowRect(view.bounds, in: view), identifier: view.accessibilityIdentifier(), text: text, loom: loom))
+            if loom { return }
+            for child in view.subviews { visit(child, level + 1) }
+        }
+        visit(root, 0)
+        return out
+    }
+
+    public static func view(axid: String, in root: NSView) -> NSView? {
+        if root.accessibilityIdentifier() == axid { return root }
+        for child in root.subviews where !child.isHidden {
+            if let found = view(axid: axid, in: child) { return found }
+        }
+        return nil
+    }
+}
+#endif
