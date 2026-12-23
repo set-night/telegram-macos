@@ -110,6 +110,26 @@ final class MprisMediaControlsTests: XCTestCase {
         XCTAssertEqual(bus.takeCalls(), ["seeked 10000000"])
     }
 
+    func testRepeatedShortBufferingStalls() {
+        publish(elapsed: 10)
+        for elapsed in [11.0, 12.0] {
+            clock += 1
+            publish(elapsed: elapsed, rate: 0)
+            clock += 0.4
+            publish(elapsed: elapsed)
+        }
+        XCTAssertEqual(bus.takeCalls(), ["export", "seeked 12000000"])
+    }
+
+    func testUpdatesAtTheEndDoNotReportAnotherSeek() {
+        publish(elapsed: 59.8)
+        for _ in 0 ..< 4 {
+            clock += 0.3
+            publish(elapsed: 60)
+        }
+        XCTAssertEqual(bus.takeCalls(), ["export"])
+    }
+
     func testANewTrackGetsItsOwnIdentifierWithoutSeeked() {
         publish(elapsed: 40)
         publish("Next")

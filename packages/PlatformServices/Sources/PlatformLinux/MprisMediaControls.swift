@@ -60,7 +60,8 @@ public final class MprisMediaControls: PlatformMediaControls {
         var at: Double
 
         func expected(at time: Double) -> Double {
-            position + (player.status == .playing ? max(0, time - at) * player.rate : 0)
+            let advance = player.status == .playing ? max(0, time - at) * player.rate : 0
+            return min(position + advance, player.metadata.length.map { Double($0) / 1_000_000 } ?? .infinity)
         }
     }
 
@@ -128,9 +129,9 @@ public final class MprisMediaControls: PlatformMediaControls {
             return
         }
         let changed = player.changes(from: last.player)
-        let jumped = player.metadata.trackID == last.player.metadata.trackID
-            && abs(position - last.expected(at: time)) > (last.player.status == .playing ? 0.5 : 0.01)
-        shown = Shown(player: player, position: position, at: time)
+        let expected = player.metadata.trackID == last.player.metadata.trackID ? last.expected(at: time) : position
+        let jumped = abs(position - expected) > (last.player.status == .playing ? 0.5 : 0.01)
+        shown = Shown(player: player, position: jumped ? position : expected, at: time)
         lock.unlock()
         if !changed.isEmpty { bus.update(player, changed: changed) }
         if jumped { bus.seeked(to: Self.microseconds(position)) }
