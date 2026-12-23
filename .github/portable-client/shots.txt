@@ -1,0 +1,4 @@
+menu-Day --theme Day --wait 8 --click 150,435 --wait 3 --menu 400,675 --wait 1
+editing-Day --theme Day --wait 8 --click 150,85 --wait 4 --scroll 700,400,0,3000 --wait 2 --menu 700,170 --wait 1 --click 740,255 --wait 1 --click 150,435 --wait 3 --click 150,85 --wait 4 --scroll 700,400,0,1 --wait 2
+menu-Night --theme Night --wait 8 --click 150,435 --wait 3 --menu 400,675 --wait 1
+editing-Night --theme Night --wait 8 --click 150,85 --wait 4 --scroll 700,400,0,3000 --wait 2 --menu 700,170 --wait 1 --click 740,255 --wait 1 --click 150,435 --wait 3 --click 150,85 --wait 4 --scroll 700,400,0,1 --wait 2
