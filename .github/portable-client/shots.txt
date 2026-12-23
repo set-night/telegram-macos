@@ -1,0 +1,4 @@
+list-Day --theme Day
+list-Night --theme Night
+chat-Day --theme Day --click 150,85 --wait 5 --scroll 700,400,0,60 --wait 2
+chat-Night --theme Night --click 150,85 --wait 5 --scroll 700,400,0,60 --wait 2
