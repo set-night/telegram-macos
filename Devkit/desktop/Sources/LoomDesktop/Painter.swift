@@ -15,6 +15,7 @@ final class Painter {
         }
     }
     private var active = false
+    var lag = 0.0
     private var dustTime = 0.0
     private var window = CGRect.zero
     var hovered: Element?
@@ -131,7 +132,9 @@ final class Painter {
         return false
     }
 
-    private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
+    private func drawChildren(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, copied: Bool = false) {
+        if !copied, let copies = look.copies { return replicate(copies, e, canvas) { drawChildren(e, look, $0, visible, copied: true) } }
+        if look.masks, masked(e, canvas, visible) { return }
         if let reorder, reorder.isLifted {
             if e === reorder.container { gap(reorder, canvas) }
             if e === reorder.loop { return drawRows(reorder, canvas, visible) }
@@ -156,9 +159,9 @@ final class Painter {
         }
     }
 
-    private func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
+    func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         if hidesDividers, e.kind == .divider { return }
-        if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        if e.kind.isTransparent { return drawChildren(e, look, canvas, visible) }
         var c = canvas
         let shown = animated(e), swipe = swipes.swipe(e)
         c.alpha *= shown?.opacity ?? look.opacity
@@ -191,14 +194,14 @@ final class Painter {
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), radii, visible) }
         guard !leaf else { return }
-        guard look.clips else { return drawChildren(e, c, visible) }
+        guard look.clips else { return drawChildren(e, look, c, visible) }
         let scrolls = e.kind.isScroll
         c.clipping(bounds, radii) { clipped in
             var inner = clipped
             if scrolls { inner.t = clipped.t.moved(-e.scrollOffset.x.native, -e.scrollOffset.y.native) }
             let carried = animations.carried
             if scrolls { animations.carried = animations.scrolled(e) }
-            drawChildren(e, inner, visible.shared(area))
+            drawChildren(e, look, inner, visible.shared(area))
             animations.carried = carried
         }
         if scrolls { scroller(e, c) }
@@ -242,7 +245,7 @@ final class Painter {
         func body(_ canvas: Canvas) {
             if reorder.hasPlate { canvas.fill(slot, palette.ink(Self.background(of: reorder.container)?.color ?? .token("background"), "background")) }
             hidesDividers = true
-            drawChildren(reorder.row, canvas, Area(window))
+            drawChildren(reorder.row, look(reorder.row), canvas, Area(window))
             hidesDividers = false
         }
         canvas.clipping(slot, Radii()) { inner in
@@ -250,7 +253,7 @@ final class Painter {
         }
     }
 
-    private func animated(_ e: Element) -> Shown? {
+    func animated(_ e: Element) -> Shown? {
         guard animations.covers(e) else { return nil }
         let shown = shown(e)
         guard shown.running else { return nil }
@@ -274,7 +277,7 @@ final class Painter {
         }
     }
 
-    private func fill(_ e: Element) -> Tone {
+    func fill(_ e: Element) -> Tone {
         let s = e.style
         if s.pathData.isEmpty, pressed === e, let press = s.pressColor { return Tone(color: press, ink: palette.ink(press, "highlight"), state: true) }
         if s.pathData.isEmpty, let hovered, let hover = s.hoverColor, !s.disabled, below(e, hovered), let ink = palette.ink(hover) { return Tone(color: hover, ink: ink, state: true) }
@@ -408,6 +411,7 @@ final class Painter {
         if let ink = shown?.fill.ink ?? palette.ink(s.background ?? s.foreground) {
             loom_path_begin()
             inner.trace(vector.content, node)
+            inner.shade(vector.content, node, ink)
             loom_path_fill(ink.faded(c.alpha).packed, s.fillRule == "evenOdd")
         }
         let border = shown?.border ?? Double(s.borderWidth)
@@ -417,7 +421,9 @@ final class Painter {
         let dash = s.dash.asList ?? s.dash.fields?["pattern"]?.asList ?? []
         for length in dash.compactMap(\.asDouble) { loom_path_dash(Float(length * c.t.magnitude)) }
         let caps = ["butt": 0, "round": 1, "square": 2], joins = ["miter": 0, "round": 1, "bevel": 2]
-        loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
+        let edge = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
+        c.shade(vector.content, node, stroke: s.stroke, width: border, through: inner.t, edge)
+        loom_path_stroke(edge.faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
     }
 
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ visible: Area) {
@@ -813,7 +819,7 @@ final class Painter {
     private func spinner(_ e: Element, _ c: Canvas, _ rect: CGRect) {
         let arc = Self.spinnerArc(e, side: Double(min(rect.width, rect.height)))
         guard arc.radius > 0, arc.width > 0, arc.sweep > 0 else { return }
-        let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
+        let from = (time - lag).truncatingRemainder(dividingBy: 1) * 2 * .pi
         let color = e.kind == .spinner ? e.style.tint ?? e.effectiveForeground : e.style.foreground ?? e.style.tint
         c.arc(CGPoint(x: rect.midX, y: rect.midY), arc.radius, from, from + arc.sweep, width: arc.width, palette.ink(color, "accent"))
         if arc.sweep < 2 * .pi { again(1.0 / 60) }
@@ -851,7 +857,7 @@ final class Painter {
         func ring() {
             let progress = max(0, min(1, Double(s.progress ?? s.value))), shown = s.twist ? max(progress, 0.05) : progress
             let radius = RadialProgressGlyphGeometry.ringPathDiameter(diameter: d, lineWidth: lineWidth, twist: s.twist) / 2
-            let turn = s.twist ? time.truncatingRemainder(dividingBy: 2) * .pi : 0
+            let turn = s.twist ? (time - lag).truncatingRemainder(dividingBy: 2) * .pi : 0
             let end = shown * 2 * .pi
             if shown > 0 { c.arc(CGPoint(x: half, y: half), Double(radius), turn - .pi / 2 + (s.clockwise ? 0 : end), turn - .pi / 2 + (s.clockwise ? end : 2 * .pi), width: Double(lineWidth), ink) }
             if s.twist { again(1.0 / 60) }
