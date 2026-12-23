@@ -451,4 +451,73 @@ final class HostMenuTests: XCTestCase {
             XCTAssertEqual(sent, 6)
         }
     }
+
+    func testOpeningAMenuEndsARipple() throws {
+        let screen = try open("""
+        on picked(id) { emit("pick", id) }
+        Rect().fillWidth().fillHeight().ripple(.accent).tapOnPress().onTap { ui.menu("picked", ["One"]) }.id("row")
+        """)
+        screen.down(CGPoint(x: 40, y: 30), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(screen.hostMenu)
+        XCTAssertNil(screen.ripples.target)
+        XCTAssertEqual(screen.ripples.current(try XCTUnwrap(screen.runtime.root.find("row"))).map { $0.opacity(at: 1) }, [0])
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertNil(screen.painter.wake)
+    }
+
+    private func listWithAMenu() throws -> (screen: Screen, list: Element, open: () -> Void) {
+        let screen = try open("ZStack { ScrollView { Rect().frame(width: 400, height: 3000) }.id(\"list\") }.frame(width: 400, height: 300)")
+        return (screen, try XCTUnwrap(screen.runtime.root.find("list")), {
+            XCTAssertTrue(screen.showMenu((0..<40).map { .string("Row \($0)") }) { _ in self.events.append("closed") })
+        })
+    }
+
+    func testAGlideEndsWhenAMenuOpensAndDoesNotScrollTheMenu() throws {
+        let (screen, list, openMenu) = try listWithAMenu(), over = CGPoint(x: 60, y: 100)
+        XCTAssertTrue(screen.scroll(over, dx: 0, dy: -40, precise: true))
+        XCTAssertFalse(screen.lift())
+        XCTAssertTrue(screen.glide(over, dx: 0, dy: -10))
+        XCTAssertEqual(list.scrollOffset.y, 50)
+        openMenu()
+        XCTAssertTrue(try XCTUnwrap(screen.hostMenu).levels[0].frame.contains(over))
+        XCTAssertFalse(screen.glide(over, dx: 0, dy: -10))
+        XCTAssertEqual(list.scrollOffset.y, 50)
+        XCTAssertEqual(screen.hostMenu?.levels[0].scroll, 0)
+    }
+
+    func testAWheelStepOverAMenuDoesNotMoveTheListUnderIt() throws {
+        let (screen, list, openMenu) = try listWithAMenu(), over = CGPoint(x: 60, y: 100), beside = CGPoint(x: 350, y: 100)
+        openMenu()
+        XCTAssertTrue(screen.scroll(over, dx: 0, dy: -40, precise: false))
+        XCTAssertEqual(screen.hostMenu?.levels[0].scroll, 40)
+        XCTAssertTrue(screen.scroll(beside, dx: 0, dy: -40, precise: false))
+        XCTAssertTrue(screen.scroll(over, dx: 0, dy: -40, precise: true))
+        XCTAssertFalse(screen.glide(over, dx: 0, dy: -10))
+        XCTAssertEqual(screen.hostMenu?.levels[0].scroll, 80)
+        XCTAssertEqual(list.scrollOffset.y, 0)
+        XCTAssertTrue(screen.takes("escape", modifiers: 0))
+        XCTAssertTrue(screen.scroll(over, dx: 0, dy: -40, precise: false))
+        XCTAssertEqual(list.scrollOffset.y, 40)
+    }
+
+    func testAHeldScrollBarIsReleasedWhenAMenuOpens() throws {
+        let (screen, list, openMenu) = try listWithAMenu()
+        let knob = try XCTUnwrap(ScrollBar.Track(list)).knob, start = CGPoint(x: knob.midX, y: knob.midY)
+        screen.down(start, button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: start.x, y: start.y + 20), held: true)
+        XCTAssertTrue(screen.bar.isPressed)
+        let offset = list.scrollOffset.y
+        XCTAssertGreaterThan(offset, 0)
+        openMenu()
+        XCTAssertFalse(screen.bar.isPressed)
+        screen.move(CGPoint(x: start.x, y: start.y + 120), held: true)
+        screen.frame(size, scale: 1, time: 0.1)
+        XCTAssertEqual(list.scrollOffset.y, offset)
+        screen.up(CGPoint(x: start.x, y: start.y + 120), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(screen.hostMenu)
+        XCTAssertTrue(screen.takes("escape", modifiers: 0))
+        screen.move(CGPoint(x: start.x, y: start.y + 60), held: true)
+        XCTAssertEqual(list.scrollOffset.y, offset)
+        XCTAssertEqual(events, ["closed"])
+    }
 }
