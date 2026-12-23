@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 
 protocol Blended: Equatable {
     func blended(_ to: Self, _ t: Double) -> Self
@@ -32,6 +33,7 @@ extension Radii: Blended {
 
 struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
+    var matrix: LoomTransform3D?
     let anchor: CGPoint
 
     init(_ s: ElementStyle) {
@@ -41,6 +43,7 @@ struct Turn: Blended {
         x = Double(s.offsetX)
         y = Double(s.offsetY)
         anchor = s.transformAnchor
+        matrix = s.transform == .null ? nil : LoomTransform3D(matrix: s.transform)
     }
 
     func blended(_ to: Turn, _ t: Double) -> Turn {
@@ -50,14 +53,16 @@ struct Turn: Blended {
         out.angle = angle + (to.angle - angle).remainder(dividingBy: 360) * t
         out.x = x.blended(to.x, t)
         out.y = y.blended(to.y, t)
+        if matrix != nil || to.matrix != nil { out.matrix = (matrix ?? .identity).blended(to.matrix ?? .identity, t) }
         return out
     }
 
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
-        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 else { return place }
+        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || matrix != nil else { return place }
         let w = Double(frame.width * anchor.x), h = Double(frame.height * anchor.y)
-        return Affine.translation(-w, -h).then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
+        let own = matrix.map { PointerTilts.flat($0, size: frame.size, anchor: anchor) } ?? Affine()
+        return own.then(.translation(-w, -h)).then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
 }
 

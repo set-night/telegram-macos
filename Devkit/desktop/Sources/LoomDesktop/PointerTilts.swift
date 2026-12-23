@@ -123,7 +123,7 @@ final class PointerTilts {
         return state.target
     }
 
-    static func flat(_ m: LoomTransform3D, size: CGSize, anchor: CGPoint, turns: Bool) -> Affine {
+    static func flat(_ m: LoomTransform3D, size: CGSize, anchor: CGPoint, turns: Bool? = nil) -> Affine {
         let w = Double(size.width), h = Double(size.height), ax = w * Double(anchor.x), ay = h * Double(anchor.y)
         func project(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
             let k = max(0.01, x * Double(m.m14) + y * Double(m.m24) + Double(m.m44))
@@ -132,7 +132,7 @@ final class PointerTilts {
         guard w > 0, h > 0 else { return .translation(Double(m.m41), Double(m.m42)) }
         let a = project(-ax, -ay), b = project(w - ax, -ay), c = project(-ax, h - ay), d = project(w - ax, h - ay)
         var out = Affine(a: (b.x + d.x - a.x - c.x) / (2 * w), b: (b.y + d.y - a.y - c.y) / (2 * w), c: (c.x + d.x - a.x - b.x) / (2 * h), d: (c.y + d.y - a.y - b.y) / (2 * h))
-        if !turns {
+        if !(turns ?? (out.b * out.c < -1e-6)) {
             out.b = 0
             out.c = 0
         }
