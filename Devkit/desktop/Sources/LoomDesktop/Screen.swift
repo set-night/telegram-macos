@@ -15,7 +15,7 @@ final class Screen: LoomRuntimeDelegate {
     private let environment: Environment
     let type: Typesetter
     let images: Images
-    private let painter: Painter
+    let painter: Painter
     private var theme: Palette
     private var tokenState: Value?
     private let shade: String?
@@ -45,17 +45,18 @@ final class Screen: LoomRuntimeDelegate {
     private var clearing = false
     private var traced = ""
     private var longPress: (() -> Void)?
-    private let tooltips: Tooltips
+    let tooltips: Tooltips
     private static var sessions: UInt32 = 0
-    private var scrollRouter = ScrollRouter()
-    private var pageSettles: [ObjectIdentifier: () -> Void] = [:]
+    var scrollRouter = ScrollRouter()
+    var glideOwner: GlideOwner?
+    var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
     private var swipePress = false
     private var shown = false
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
     private let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
-    private var nested: [String: Screen] = [:]
+    private(set) var nested: [String: Screen] = [:]
     private weak var parent: Screen?
     private weak var hoveredChild: Screen?
     private weak var pressedChild: Screen?
@@ -72,7 +73,7 @@ final class Screen: LoomRuntimeDelegate {
     let title: String
     let initialSize: CGSize
 
-    private var runtime: LoomRuntime { session.runtime }
+    var runtime: LoomRuntime { session.runtime }
 
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
         guard let screenURL = options.screen else { throw Failure(Options.usage) }
@@ -315,7 +316,7 @@ final class Screen: LoomRuntimeDelegate {
         }
     }
 
-    private static func modifiers(_ mask: UInt32) -> Value {
+    static func modifiers(_ mask: UInt32) -> Value {
         let names: [(bit: UInt32, name: String)] = [(1, "shift"), (8, "cmd"), (4, "option"), (2, "ctrl")]
         return .list(names.filter { mask & $0.bit != 0 }.map { .string($0.name) })
     }
@@ -416,7 +417,7 @@ final class Screen: LoomRuntimeDelegate {
         return hit(p) { blocks($0) || ($0.kind == .media && self.nested[Painter.source($0)] != nil) }.flatMap { nested[Painter.source($0.element)] }
     }
 
-    private func local(_ p: CGPoint) -> CGPoint { placement.inverse?.apply(parent?.placement.apply(p) ?? p) ?? p }
+    func local(_ p: CGPoint) -> CGPoint { placement.inverse?.apply(parent?.placement.apply(p) ?? p) ?? p }
 
     private func preparePress(at p: CGPoint, button: UInt32) -> Bool {
         pressedChild = child(p)
@@ -486,7 +487,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     func lift() -> Bool {
-        guard painter.swipes.tracks else { return nested.values.contains { $0.lift() } }
+        guard painter.swipes.tracks else { return liftScroll() }
         painter.swipes.lift()
         #if !os(macOS)
         scrollRouter.reset()
@@ -847,7 +848,7 @@ final class Screen: LoomRuntimeDelegate {
         if e.style.tapOnPress { activate(e, local, p, modifiers) }
     }
 
-    private var reducesMotion: Bool { runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
+    var reducesMotion: Bool { runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
 
     func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
         if painter.bar.isPressed {
@@ -1180,12 +1181,17 @@ final class Screen: LoomRuntimeDelegate {
     @discardableResult
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
         tooltips.dismiss()
+        glideOwner = nil
         if painter.menu != nil { return true }
         if painter.swipes.tracks, swipe(p, dx: dx, dy: dy, precise: precise) { return true }
-        if let child = child(p), child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) { return true }
+        if let child = child(p), child.scroll(child.local(p), dx: dx, dy: dy, precise: precise) {
+            glideOwner = GlideOwner(screen: child)
+            return true
+        }
         if runtime.hasSwallowsScroll, let top = hit(runtime.root, p, { _, _ in true })?.element, Self.chain(top).contains(where: { $0.style.swallowsScroll }) { return true }
         if let (e, local) = hit(runtime.root, p, { e, _ in e.style.onScroll != nil && !e.style.disabled }), let action = e.style.onScroll, !yieldsToScroll(e, at: p) {
-            runtime.perform(action: action, on: e, arguments: [.double(dx), .double(dy), .string("changed"), .bool(false), .double(Double(local.x)), .double(Double(local.y)), .double(clock.now), .bool(precise), Self.modifiers(0), .bool(false), .string("")])
+            performScroll(action, on: e, at: local, dx: dx, dy: dy, precise: precise)
+            glideOwner = GlideOwner(e, .action)
             hoverAfterScroll(p)
             return true
         }
@@ -1225,11 +1231,12 @@ final class Screen: LoomRuntimeDelegate {
             guard let e = elements[step.targetID] else { continue }
             apply(step, to: e)
         }
+        glideOwner = GlideOwner(of: scrollRouter.ownerID, in: elements, field: editor?.id == scrollRouter.ownerID ? editor?.field : nil)
         hoverAfterScroll(p)
         return !result.steps.isEmpty
     }
 
-    private func hoverAfterScroll(_ p: CGPoint) {
+    func hoverAfterScroll(_ p: CGPoint) {
         let under = child(p)
         if hoveredChild !== under {
             hoveredChild?.exit()
@@ -1238,7 +1245,7 @@ final class Screen: LoomRuntimeDelegate {
         hover(under == nil ? p : nil)
     }
 
-    private func apply(_ step: ScrollStep, to e: Element) {
+    func apply(_ step: ScrollStep, to e: Element) {
         if step.axis == .vertical {
             e.scrollOffset.y = CGFloat(step.newOffset)
             e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
@@ -1326,43 +1333,9 @@ final class Screen: LoomRuntimeDelegate {
         return e
     }
 
-    private func swipe(_ pager: Element, to x: CGFloat) {
-        let width = pager.frame.width - pager.style.padding.horizontal
-        guard width > 0 else { return }
-        let selected = pager.selectedPage
-        let delta = x - LayoutEngine.pagerRest(pager, page: selected, width: width)
-        let offset = max(-width, min(width, pager.rightToLeft ? delta : -delta))
-        pager.pagerOffset = offset
-        pager.pagerKeep = offset > 0 ? selected - 1 : offset < 0 ? selected + 1 : -1
-        pager.scrollOffset.x = LayoutEngine.pagerScroll(pager, page: selected, offset: offset, width: width)
-        firePage(pager, position: CGFloat(selected) - offset / width, animated: false)
-        let id = ObjectIdentifier(pager)
-        pageSettles[id]?()
-        pageSettles[id] = clock.schedule(scrollRouter.gestureTimeout) { [weak self, weak pager] in
-            self?.pageSettles[id] = nil
-            if let pager { self?.settlePage(pager, width: width) }
-        }
-    }
+    func relayout() { _ = session.layout(in: size) }
 
-    private func settlePage(_ pager: Element, width: CGFloat) {
-        guard pager.parent != nil || pager === runtime.root else { return }
-        let selected = pager.selectedPage, offset = pager.pagerOffset
-        let step = abs(offset) <= width / 2 ? 0 : offset > 0 ? -1 : 1
-        let target = max(0, min(selected + step, pager.pageCount - 1))
-        pager.pagerOffset = 0
-        pager.scrollOffset.x = LayoutEngine.pagerRest(pager, page: selected, width: width)
-        if target != selected {
-            if pager.style.binding != nil {
-                runtime.writeBinding(pager, .int(target))
-            } else if let action = pager.style.onChange {
-                runtime.perform(action: action, on: pager, arguments: [.int(target)], directInput: true)
-            }
-            _ = session.layout(in: size)
-        }
-        firePage(pager, position: CGFloat(pager.selectedPage), animated: true)
-    }
-
-    private func firePage(_ pager: Element, position: CGFloat, animated: Bool) {
+    func firePage(_ pager: Element, position: CGFloat, animated: Bool) {
         guard let action = pager.style.onPage else { return }
         runtime.perform(action: action, on: pager, arguments: [.double(Double(position)), .bool(animated)])
     }
@@ -1374,7 +1347,7 @@ final class Screen: LoomRuntimeDelegate {
         return !Self.chain(top).contains { $0 === e }
     }
 
-    private func window(_ e: Element) -> Affine {
+    func window(_ e: Element) -> Affine {
         var pose = painter.pose(e), parent = e.parent
         while let x = parent {
             if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
