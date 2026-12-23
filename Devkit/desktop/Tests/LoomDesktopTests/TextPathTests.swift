@@ -81,6 +81,50 @@ final class TextPathTests: XCTestCase {
         XCTAssertTrue(drawn)
     }
 
+    func testAnchorInsetAndTrackingPlaceTheText() throws {
+        let path = LoomRoundedRectPath(rect: CGRect(x: 0, y: 0, width: 100, height: 100), radius: 0)
+        let clusters = [0, 10].map { LoomTextPathCluster(line: 0, location: $0, x: CGFloat($0), advance: 10, lineStart: 0) }
+        func places(_ fields: [String: Value]) throws -> [Affine] {
+            try TextPathPlace.all(spec(fields), path, clusters, baselines: [12], lineBox: 16, travelled: 0).map(\.t)
+        }
+        func check(_ fields: [String: Value], _ points: [(Double, Double)], line: UInt = #line) throws {
+            let places = try places(fields)
+            XCTAssertEqual(places.count, points.count, line: line)
+            for (place, point) in zip(places, points) {
+                XCTAssertEqual(place.tx, point.0, accuracy: 1e-9, line: line)
+                XCTAssertEqual(place.ty, point.1, accuracy: 1e-9, line: line)
+            }
+        }
+        try check([:], [(5, 0), (15, 0)])
+        try check(["anchor": "center"], [(5, 4), (15, 4)])
+        try check(["inset": .double(3)], [(5, 3), (15, 3)])
+        try check(["tracking": .double(2)], [(6, 0), (18, 0)])
+        try check(["offset": .double(100)], [(100, 5), (100, 15)])
+        try check(["offset": .double(100), "anchor": "center"], [(96, 5), (96, 15)])
+        try check(["offset": .double(100), "inset": .double(3)], [(97, 5), (97, 15)])
+        try check(["repeat": .int(2)], [(5, 0), (95, 100), (15, 0), (85, 100)])
+        let turned = try places(["offset": .double(100)])[0]
+        XCTAssertEqual(turned.a, 0, accuracy: 1e-9)
+        XCTAssertEqual(turned.b, 1, accuracy: 1e-9)
+    }
+
+    func testOnlyMovingTextOnScreenAsksForFrames() throws {
+        func wake(_ arguments: String, _ modifiers: String = "", active: Bool = true, reduced: Bool = false) throws -> Double? {
+            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+            let document = try LoomCompiler.compile("ZStack { Text(\"Turn\").frame(width: 100, height: 100).alongPath(rect: [10, 10, 80, 80], \(arguments))\(modifiers) }.frame(width: 200, height: 200)")
+            let session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: true), painter = Painter(type: type, images: images, document: document)
+            painter.reducesMotion = reduced
+            painter.time = 1
+            painter.active = active
+            return painter.paint(session.layout(in: size), size: size, background: .clear)
+        }
+        XCTAssertEqual(try XCTUnwrap(wake("speed: 10")), 1.0 / 60, accuracy: 1e-9)
+        XCTAssertNil(try wake("radius: 8"))
+        XCTAssertNil(try wake("speed: 10", ".offset(x: 400)"))
+        XCTAssertNil(try wake("speed: 10", active: false))
+        XCTAssertNil(try wake("speed: 10", reduced: true))
+    }
+
     private func ring(_ text: String, _ arguments: String?) -> String {
         "Text(\"\(text)\").font(size: 14).frame(width: 200, height: 200)" + (arguments.map { ".alongPath(\($0))" } ?? "")
     }

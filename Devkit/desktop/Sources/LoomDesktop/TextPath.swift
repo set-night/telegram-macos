@@ -21,6 +21,25 @@ final class TextPathRun {
     }
 }
 
+struct TextPathPlace {
+    let line: Int
+    let cluster: Int
+    let t: Affine
+
+    static func all(_ spec: LoomTextPathSpec, _ path: LoomRoundedRectPath, _ clusters: [LoomTextPathCluster], baselines: [Double], lineBox: Double, travelled: CGFloat) -> [TextPathPlace] {
+        var index = 0, line = 0
+        return zip(clusters, LoomTextPathCluster.distances(clusters, tracking: spec.tracking)).flatMap { cluster, distance -> [TextPathPlace] in
+            if cluster.line != line { (index, line) = (0, cluster.line) }
+            defer { index += 1 }
+            let drop = spec.centered ? baselines[line] - (Double(line) + 0.5) * lineBox : 0
+            return (0..<spec.copies).map { copy in
+                let at = path.point(at: spec.distance(distance, copy: copy, travelled: travelled, length: path.length), inset: spec.inset)
+                return TextPathPlace(line: line, cluster: index, t: Affine.translation(0, drop).then(.rotation(Double(at.angle))).then(.translation(Double(at.point.x), Double(at.point.y))))
+            }
+        }
+    }
+}
+
 #if !os(Android)
 extension TextBlock {
     var pathClusters: [LoomTextPathCluster] {
@@ -44,20 +63,13 @@ extension Painter {
         let clusters = block.pathClusters, path = LoomRoundedRectPath(rect: spec.rect ?? CGRect(origin: .zero, size: size), radius: spec.radius)
         guard clusters.count <= Self.mostPathClusters else { return false }
         let run = look.pathRun.advance(spec, active: active, reducesMotion: reducesMotion || path.length <= 0, late: lag, at: time)
-        let distances = LoomTextPathCluster.distances(clusters, tracking: spec.tracking)
         let lineBox = Double(block.size.height) / Double(max(1, block.lines)), ink = (tint ?? .clear).packed
-        var index: UInt32 = 0, line = 0
-        for (cluster, distance) in zip(clusters, distances) {
-            if cluster.line != line { (index, line) = (0, cluster.line) }
-            defer { index += 1 }
-            let drop = spec.centered ? block.baselines[line] - (Double(line) + 0.5) * lineBox : 0
-            for copy in 0..<spec.copies {
-                let at = path.point(at: spec.distance(distance, copy: copy, travelled: run.distance, length: path.length), inset: spec.inset)
-                let t = Affine.translation(0, drop).then(.rotation(Double(at.angle))).then(.translation(Double(at.point.x), Double(at.point.y))).then(c.t)
-                loom_text_turned_paint(block.id, UInt32(line), index, Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(t.tx), Float(t.ty), Float(c.alpha), tint != nil, ink)
-            }
+        for place in TextPathPlace.all(spec, path, clusters, baselines: block.baselines, lineBox: lineBox, travelled: run.distance) {
+            let t = place.t.then(c.t)
+            loom_text_turned_paint(block.id, UInt32(place.line), UInt32(place.cluster), Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(t.tx), Float(t.ty), Float(c.alpha), tint != nil, ink)
         }
-        if run.moving, c.t.area(path.rect).touches(visible, within: lineBox * c.t.magnitude) { again(1.0 / 60) }
+        let reach = lineBox + abs(Double(spec.inset))
+        if run.moving, c.t.area(path.rect).touches(visible, within: reach * c.t.magnitude) { again(1.0 / 60) }
         return true
         #endif
     }

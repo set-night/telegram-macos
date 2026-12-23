@@ -17,7 +17,7 @@ final class Painter {
             if active { dustTime = time }
         }
     }
-    private(set) var active = false
+    var active = false
     var lag = 0.0
     var mostCopies = Replicas.most
     var stillCopies = false
