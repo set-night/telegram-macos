@@ -69,10 +69,10 @@ The design follows Box2D v3, reimplemented in Swift (`Sources/Loom2D`).
 
 ## Particles
 
-`p2d.burst` and `p2d.confetti` (`Particles.swift`) are a UI effect, not rigid bodies:
+`p2d.burst` and `p2d.confetti` (`LoomGame/Confetti.swift`, drawn by `PhysicsPlugin.swift`) are a UI effect, not rigid bodies:
 
-- **Simulation.** Struct-of-arrays buffers (position, velocity, angle, spin, flutter phase, life, size, colour, shape), grown only when a burst needs more room. Each frame integrates gravity (the container's), air drag, a sideways sway, spin and a flip (the y axis scaled by the cosine of the phase, which reads as a piece turning in 3D). Pieces bounce once off the bottom edge when `bounds` is on and fade over their last 0.6 s.
-- **Metal batcher.** One `CAMetalLayer` over the container. Every live piece is a 32-byte instance, and a frame is one instanced draw of a 4-vertex strip, with rectangles and circles anti-aliased in the fragment shader. The pipeline is compiled once per process. Instance buffers are triple-buffered behind a semaphore that never blocks: a frame with no free buffer is skipped. Drawables are capped at 24 MB in total by lowering the layer's scale for huge containers.
+- **Simulation.** One array of pieces (position, velocity, angle, spin, flutter phase, life, size, colour, shape). Each frame integrates gravity (the container's), air drag, a sideways sway, spin and a flip (the y axis scaled by the cosine of the phase, which reads as a piece turning in 3D). Pieces bounce once off the bottom edge when `bounds` is on and fade over their last 0.6 s.
+- **Metal batcher.** One `CAMetalLayer` over the container. Every live piece is a 32-byte instance, and a frame is one instanced draw of a 4-vertex strip, with rectangles and circles anti-aliased in the fragment shader. The pipeline is compiled once per process. Each frame has its own instance buffer. At most three frames are in flight behind a semaphore that never blocks: a fourth is skipped. Drawables are capped at 24 MB in total by lowering the layer's scale for huge containers.
 - **Drawable wait.** The time `nextDrawable` blocks (vsync) is reported as `stats.drawableWaitMs` and is not counted in the frame time, so the watchdog never pauses a world for waiting on the display.
 - **Cost when idle.** The particles share the physics frame clock, which stops when the last piece has faded and every body sleeps. The layer, its drawables and its buffers are released at that moment.
 - **Fallback.** Without a Metal device (or with `Loom2D.forceLayerParticles`), up to 300 pooled `CALayer`s draw the first 300 pieces.
