@@ -1,0 +1,83 @@
+name: Linux memory
+
+on:
+  push:
+    branches: ['ci/loom-linux-memory*']
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 3 }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg time xvfb fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk python3-pil libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config
+      - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with: { swift-version: '6.2.3' }
+      - uses: actions/cache/restore@v4
+        id: gpui
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: memory-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            memory-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-
+            gpui-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-
+      - name: Renderer library with and without the change
+        run: |
+          mkdir -p out/base out/branch
+          build() { (cd Devkit/gpui && cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-soname,libloom_gpui.so" && cp target/release/libloom_gpui.so "../../out/$1/"); }
+          build branch
+          git diff --stat HEAD~2 HEAD~1
+          git checkout HEAD~2 -- Devkit/media Devkit/gpui
+          build base
+          git checkout HEAD -- Devkit/media Devkit/gpui
+          cmp out/base/libloom_gpui.so out/branch/libloom_gpui.so && exit 1 || true
+      - uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: memory-${{ hashFiles('Devkit/gpui/Cargo.lock') }}-${{ github.sha }}
+      - name: LoomDesktop
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/out/branch
+        run: |
+          swift build -c release --static-swift-stdlib --product LoomDesktop
+          bin=$(swift build -c release --static-swift-stdlib --show-bin-path)
+          mkdir -p ../../out/app
+          cp "$bin/LoomDesktop" ../../out/app/
+          cp -R "$bin"/Loom_*.resources "$bin"/Loom_*.bundle ../../out/app/ 2>/dev/null || true
+          ls ../../out/app
+      - name: Measure
+        run: bash .github/measure.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: memory, path: out, retention-days: 3 }
+      - name: Media tests
+        if: ${{ !cancelled() }}
+        working-directory: Devkit/media
+        run: cargo test --release --locked -- --test-threads=1
+      - name: Renderer tests
+        if: ${{ !cancelled() }}
+        working-directory: Devkit/gpui
+        run: |
+          cargo test --locked --features capture --lib desktop::
+      - name: The new renderer test fails without the change
+        if: ${{ !cancelled() }}
+        working-directory: Devkit/gpui
+        run: |
+          sed -i 's/= loom_media_take_still(media)/= None::<(u32, u32, Vec<u8>)>/' src/desktop/media.rs
+          git diff --stat
+          if cargo test --locked --features capture --lib a_painted_still_is_held_once > /tmp/negative 2>&1; then cat /tmp/negative; exit 1; fi
+          grep -A6 "panicked\|test result" /tmp/negative
