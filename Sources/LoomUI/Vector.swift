@@ -1,0 +1,547 @@
+import AppKit
+import LoomCore
+
+final class VectorPrepared {
+    let paths: [CGPath?]
+    let clipPaths: [CGPath?]
+    let clipEvenOdd: [Bool]
+    let gradients: [CGGradient?]
+    let layering: VectorLayerPolicy
+    let bytes: Int
+
+    init(_ c: VectorContent) {
+        var paths: [CGPath?] = []
+        paths.reserveCapacity(c.nodes.count)
+        var bytes = 0
+        for n in c.nodes {
+            paths.append(n.group ? nil : LoomVectorRender.path(c, n))
+            bytes += Int(n.verbCount) * 40
+        }
+        var clipPaths: [CGPath?] = []
+        var clipEvenOdd: [Bool] = []
+        var layering = VectorLayerPolicy(c)
+        for k in c.clips {
+            let shapes = c.clipNodes[Int(k.start)..<Int(k.end)]
+            if shapes.count == 1, let n = shapes.first {
+                var t = c.transform(n.transform)
+                clipPaths.append(LoomVectorRender.path(c, n).copy(using: &t))
+                clipEvenOdd.append(n.evenOdd)
+                continue
+            }
+            var union: CGPath?
+            for n in shapes {
+                var t = c.transform(n.transform)
+                guard let p = LoomVectorRender.path(c, n).copy(using: &t) else { continue }
+                if #available(macOS 13, *) {
+                    let normal = p.normalized(using: n.evenOdd ? .evenOdd : .winding)
+                    union = union.map { $0.union(normal) } ?? normal
+                } else {
+                    let m = (union?.mutableCopy()) ?? CGMutablePath()
+                    m.addPath(p)
+                    union = m
+                    layering.layerable = false
+                }
+            }
+            clipPaths.append(union ?? CGMutablePath())
+            clipEvenOdd.append(false)
+        }
+        var gradients: [CGGradient?] = []
+        for g in c.gradients { gradients.append(LoomVectorRender.gradient(g.offsets, g.colors)) }
+        self.paths = paths
+        self.clipPaths = clipPaths
+        self.clipEvenOdd = clipEvenOdd
+        self.gradients = gradients
+        self.layering = layering
+        self.bytes = bytes
+    }
+}
+
+struct VectorRasterKey: Hashable {
+    let digest: UInt64
+    let width: Int
+    let height: Int
+    let current: UInt32
+    let tint: UInt32
+}
+
+enum LoomVectorRender {
+    static let cache = LoomImageCache<VectorRasterKey>(byteLimit: 32 << 20, countLimit: 512)
+    static let srgb = LoomRasterSpace.sRGB
+
+    static func prepared(_ v: LoomVector) -> VectorPrepared {
+        if let p = v.renderCache as? VectorPrepared { return p }
+        let p = VectorPrepared(v.content)
+        v.renderCache = p
+        return p
+    }
+
+    static func carryPreparation(from previous: [LoomVector], to next: [LoomVector]) {
+        guard !next.isEmpty, !previous.isEmpty else { return }
+        var preparedByVector: [LoomVector: VectorPrepared] = [:]
+        for vector in previous {
+            if let prepared = vector.renderCache as? VectorPrepared { preparedByVector[vector] = prepared }
+        }
+        guard !preparedByVector.isEmpty else { return }
+        for vector in next where vector.renderCache == nil {
+            if let prepared = preparedByVector[vector] { vector.renderCache = prepared }
+        }
+    }
+
+    static func path(_ c: VectorContent, _ n: VectorNode) -> CGPath {
+        let path = CGMutablePath()
+        var k = Int(n.pointStart)
+        let pts = c.points
+        func pt() -> CGPoint {
+            defer { k += 2 }
+            return CGPoint(x: CGFloat(pts[k]), y: CGFloat(pts[k + 1]))
+        }
+        for i in Int(n.verbStart)..<Int(n.verbStart + n.verbCount) {
+            switch VectorVerb(rawValue: c.verbs[i]) ?? .close {
+            case .move: path.move(to: pt())
+            case .line: path.addLine(to: pt())
+            case .quad:
+                let a = pt()
+                path.addQuadCurve(to: pt(), control: a)
+            case .cubic:
+                let a = pt(), b = pt()
+                path.addCurve(to: pt(), control1: a, control2: b)
+            case .close: path.closeSubpath()
+            }
+        }
+        return path
+    }
+
+    static func color(_ rgba: UInt32, alpha: CGFloat = 1) -> CGColor {
+        CGColor.loomSRGB(red: CGFloat(rgba >> 24) / 255, green: CGFloat((rgba >> 16) & 0xff) / 255, blue: CGFloat((rgba >> 8) & 0xff) / 255, alpha: CGFloat(rgba & 0xff) / 255 * alpha)
+    }
+
+    static func rgba(_ c: CGColor?) -> UInt32 {
+        guard let c = c, let s = c.converted(to: srgb, intent: .defaultIntent, options: nil), let comps = s.components, comps.count >= 4 else { return 0 }
+        func b(_ v: CGFloat) -> UInt32 { UInt32(max(0, min(255, (v * 255).rounded()))) }
+        return b(comps[0]) << 24 | b(comps[1]) << 16 | b(comps[2]) << 8 | b(comps[3])
+    }
+
+    static func gradient(_ offsets: [Float], _ colors: [UInt32]) -> CGGradient? {
+        var comps: [CGFloat] = []
+        comps.reserveCapacity(colors.count * 4)
+        for c in colors {
+            comps += [CGFloat(c >> 24) / 255, CGFloat((c >> 16) & 0xff) / 255, CGFloat((c >> 8) & 0xff) / 255, CGFloat(c & 0xff) / 255]
+        }
+        return CGGradient(colorSpace: srgb, colorComponents: comps, locations: offsets.map { CGFloat($0) }, count: colors.count)
+    }
+
+    static func raster(_ v: LoomVector, size: CGSize, scale: CGFloat, current: CGColor, tint: CGColor?) -> CGImage? {
+        let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
+        guard pw > 0, ph > 0, pw <= 8192, ph <= 8192 else { return nil }
+        let key = VectorRasterKey(digest: v.digest, width: pw, height: ph, current: rgba(current), tint: tint.map(rgba) ?? 1)
+        if let hit = cache.get(key) { return hit }
+        let image = render(v, prepared(v), width: pw, height: ph, size: size, current: current, tint: tint)
+        cache.set(key, image)
+        return image
+    }
+
+    static func render(_ v: LoomVector, _ p: VectorPrepared, width pw: Int, height ph: Int, size: CGSize, current: CGColor, tint: CGColor?) -> CGImage? {
+        guard let bitmap = LoomBitmap(width: pw, height: ph, space: LoomRasterSpace.sRGB) else { return nil }
+        let ctx = bitmap.context
+        ctx.scaleBy(x: CGFloat(pw) / size.width, y: CGFloat(ph) / size.height)
+        ctx.translateBy(x: 0, y: size.height)
+        ctx.scaleBy(x: 1, y: -1)
+        draw(v, p, in: ctx, rect: CGRect(origin: .zero, size: size), current: current, tint: tint)
+        return bitmap.makeImage()
+    }
+
+    static func draw(_ v: LoomVector, _ p: VectorPrepared, in ctx: CGContext, rect: CGRect, current: CGColor, tint: CGColor?) {
+        let c = v.content
+        ctx.saveGState()
+        ctx.clip(to: rect)
+        if tint != nil { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+        ctx.saveGState()
+        ctx.translateBy(x: rect.minX, y: rect.minY)
+        ctx.concatenate(c.fit(rect.size))
+        var drawer = Drawer(c: c, p: p, ctx: ctx, current: current)
+        drawer.range(0, c.nodes.count)
+        ctx.restoreGState()
+        if let tint = tint {
+            ctx.setBlendMode(.sourceIn)
+            ctx.setFillColor(tint)
+            ctx.fill(rect)
+            ctx.endTransparencyLayer()
+        }
+        ctx.restoreGState()
+    }
+
+    struct Drawer {
+        let c: VectorContent
+        let p: VectorPrepared
+        let ctx: CGContext
+        let current: CGColor
+
+        func clip(_ index: Int32, node: Int) {
+            guard var m = c.clipTransform(index, of: node, pathBounds: { p.paths[$0]?.boundingBoxOfPath }) else { ctx.clip(to: .zero); return }
+            guard let path = p.clipPaths[Int(index)]?.copy(using: &m), !path.isEmpty else { ctx.clip(to: .zero); return }
+            ctx.addPath(path)
+            ctx.clip(using: p.clipEvenOdd[Int(index)] ? .evenOdd : .winding)
+        }
+
+        mutating func range(_ from: Int, _ to: Int) {
+            var i = from
+            while i < to {
+                let n = c.nodes[i]
+                ctx.saveGState()
+                ctx.concatenate(c.transform(n.transform))
+                if n.clip >= 0 { clip(n.clip, node: i) }
+                if n.group {
+                    if n.opacity < 1 { ctx.setAlpha(CGFloat(n.opacity)); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+                    range(i + 1, Int(n.end))
+                    if n.opacity < 1 { ctx.endTransparencyLayer() }
+                    ctx.restoreGState()
+                    i = Int(n.end)
+                    continue
+                }
+                if let path = p.paths[i] { shape(n, path) }
+                ctx.restoreGState()
+                i += 1
+            }
+        }
+
+        func shape(_ n: VectorNode, _ path: CGPath) {
+            let layered = n.opacity < 1 && !n.fill.isNone && !n.stroke.isNone
+            let alpha = layered ? 1 : CGFloat(n.opacity)
+            if layered { ctx.setAlpha(CGFloat(n.opacity)); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+            let box = path.boundingBoxOfPath
+            let rule: CGPathFillRule = n.evenOdd ? .evenOdd : .winding
+            switch n.fill {
+            case .none: break
+            case let .color(col):
+                ctx.addPath(path)
+                ctx.setFillColor(LoomVectorRender.color(col, alpha: alpha * CGFloat(n.fillOpacity)))
+                ctx.fillPath(using: rule)
+            case .current:
+                ctx.addPath(path)
+                ctx.setFillColor(current.copy(alpha: current.alpha * alpha * CGFloat(n.fillOpacity)) ?? current)
+                ctx.fillPath(using: rule)
+            case let .gradient(g):
+                ctx.saveGState()
+                ctx.addPath(path)
+                ctx.clip(using: rule)
+                ctx.setAlpha(alpha * CGFloat(n.fillOpacity))
+                gradient(Int(g), box: box)
+                ctx.restoreGState()
+            }
+            if !n.stroke.isNone, n.strokeWidth > 0 {
+                ctx.setLineWidth(CGFloat(n.strokeWidth))
+                ctx.setLineCap([CGLineCap.butt, .round, .square][Int(n.cap)])
+                ctx.setLineJoin([CGLineJoin.miter, .round, .bevel][Int(n.join)])
+                ctx.setMiterLimit(CGFloat(n.miter))
+                if n.dashCount > 0 {
+                    ctx.setLineDash(phase: CGFloat(n.dashOffset), lengths: c.dashes[Int(n.dashStart)..<Int(n.dashStart + n.dashCount)].map { CGFloat($0) })
+                }
+                switch n.stroke {
+                case .none: break
+                case let .color(col):
+                    ctx.addPath(path)
+                    ctx.setStrokeColor(LoomVectorRender.color(col, alpha: alpha * CGFloat(n.strokeOpacity)))
+                    ctx.strokePath()
+                case .current:
+                    ctx.addPath(path)
+                    ctx.setStrokeColor(current.copy(alpha: current.alpha * alpha * CGFloat(n.strokeOpacity)) ?? current)
+                    ctx.strokePath()
+                case let .gradient(g):
+                    ctx.saveGState()
+                    ctx.addPath(path)
+                    ctx.replacePathWithStrokedPath()
+                    ctx.clip()
+                    ctx.setAlpha(alpha * CGFloat(n.strokeOpacity))
+                    gradient(Int(g), box: box)
+                    ctx.restoreGState()
+                }
+            }
+            if layered { ctx.endTransparencyLayer() }
+        }
+
+        func gradient(_ index: Int, box: CGRect) {
+            let g = c.gradients[index]
+            guard let cg = p.gradients[index] else { return }
+            ctx.saveGState()
+            defer { ctx.restoreGState() }
+            if !g.userSpace {
+                guard box.width > 0, box.height > 0 else { return }
+                ctx.concatenate(CGAffineTransform(a: box.width, b: 0, c: 0, d: box.height, tx: box.minX, ty: box.minY))
+            }
+            ctx.concatenate(c.transform(g.transform))
+            let k = g.coords.map { CGFloat($0) }
+            let extend: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            if g.spread == 0 {
+                if g.radial {
+                    ctx.drawRadialGradient(cg, startCenter: CGPoint(x: k[3], y: k[4]), startRadius: k[5], endCenter: CGPoint(x: k[0], y: k[1]), endRadius: k[2], options: extend)
+                } else {
+                    ctx.drawLinearGradient(cg, start: CGPoint(x: k[0], y: k[1]), end: CGPoint(x: k[2], y: k[3]), options: extend)
+                }
+                return
+            }
+            guard let spread = VectorGradientSpread(g, covering: ctx.boundingBoxOfClipPath), let repeated = LoomVectorRender.gradient(spread.offsets, spread.colors) else { return }
+            if g.radial {
+                ctx.drawRadialGradient(repeated, startCenter: spread.start, startRadius: 0, endCenter: spread.end, endRadius: spread.radius, options: extend)
+            } else {
+                ctx.drawLinearGradient(repeated, start: spread.start, end: spread.end, options: extend)
+            }
+        }
+    }
+}
+
+final class LoomVectorLayer: CALayer {
+    var drawn = VectorDrawnState<VectorRasterKey>()
+    var builtLayers = false
+    var strokeLayers: [CAShapeLayer] = []
+    var layerCount = 0
+
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+
+    func clear() {
+        sublayers?.forEach { $0.removeFromSuperlayer() }
+        strokeLayers = []
+        layerCount = 0
+        builtLayers = false
+    }
+}
+
+final class VectorShapeLayer: CAShapeLayer {
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+final class VectorPlainLayer: CALayer {
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+final class VectorGradientLayer: CAGradientLayer {
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+struct VectorLayerBuilder {
+    let c: VectorContent
+    let p: VectorPrepared
+    let bounds: CGRect
+    let current: CGColor
+    let tint: CGColor?
+    let lineCap: String
+    let lineJoin: String
+    let dash: Value
+    var strokes: [CAShapeLayer] = []
+    var ink = VectorInk()
+    var count = 0
+    var failed = false
+
+    func plain() -> CALayer {
+        let l = VectorPlainLayer()
+        l.frame = bounds
+        l.allowsGroupOpacity = true
+        return l
+    }
+
+    func tinted(_ color: CGColor) -> CGColor {
+        guard let tint = tint else { return color }
+        return tint.copy(alpha: tint.alpha * color.alpha) ?? tint
+    }
+
+    func paintColor(_ paint: VectorPaint, alpha: CGFloat) -> CGColor? {
+        switch paint {
+        case .none, .gradient: return nil
+        case let .color(c): return tinted(LoomVectorRender.color(c, alpha: alpha))
+        case .current: return current.copy(alpha: current.alpha * alpha).map(tinted)
+        }
+    }
+
+    func clipMask(_ index: Int32, _ t: CGAffineTransform) -> CALayer? {
+        var m = c.transform(c.clips[Int(index)].transform).concatenating(t)
+        let mask = VectorShapeLayer()
+        mask.frame = bounds
+        mask.path = p.clipPaths[Int(index)]?.copy(using: &m)
+        mask.fillRule = p.clipEvenOdd[Int(index)] ? .evenOdd : .nonZero
+        mask.fillColor = LoomTheme.rgb(0)
+        return mask
+    }
+
+    mutating func build(into root: CALayer, fit: CGAffineTransform) -> Bool {
+        walk(0, c.nodes.count, parent: root, m: fit)
+        return !failed
+    }
+
+    mutating func walk(_ from: Int, _ to: Int, parent: CALayer, m: CGAffineTransform) {
+        var i = from
+        while i < to, !failed {
+            let n = c.nodes[i]
+            let t = c.transform(n.transform).concatenating(m)
+            if n.group {
+                var target = parent
+                if n.opacity < 1 || n.clip >= 0 {
+                    let g = plain()
+                    g.opacity = n.opacity
+                    if n.clip >= 0 { g.mask = clipMask(n.clip, t); count += 1 }
+                    parent.addSublayer(g)
+                    count += 1
+                    target = g
+                }
+                walk(i + 1, Int(n.end), parent: target, m: t)
+                i = Int(n.end)
+                continue
+            }
+            if let path = p.paths[i] { shape(n, path, t, parent) }
+            i += 1
+        }
+    }
+
+    mutating func shape(_ n: VectorNode, _ userPath: CGPath, _ t: CGAffineTransform, _ parent: CALayer) {
+        var tt = t
+        guard let path = userPath.copy(using: &tt) else { return }
+        var target = parent
+        var alpha = CGFloat(n.opacity)
+        if n.clip >= 0 || (n.opacity < 1 && !n.fill.isNone && !n.stroke.isNone) {
+            let g = plain()
+            g.opacity = n.opacity
+            if n.clip >= 0 { g.mask = clipMask(n.clip, t); count += 1 }
+            parent.addSublayer(g)
+            count += 1
+            target = g
+            alpha = 1
+        }
+        let box = userPath.boundingBoxOfPath
+        let outline = path.boundingBoxOfPath
+        if !n.fill.isNone {
+            ink.add(fill: outline)
+            let a = alpha * CGFloat(n.fillOpacity)
+            if let col = paintColor(n.fill, alpha: a) {
+                let l = VectorShapeLayer()
+                l.frame = bounds
+                l.path = path
+                l.fillColor = col
+                l.fillRule = n.evenOdd ? .evenOdd : .nonZero
+                target.addSublayer(l)
+                count += 1
+            } else if case let .gradient(g) = n.fill {
+                let mask = VectorShapeLayer()
+                mask.frame = bounds
+                mask.path = path
+                mask.fillRule = n.evenOdd ? .evenOdd : .nonZero
+                mask.fillColor = LoomTheme.rgb(0)
+                gradient(Int(g), user: box, t: t, extent: outline, mask: mask, alpha: a, into: target)
+            }
+        }
+        if !n.stroke.isNone, n.strokeWidth > 0 {
+            guard let style = VectorStrokeStyle(n, in: c, transform: t, dash: LoomSurfaceValues.dashPattern(dash), dashPhase: LoomSurfaceValues.number(dash, "phase", default: 0)) else { failed = true; return }
+            let a = alpha * CGFloat(n.strokeOpacity)
+            let l = VectorShapeLayer()
+            l.frame = bounds
+            l.path = path
+            l.fillColor = nil
+            l.lineWidth = style.width
+            l.lineCap = lineCap.isEmpty ? [CAShapeLayerLineCap.butt, .round, .square][Int(n.cap)] : LoomSurfaceValues.lineCap(lineCap)
+            l.lineJoin = lineJoin.isEmpty ? [CAShapeLayerLineJoin.miter, .round, .bevel][Int(n.join)] : LoomSurfaceValues.lineJoin(lineJoin)
+            l.miterLimit = style.miterLimit
+            if let pattern = style.dash {
+                l.lineDashPattern = pattern
+                l.lineDashPhase = style.dashPhase
+            }
+            strokes.append(l)
+            ink.add(stroke: outline, reach: style.reach(mitered: l.lineJoin == .miter))
+            if let col = paintColor(n.stroke, alpha: a) {
+                l.strokeColor = col
+                target.addSublayer(l)
+                count += 1
+            } else if case let .gradient(g) = n.stroke {
+                l.strokeColor = LoomTheme.rgb(0)
+                let cap: CGLineCap = l.lineCap == .round ? .round : l.lineCap == .square ? .square : .butt
+                let join: CGLineJoin = l.lineJoin == .round ? .round : l.lineJoin == .bevel ? .bevel : .miter
+                let extent = path.copy(strokingWithWidth: l.lineWidth, lineCap: cap, lineJoin: join, miterLimit: l.miterLimit).boundingBoxOfPath
+                gradient(Int(g), user: box, t: t, extent: extent, mask: l, alpha: a, into: target)
+            }
+        }
+    }
+
+    mutating func gradient(_ index: Int, user box: CGRect, t: CGAffineTransform, extent: CGRect, mask: CAShapeLayer, alpha: CGFloat, into target: CALayer) {
+        let g = c.gradients[index]
+        guard let place = VectorGradientPlacement(g, in: c, box: box, extent: extent, transform: t) else { return }
+        let layer = VectorGradientLayer()
+        layer.anchorPoint = .zero
+        layer.bounds = place.bounds
+        layer.position = .zero
+        layer.setAffineTransform(place.transform)
+        layer.colors = g.colors.map { tinted(LoomVectorRender.color($0)) }
+        layer.locations = g.offsets.map { NSNumber(value: $0) }
+        layer.type = g.radial ? .radial : .axial
+        layer.startPoint = place.start
+        layer.endPoint = place.end
+        let holder = plain()
+        holder.opacity = Float(alpha)
+        holder.mask = mask
+        holder.addSublayer(layer)
+        target.addSublayer(holder)
+        count += 3
+    }
+}
+
+extension Renderer {
+    func applyVector(_ l: LoomLayer, _ e: Element) {
+        let s = e.style
+        let existing = l.sublayers?.first(where: { $0 is LoomVectorLayer }) as? LoomVectorLayer
+        guard e.kind == .svg, let v = s.vector, l.bounds.width > 0, l.bounds.height > 0 else {
+            existing?.removeFromSuperlayer()
+            return
+        }
+        let host = existing ?? LoomVectorLayer()
+        if existing == nil { l.addSublayer(host) }
+        let sizeChanged = host.bounds.size != l.bounds.size
+        if host.frame != l.bounds { host.frame = l.bounds }
+        let edges: CAEdgeAntialiasingMask = s.hardEdges ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
+        if host.edgeAntialiasingMask != edges { host.edgeAntialiasingMask = edges }
+        let prepared = LoomVectorRender.prepared(v)
+        let current = theme.color(e.effectiveForeground, default: "text")
+        let tint = theme.colorOrNil(s.tint)
+        var layers = prepared.layering.usesLayers(s)
+        let key = VectorRasterKey(digest: v.digest, width: Int((l.bounds.width * scale).rounded(.up)), height: Int((l.bounds.height * scale).rounded(.up)), current: LoomVectorRender.rgba(current), tint: tint.map(LoomVectorRender.rgba) ?? 1)
+        if layers {
+            let style = VectorLayerPolicy.strokeStyle(s)
+            if host.drawn.rebuildsLayers(for: key, strokeStyle: style, shown: host.builtLayers, resized: sizeChanged) {
+                host.clear()
+                host.contents = nil
+                var b = VectorLayerBuilder(c: v.content, p: prepared, bounds: host.bounds, current: current, tint: tint, lineCap: s.lineCap, lineJoin: s.lineJoin, dash: s.dash)
+                if b.build(into: host, fit: v.content.fit(host.bounds.size)) {
+                    host.builtLayers = true
+                    host.masksToBounds = b.ink.overflows(host.bounds)
+                    host.strokeLayers = b.strokes
+                    host.layerCount = b.count
+                    host.drawn.showLayers(for: key, strokeStyle: style)
+                } else {
+                    host.clear()
+                    layers = false
+                }
+            }
+            if layers { applyVectorStroke(host, s, l) }
+        }
+        if !layers {
+            if host.builtLayers { host.clear() }
+            if host.drawn.redrawsBitmap(for: key, shown: host.contents != nil) {
+                host.contentsScale = scale
+                host.contentsGravity = .resize
+                host.contents = LoomVectorRender.raster(v, size: host.bounds.size, scale: scale, current: current, tint: tint)
+                host.drawn.showBitmap(for: key)
+            }
+        }
+    }
+
+    private func applyVectorStroke(_ host: LoomVectorLayer, _ s: ElementStyle, _ l: LoomLayer) {
+        if s.stroke == .null {
+            guard let first = host.strokeLayers.first, first.strokeStart != 0 || first.strokeEnd != 1 else { return }
+        }
+        let trim = StrokeTrim(s.stroke), start = CGFloat(trim.start), end = CGFloat(trim.end)
+        let curve = l.animating && l.curve != nil && !l.geometryOnly ? l.curve : nil
+        for layer in host.strokeLayers {
+            if let curve = curve {
+                let p = layer.presentation() ?? layer
+                if p.strokeStart != start { layer.add(curve.animation(keyPath: "strokeStart", from: p.strokeStart), forKey: "strokeStart") }
+                if p.strokeEnd != end { layer.add(curve.animation(keyPath: "strokeEnd", from: p.strokeEnd), forKey: "strokeEnd") }
+            }
+            layer.strokeStart = start
+            layer.strokeEnd = end
+        }
+    }
+}
