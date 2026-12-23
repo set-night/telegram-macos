@@ -365,6 +365,31 @@ final class ClientAppTests: XCTestCase {
         withExtendedLifetime(app) {}
     }
 
+    func testAButtonLeadsBackToTheNewestMessages() throws {
+        let (app, window, main, chats) = try opened(), spot = CGPoint(x: 866, y: 556)
+        func offered() -> Bool { window.hit(spot) { $0.style.id == "latest" } != nil }
+        main.open(chats[0])
+        let history = try XCTUnwrap(main.history)
+        wait(window) { !history.isLoading && (history.screen.scroller?.maxScrollOffset ?? 0) > 0 }
+        for _ in 0 ..< 5 { wait(window) { true } }
+        let list = try XCTUnwrap(history.screen.scroller)
+        XCTAssertFalse(offered())
+        (list.scrollOffset.y, list.sticksToBottom) = (0, false)
+        wait(window) { offered() }
+        XCTAssertTrue(offered())
+        click(spot, window, at: clock + 1)
+        clock += 2
+        wait(window) { !offered() }
+        XCTAssertFalse(offered())
+        XCTAssertEqual(list.scrollOffset.y, list.maxScrollOffset, accuracy: 1)
+        (list.scrollOffset.y, list.sticksToBottom) = (0, false)
+        wait(window) { offered() }
+        _ = main.engine.messages.clearHistoryInteractively(peerId: chats[0], threadId: nil, type: .forLocalPeer).start()
+        wait(window) { !offered() }
+        XCTAssertFalse(offered())
+        withExtendedLifetime(app) {}
+    }
+
     func testEditingAMessageLeavesTheUnsentTextAlone() throws {
         let (app, window, main, chats) = try opened()
         main.open(chats[0])

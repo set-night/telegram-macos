@@ -201,7 +201,14 @@ ZStack(alignment: .topLeading) {
                             .onTap { emit("chatMenu") }
                     }.padding(leading: 20, trailing: 12).frame(height: 50).fillWidth().id("header")
                     Divider().fillWidth()
-                    Media("screen:history").fillWidth().fillHeight().id("history")
+                    ZStack(alignment: .bottomTrailing) {
+                        Media("screen:history").fillWidth().fillHeight().id("history")
+                        if chat.away == true {
+                            ZStack {
+                                ScrollToBottom(kind: "scroller", count: chat.unread)
+                            }.accessibility(l10n("VoiceOver.Common.ScrollToBottom"), role: "button").id("latest").onTap { emit("latest") }.margin(trailing: 14, bottom: 12)
+                        }
+                    }.fillWidth().fillHeight()
                     Divider().fillWidth()
                     if quote != nil {
                         QuoteLine(title: quote.title, text: quote.text, icon: quote.icon) {
