@@ -47,6 +47,10 @@ final class Painter {
     }
     var closingMenu: EditMenu?
     weak var leftPress: Element?
+    var hoverColored: Element?
+    var hoverContent: Element?
+    let hoverColors: Bool
+    let stateContent: Bool
     var fades = PressFades()
     var hostMenu: HostMenu?
     var segmentStrips: [ObjectIdentifier: SegmentStrip] = [:]
@@ -83,6 +87,9 @@ final class Painter {
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         self.document = document
         self.clock = clock
+        func uses(_ keys: Set<PropKey>) -> Bool { document.nodes.contains { $0.props.contains { keys.contains($0.key) } } }
+        hoverColors = uses([.hoverColor])
+        stateContent = uses([.hoverImage, .pressImage, .hoverTint, .pressTint])
         swipes = RowSwipes(type: type, images: images, clock: clock)
         self.type = type
         self.images = images
@@ -527,7 +534,7 @@ final class Painter {
     private func fill(_ e: Element) -> Tone {
         let s = e.style
         if s.pathData.isEmpty, pressLook === e, let press = s.pressColor { return Tone(color: press, ink: palette.ink(press, "highlight"), state: true) }
-        if s.pathData.isEmpty, let hovered, let hover = s.hoverColor, !s.disabled, below(e, hovered), let ink = palette.ink(hover) { return Tone(color: hover, ink: ink, state: true) }
+        if s.pathData.isEmpty, hoverColored === e, !s.disabled, let hover = s.hoverColor, let ink = palette.ink(hover) { return Tone(color: hover, ink: ink, state: true) }
         switch e.kind {
         case .circle, .rect: return Tone(color: s.background ?? s.foreground, ink: palette.ink(s.background ?? s.foreground))
         case .textField: return Tone(color: s.background, ink: nativeControls.contains(.textField) ? palette.ink(s.background) : palette.ink(s.background, "surface"))
@@ -942,7 +949,7 @@ final class Painter {
             if pressLook != nil, below(pressLook, e) {
                 if !s.pressImage.isEmpty { name = s.pressImage }
                 tint = palette.ink(s.pressTint) ?? tint
-            } else if let target = target(e), let hovered, below(target, hovered) {
+            } else if let hoverContent, !hoverContent.style.disabled, Self.stateTarget(e) === hoverContent {
                 if !s.hoverImage.isEmpty { name = s.hoverImage }
                 tint = palette.ink(s.hoverTint) ?? tint
             }
@@ -999,13 +1006,13 @@ final class Painter {
         }
     }
 
-    private func target(_ e: Element) -> Element? {
-        var p: Element? = e
-        while let x = p {
-            if x.kind == .button || x.style.onTap != nil { return x }
-            p = x.parent
-        }
-        return nil
+    private static func takesState(_ e: Element) -> Bool { e.kind == .button || e.style.onTap != nil }
+
+    private static func stateTarget(_ e: Element) -> Element? { sequence(first: e, next: \.parent).first(where: takesState) }
+
+    static func changesContent(_ e: Element) -> Bool {
+        func holds(_ e: Element) -> Bool { e.style.hasStateContent || e.children.contains { !takesState($0) && holds($0) } }
+        return takesState(e) && holds(e)
     }
 
     private static func placed(_ size: CGSize, in rect: CGRect, mode: String) -> CGRect {
