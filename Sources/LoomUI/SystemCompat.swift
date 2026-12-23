@@ -57,6 +57,8 @@ public extension ProcessInfo {
         if #available(macOS 12.0, *) { return isLowPowerModeEnabled }
         return false
     }
+
+    internal func loomReleaseUnusedMemory() { _ = malloc_zone_pressure_relief(nil, 0) }
 }
 
 public extension NSScreen {
