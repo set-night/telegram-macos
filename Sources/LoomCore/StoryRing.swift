@@ -65,6 +65,7 @@ public struct LoomStoryRing<Color: Hashable>: Hashable {
     public var segmented: Bool { !live && count > 1 && 3 * spacing >= 2 && count < 50 && !rounded }
     public var showsProgress: Bool { loading || upload != nil }
     public var progressWidth: CGFloat { upload != nil || active ? lineWidth : seenWidth }
+    public func movesUpload(from previous: Self?) -> Bool { upload != nil && previous?.upload != nil && upload != previous?.upload }
     public var progressValue: Float? { upload.map { max(0.028, min(1, $0)) } }
 
     public func progressColors(_ defaults: LoomStoryRingColors<Color>) -> [Color] {
