@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import ChatHistoryModel
 import Postbox
 import TelegramCore
@@ -54,6 +54,18 @@ extension ChatHistoryMediaModeTests {
             let state = ChatCompactChrome.Delivery.state([msg], updating: false)
             XCTAssertEqual(state.sending, sending, "\(flags)")
             XCTAssertEqual(state.failed, failed, "\(flags)")
+        }
+    }
+
+    func testCompactActionsRespectMessageRowSelection() throws {
+        try cardContext { _, peer, interaction in
+            for (namespace, selectable) in [(Namespaces.Message.Cloud, true), (Namespaces.Message.EphemeralAnchored, false)] {
+                let message = deliveryMessage(namespace: namespace, chat: peer, media: [TelegramMediaDice(emoji: "🎲")])
+                let row: any ChatHistoryMessageRow = try XCTUnwrap(ChatCompactStickerItem.make(
+                    CGSize(width: 460, height: 0), entry: cardEntry(message), interaction: interaction, presentation: theme))
+                XCTAssertEqual((row as ChatHistorySelectableRow).isSelectable, selectable)
+                XCTAssertEqual(row.historyRowActions.isSelectable, selectable)
+            }
         }
     }
 

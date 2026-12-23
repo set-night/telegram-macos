@@ -5,8 +5,9 @@ import ChatHistoryModel
 import TelegramTheme
 import TelegramContext
 
-public protocol ChatHistoryMessageRow: ChatHistoryEntryRow, ChatMediaParentRowItem {
-    var entry: ChatHistoryEntry { get }
+public protocol ChatHistorySelectableRow: AnyObject { var isSelectable: Bool { get } }
+
+public protocol ChatHistoryMessageRow: ChatHistoryEntryRow, ChatMediaParentRowItem, ChatHistorySelectableRow {
     var message: Message? { get }
     var messages: [Message] { get }
     var firstMessage: Message? { get }

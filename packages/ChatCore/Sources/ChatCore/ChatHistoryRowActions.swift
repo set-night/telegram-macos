@@ -12,7 +12,6 @@ import TelegramCore
 import TelegramMedia
 import TelegramTheme
 import TelegramUtils
-import Quartz.ImageKit
 
 public struct ChatHistoryRowActions {
     public var isSelectable: Bool
@@ -70,7 +69,7 @@ public extension ChatHistoryRowActions {
         return Self(
             stableId: row.stableId,
             timeDifference: row.context.timeDifference,
-            isSelectable: row.isSelectable,
+            isSelectable: (row as ChatHistorySelectableRow).isSelectable,
             sending: sending,
             isFailed: isFailed,
             resendFailed: resend(interaction),
