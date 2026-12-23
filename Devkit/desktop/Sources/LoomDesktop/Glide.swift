@@ -1,4 +1,3 @@
-import CLoomHost
 import Foundation
 import LoomCore
 
@@ -41,14 +40,6 @@ struct PageSwipe {
 }
 
 extension Screen {
-    func cancelScroll() {
-        scrollRouter.reset()
-        endGlide()
-        painter.swipes.lift(cancelled: true)
-        for id in Array(pageSwipes.keys) { settlePage(id, cancelled: true) }
-        for child in nested.values { child.cancelScroll() }
-    }
-
     func liftScroll() -> Bool {
         if nested.values.contains(where: { $0.lift() }) { return true }
         let pages = Array(pageSwipes.keys), still = glideOwner != nil && reducesMotion
@@ -135,7 +126,7 @@ extension Screen {
         firePage(pager, position: CGFloat(selected) - offset / width, animated: false)
     }
 
-    private func settlePage(_ id: ObjectIdentifier, cancelled: Bool = false) {
+    private func settlePage(_ id: ObjectIdentifier) {
         guard let swipe = pageSwipes.removeValue(forKey: id) else { return }
         swipe.cancel()
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
@@ -143,10 +134,7 @@ extension Screen {
         let target = max(0, min(pager.pageCount - 1, LoomPagingState.target(selected: selected, offset: Double(pager.pagerOffset), width: Double(swipe.width), velocity: velocity)))
         pager.pagerOffset = 0
         pager.scrollOffset.x = LayoutEngine.pagerRest(pager, page: selected, width: swipe.width)
-        if cancelled {
-            pager.pagerKeep = -1
-            loom_host_redraw()
-        } else if target != selected {
+        if target != selected {
             if pager.style.binding != nil {
                 runtime.writeBinding(pager, .int(target))
             } else if let action = pager.style.onChange {

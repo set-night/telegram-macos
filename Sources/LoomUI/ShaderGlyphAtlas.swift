@@ -1,6 +1,5 @@
 import Foundation
 import LoomGeometry
-import CoreText
 import LoomCore
 
 struct LoomGlyphAtlasSpec: Equatable {
@@ -51,28 +50,8 @@ struct LoomGlyphOutlineCell {
     let height: Int
 
     init?(glyph: String, font: LoomFont, scale: CGFloat) {
-        let label = LoomCoreTextBackend.Label(glyph, font: font)
-        let advance = label.size.width
-        let line = label.line
-        let path = CGMutablePath()
-        for case let run as CTRun in CTLineGetGlyphRuns(line) as NSArray {
-            let count = CTRunGetGlyphCount(run)
-            guard count > 0, let runFont = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] else { continue }
-            let ctFont = runFont as! CTFont
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var positions = [CGPoint](repeating: .zero, count: count)
-            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
-            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
-            for i in 0..<count {
-                if let outline = CTFontCreatePathForGlyph(ctFont, glyphs[i], nil) {
-                    path.addPath(outline, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[i].x - advance / 2, ty: -positions[i].y))
-                }
-            }
-        }
-        guard !path.isEmpty else { return nil }
-        let ink = path.boundingBoxOfPath.insetBy(dx: -2 / scale, dy: -2 / scale)
-        rect = CGRect(x: floor(ink.minX * scale) / scale, y: floor(ink.minY * scale) / scale,
-                      width: ceil(ink.width * scale + 1) / scale, height: ceil(ink.height * scale + 1) / scale)
+        guard let (path, rect) = LoomGlyphMask.outline(glyph, font: font, scale: scale) else { return nil }
+        self.rect = rect
         width = max(1, Int((rect.width * scale).rounded()))
         height = max(1, Int((rect.height * scale).rounded()))
         self.glyph = glyph
@@ -82,16 +61,15 @@ struct LoomGlyphOutlineCell {
 
 struct LoomGlyphAtlasLayout {
     let glyphs: [String]
-    let lines: [CTLine]
+    let lines: [LoomShapedLine]
     let outlines: [LoomGlyphOutlineCell]
-    let columns: Int
-    let rows: Int
-    let cellPixels: (width: Int, height: Int)
-    let originPixels: (x: Int, y: Int)
+    let grid: LoomGlyphAtlasGrid
     let scale: CGFloat
 
-    var pixelWidth: Int { columns * cellPixels.width }
-    var pixelHeight: Int { rows * cellPixels.height }
+    var columns: Int { grid.columns }
+    var cellPixels: (width: Int, height: Int) { grid.cellPixels }
+    var pixelWidth: Int { grid.pixelWidth }
+    var pixelHeight: Int { grid.pixelHeight }
 
     init?(outlines glyphs: [String], font: LoomFont, scale rawScale: CGFloat) {
         guard !glyphs.isEmpty, rawScale.isFinite else { return nil }
@@ -100,78 +78,44 @@ struct LoomGlyphAtlasLayout {
         guard !cells.isEmpty else { return nil }
         let cellWidth = (cells.map(\.width).max() ?? 1) + 2
         let cellHeight = (cells.map(\.height).max() ?? 1) + 2
-        let columns = max(1, min(cells.count, max(1, 2048 / cellWidth), 16))
-        let rows = (cells.count + columns - 1) / columns
-        guard LoomShaderTextureSpec.valid(columns * cellWidth, rows * cellHeight) else { return nil }
+        guard let grid = LoomGlyphAtlasGrid(count: cells.count, width: cellWidth, height: cellHeight, origin: (1, 1)) else { return nil }
         self.glyphs = cells.map(\.glyph)
         lines = []
         outlines = cells
-        self.columns = columns
-        self.rows = rows
-        cellPixels = (cellWidth, cellHeight)
-        originPixels = (1, 1)
+        self.grid = grid
         self.scale = scale
     }
 
     init?(glyphs: [String], font: LoomFont, scale rawScale: CGFloat) {
         guard !glyphs.isEmpty, rawScale.isFinite else { return nil }
         let scale = max(1, min(4, rawScale))
-        var minX: CGFloat = 0, maxX: CGFloat = 0, minY: CGFloat = 0, maxY: CGFloat = 0
-        var lines: [CTLine] = []
+        var bounds = LoomGlyphAtlasGrid.Bounds()
+        var lines: [LoomShapedLine] = []
         lines.reserveCapacity(glyphs.count)
         for glyph in glyphs {
             let line = LoomCoreTextBackend.line(glyph, font: font, ink: .white)
-            var ascent: CGFloat = 0, descent: CGFloat = 0
-            let advance = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-            let ink = CTLineGetImageBounds(line, nil)
-            minX = min(minX, ink.isNull ? 0 : ink.minX)
-            maxX = max(maxX, advance, ink.isNull ? 0 : ink.maxX)
-            minY = min(minY, -descent, ink.isNull ? 0 : ink.minY)
-            maxY = max(maxY, ascent, ink.isNull ? 0 : ink.maxY)
+            bounds.include(line.metrics, ink: line.imageBounds)
             lines.append(line)
         }
-        let pad: CGFloat = 1
-        let left = Int(((-minX + pad) * scale).rounded(.up))
-        let top = Int(((maxY + pad) * scale).rounded(.up))
-        let right = Int(((maxX + pad) * scale).rounded(.up))
-        let bottom = Int(((-minY + pad) * scale).rounded(.up))
-        let cellWidth = left + right, cellHeight = top + bottom
-        guard cellWidth > 0, cellHeight > 0 else { return nil }
-        let columns = max(1, min(glyphs.count, max(1, 2048 / cellWidth), 16))
-        let rows = (glyphs.count + columns - 1) / columns
-        guard LoomShaderTextureSpec.valid(columns * cellWidth, rows * cellHeight) else { return nil }
+        guard let grid = bounds.grid(count: glyphs.count, scale: scale) else { return nil }
         self.glyphs = glyphs
         self.lines = lines
         outlines = []
-        self.columns = columns
-        self.rows = rows
-        cellPixels = (cellWidth, cellHeight)
-        originPixels = (left, top)
+        self.grid = grid
         self.scale = scale
     }
 
     func cells() -> (byGlyph: [String: LoomAtlasCell], ordered: [LoomAtlasCell]) {
-        let w = Float(pixelWidth), h = Float(pixelHeight)
-        if !outlines.isEmpty {
-            var byGlyph: [String: LoomAtlasCell] = [:]
-            var ordered: [LoomAtlasCell] = []
-            for (i, outline) in outlines.enumerated() {
-                let x = (i % columns) * cellPixels.width + originPixels.x, y = (i / columns) * cellPixels.height + originPixels.y
-                let cell = LoomAtlasCell(uv: [Float(x) / w, Float(y) / h, Float(outline.width) / w, Float(outline.height) / h],
-                                         size: (Float(outline.rect.width), Float(outline.rect.height)),
-                                         offset: (Float(outline.rect.midX), Float(outline.rect.midY)))
-                byGlyph[outline.glyph] = cell
-                ordered.append(cell)
-            }
-            return (byGlyph, ordered)
-        }
-        let size = (Float(cellPixels.width) / Float(scale), Float(cellPixels.height) / Float(scale))
-        let offset = (size.0 / 2 - Float(originPixels.x) / Float(scale), size.1 / 2 - Float(originPixels.y) / Float(scale))
         var byGlyph: [String: LoomAtlasCell] = [:]
         var ordered: [LoomAtlasCell] = []
         for (i, glyph) in glyphs.enumerated() {
-            let c = i % columns, r = i / columns
-            let cell = LoomAtlasCell(uv: [Float(c * cellPixels.width) / w, Float(r * cellPixels.height) / h, Float(cellPixels.width) / w, Float(cellPixels.height) / h], size: size, offset: offset)
+            let cell: LoomAtlasCell
+            if outlines.isEmpty {
+                cell = grid.cell(at: i, scale: scale)
+            } else {
+                let outline = outlines[i]
+                cell = grid.outline(at: i, rect: outline.rect, width: outline.width, height: outline.height)
+            }
             byGlyph[glyph] = cell
             ordered.append(cell)
         }
@@ -185,7 +129,7 @@ struct LoomGlyphAtlasLayout {
             ctx.scaleBy(x: 1, y: -1)
             ctx.setFillColor(CGColor(gray: 1, alpha: 1))
             for (i, outline) in outlines.enumerated() {
-                let x = (i % columns) * cellPixels.width + originPixels.x, y = (i / columns) * cellPixels.height + originPixels.y
+                let (x, y) = grid.origin(at: i)
                 ctx.saveGState()
                 ctx.translateBy(x: CGFloat(x), y: CGFloat(y))
                 ctx.scaleBy(x: scale, y: scale)
@@ -202,11 +146,9 @@ struct LoomGlyphAtlasLayout {
         ctx.textMatrix = .identity
         ctx.scaleBy(x: scale, y: scale)
         for (i, line) in lines.enumerated() {
-            let c = i % columns, r = i / columns
-            let x = CGFloat(c * cellPixels.width + originPixels.x) / scale
-            let y = CGFloat(pixelHeight - r * cellPixels.height - originPixels.y) / scale
-            ctx.textPosition = CGPoint(x: x, y: y)
-            CTLineDraw(line, ctx)
+            let (x, y) = grid.origin(at: i)
+            ctx.textPosition = CGPoint(x: CGFloat(x) / scale, y: CGFloat(pixelHeight - y) / scale)
+            line.draw(in: ctx)
         }
         return ctx.makeImage()
     }

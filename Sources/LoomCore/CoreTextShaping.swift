@@ -1,6 +1,7 @@
 #if canImport(AppKit) && canImport(CoreText)
 import CoreText
 import Foundation
+import LoomGeometry
 
 public typealias LoomShapedLine = CTLine
 public typealias LoomLineTruncation = CTLineTruncationType
@@ -24,6 +25,10 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
         return LoomLineMetrics(width: CGFloat(width), trailingWhitespace: CGFloat(CTLineGetTrailingWhitespaceWidth(self)),
                                ascent: ascent, descent: descent, leading: leading)
     }
+
+    package var imageBounds: CGRect { CTLineGetImageBounds(self, nil) }
+
+    package func draw(in context: CGContext) { CTLineDraw(self, context) }
 
     package var startsRightToLeft: Bool {
         runs.first.map { CTRunGetStatus($0).contains(.rightToLeft) } ?? false

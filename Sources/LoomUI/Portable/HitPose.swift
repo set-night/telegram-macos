@@ -8,6 +8,16 @@ extension CGRect {
     }
 }
 
+extension Element {
+    var insetsLayer: Bool {
+        switch kind {
+        case .divider, .image, .spinner, .svg, .media, .segments, .toggle, .progress, .colorPicker: return true
+        case .slider: return !style.vertical && (style.lineWidth == nil || style.linear == .null)
+        default: return false
+        }
+    }
+}
+
 protocol LoomHitPoseHost: AnyObject {
     static func localPose(_ e: Element) -> LoomTransform3D?
 }
@@ -24,13 +34,16 @@ extension LoomHitPoseHost {
     }
 
     static func poseCenter(_ e: Element) -> CGPoint {
-        var box = e.frame
-        switch e.kind {
-        case .divider, .image, .spinner, .svg, .media, .segments: box = box.inset(by: e.style.padding)
-        default: break
-        }
+        let box = e.insetsLayer ? e.frame.inset(by: e.style.padding) : e.frame
         let anchor = e.style.transformAnchor
         return CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
+    }
+
+    private static func hitPose(_ e: Element) -> LoomTransform3D? {
+        guard let pose = localPose(e) else { return nil }
+        guard e.style.flipsForRightToLeft, e.insetsLayer else { return pose }
+        let padding = e.style.padding
+        return pose.translatedBy(x: padding.leading - padding.trailing, y: 0, z: 0)
     }
 
     @inline(__always) static func isTranslation(_ t: LoomTransform3D) -> Bool {
@@ -38,7 +51,7 @@ extension LoomHitPoseHost {
     }
 
     static func unpose(_ e: Element, _ p: CGPoint) -> CGPoint? {
-        guard let t = localPose(e) else { return p }
+        guard let t = hitPose(e) else { return p }
         if isTranslation(t) { return CGPoint(x: p.x - t.m41, y: p.y - t.m42) }
         return unposed(p, t, about: poseCenter(e))
     }
@@ -76,7 +89,7 @@ extension LoomHitPoseHost {
     }
 
     static func pose(_ e: Element) -> CGAffineTransform? {
-        guard e.hitFlags & hitPosed != 0, let t = localPose(e) else { return nil }
+        guard e.hitFlags & hitPosed != 0, let t = hitPose(e) else { return nil }
         if isTranslation(t) { return CGAffineTransform(translationX: t.m41, y: t.m42) }
         let c = poseCenter(e)
         let m = CGAffineTransform(a: t.m11, b: t.m12, c: t.m21, d: t.m22, tx: t.m41, ty: t.m42)

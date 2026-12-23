@@ -63,6 +63,35 @@ final class HitPosePortableTests: XCTestCase {
         XCTAssertNil(Host.unpose(leaf, center))
     }
 
+    func testMirroredImageRotatesAroundItsInsetLayer() throws {
+        let doc = try LoomCompiler.compile("""
+        ZStack {
+            Image("arrow").flipsForRightToLeft().padding(leading: 80).frame(width: 200, height: 20).rotation(90).id("arrow")
+        }
+        """)
+        let session = LoomLayoutSession(document: doc, measurer: Measurer())
+        session.engine.rightToLeft = true
+        for scale in [1, 2] as [CGFloat] {
+            session.engine.scale = scale
+            let icon = try XCTUnwrap(session.layout(in: CGSize(width: 320, height: 320)).children.first)
+            XCTAssertTrue(icon.style.flipsForRightToLeft)
+            let content = icon.frame.inset(by: icon.style.padding)
+            let center = CGPoint(x: content.midX, y: content.midY)
+            let flip = LoomTransform3D.identity.scaledBy(x: -1, y: 1, z: 1)
+            Host.poses["arrow"] = flip
+            Host.notePose(icon, true)
+            XCTAssertEqual(icon.frame.applying(try XCTUnwrap(Host.pose(icon))), icon.frame)
+            let local = try XCTUnwrap(Host.unpose(icon, center))
+
+            Host.poses["arrow"] = flip.rotatedBy(angle: icon.style.rotation * .pi / 180, x: 0, y: 0, z: 1)
+            let drawn = icon.frame.applying(try XCTUnwrap(Host.pose(icon)))
+            XCTAssertEqual(drawn.midX, center.x, accuracy: 1e-9)
+            try assertEqual(Host.unpose(icon, center), local)
+            let outside = CGPoint(x: icon.frame.midX, y: icon.frame.midY)
+            XCTAssertFalse(icon.frame.contains(try XCTUnwrap(Host.unpose(icon, outside))))
+        }
+    }
+
     func testPerspectiveRoundTripAndPointsBehindTheCamera() throws {
         var perspective = LoomTransform3D.identity
         perspective.m34 = -1 / 400

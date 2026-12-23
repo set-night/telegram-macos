@@ -129,15 +129,16 @@ struct Canvas {
 
     func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
 
-    func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear) {
+    func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: [Double] = []) {
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
         if let g, let radial = g.radial {
             rings(rect, radii, g, radial)
-            if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk) }
+            if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk, dash: dash) }
             return
         }
         let ink = (ink ?? .clear).faded(alpha)
-        guard t.isStraight else {
+        let dashed = border > 0 && dash.contains { $0 > 0 }
+        guard t.isStraight && !dashed else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }
@@ -145,6 +146,7 @@ struct Canvas {
             }
             if border > 0 {
                 outline(rect.insetBy(dx: CGFloat(border / 2), dy: CGFloat(border / 2)), radii.map { max(0, $0 - border / 2) })
+                for length in dash where length > 0 { loom_path_dash(Float(length * t.magnitude)) }
                 loom_path_stroke(borderInk.faded(alpha).packed, Float(border * t.magnitude), 0, 0)
             }
             return
@@ -275,6 +277,15 @@ struct Canvas {
         guard r.width > 0, r.height > 0 else { return true }
         return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
                                 Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), tint?.packed ?? 0, Float(alpha))
+    }
+
+    func blurred(_ id: UInt32, _ rect: CGRect, picture: CGRect, radius: Double, time: Double, tint: Ink?) -> Bool {
+        let whole = t.area(picture), r = t.area(rect), reach = CGFloat(-3 * radius)
+        let (seen, c) = shaped(rect.insetBy(dx: reach, dy: reach), Radii())
+        guard seen.width > 0, seen.height > 0 else { return true }
+        return loom_image_blur(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                               Float(seen.left), Float(seen.top), Float(seen.width), Float(seen.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl),
+                               Float(radius * t.magnitude), tint?.packed ?? 0, Float(alpha))
     }
 
     func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {

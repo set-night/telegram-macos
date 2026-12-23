@@ -373,7 +373,7 @@ public final class LayoutEngine {
         if let memo = e.measureMemo {
             memo.textFloor = .nan
             if e.storedStyle.maxWidth == .infinity, r.width < maxWidth, !e.textMeasureWidth.isNaN,
-               LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
+               e.storedStyle.counter.isEmpty, measurer.textBrokeLines(e) == false {
                 memo.textFloor = LayoutEngine.textWidthKey(r.width)
             }
         }
@@ -427,6 +427,7 @@ public final class LayoutEngine {
         let maxWidth = e.storedStyle.maxWidth, maxHeight = e.storedStyle.maxHeight, padding = e.storedStyle.padding
         var inner = p
         if let w = width, w.isFinite { inner.width = w }
+        if let w = e.storedStyle.minWidth, keepsMinimumWidth(e) { inner.width = max(inner.width, w) }
         if let w = maxWidth, w.isFinite { inner.width = min(inner.width, w) }
         if let h = height, h.isFinite { inner.height = h }
         if let h = maxHeight, h.isFinite { inner.height = min(inner.height, h) }
@@ -454,6 +455,15 @@ public final class LayoutEngine {
             range = .exact
         }
         return CGSize(width: max(0, w), height: max(0, h))
+    }
+
+    private func keepsMinimumWidth(_ e: Element) -> Bool {
+        guard e.storedStyle.maxWidth != .infinity else { return false }
+        switch e.layoutParentKind {
+        case .hstack?, .button?, .zstack?, .scroll?, .wrap?: return true
+        case .vstack?: return (e.storedStyle.alignSelfValue.map { Align($0, axis: 0) } ?? e.layoutParent?.alignment(axis: 0)) != .stretch
+        default: return false
+        }
     }
 
     private func svgSize(_ e: Element, _ inner: CGSize, width: CGFloat?, height: CGFloat?) -> CGSize {
@@ -489,7 +499,7 @@ public final class LayoutEngine {
         guard w == nil, h == nil, e.storedStyle.maxWidth == nil, e.storedStyle.maxHeight == nil, plain || e.storedStyle.layoutBox == nil else { return false }
         switch e.kind {
         case .text:
-            return plain || canReuseTextWidth(e)
+            return plain || e.storedStyle.counter.isEmpty
         case .image, .toggle, .spinner, .radialProgress, .infiniteProgress, .voiceBlob, .fireTimer, .timePicker, .codeField:
             return true
         case .zstack:
@@ -514,11 +524,7 @@ public final class LayoutEngine {
     }
 
     static func naturalText(_ e: Element) -> Bool {
-        e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && canReuseTextWidth(e)
-    }
-
-    private static func canReuseTextWidth(_ e: Element) -> Bool {
-        e.storedStyle.counter.isEmpty && e.storedStyle.firstLineIndent == 0
+        e.storedStyle.width == nil && e.storedStyle.maxWidth == nil && e.storedStyle.layoutBox == nil && e.storedStyle.counter.isEmpty
     }
 
     @inline(__always)
@@ -967,7 +973,7 @@ public final class LayoutEngine {
         case .text:
             let r = measureText(e, inner.width)
             if r.width < inner.width, !e.textMeasureWidth.isNaN,
-               LayoutEngine.acceptsRange(e), LayoutEngine.canReuseTextWidth(e), measurer.textBrokeLines(e) == false {
+               LayoutEngine.acceptsRange(e), e.storedStyle.counter.isEmpty, measurer.textBrokeLines(e) == false {
                 if inner.width.isFinite { range = .narrower }
                 if e.parent != nil, !e.textMeasureWidth.isNaN { e.textMeasureWidth = LayoutEngine.textWidthKey(r.width) }
             }
@@ -1839,8 +1845,6 @@ public final class LayoutEngine {
                     c.reflowFrom = Int.max
                     c.reflowThrough = -1
                     c.totalHeight = n > 0 ? y : base
-                } else if !single {
-                    c.offsetsValid = false
                 }
             } else if c.kind.isTransparent {
                 for cc in c.children { visit(cc) }
@@ -2242,7 +2246,7 @@ public final class LayoutEngine {
                 lineH = 0
             }
             var s = size(c, CGSize(width: rest == nil ? inner.width : max(0, limit - x), height: .infinity))
-            if x > 0 && x + s.width > limit {
+            if x > 0 && x + s.width > limit + limit.ulp * 4 {
                 y += lineH + spacing
                 x = 0
                 lineH = 0
