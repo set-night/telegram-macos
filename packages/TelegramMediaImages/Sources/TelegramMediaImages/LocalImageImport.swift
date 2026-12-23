@@ -1,5 +1,6 @@
 import Foundation; import LoomCore
 import FoundationUtils
+import PlatformServices
 import TelegramUtils
 import ImageDecodeXPC
 import SwiftSignalKit
@@ -26,7 +27,7 @@ func isolatedImageSignal(_ data: Data) -> Signal<LoomPixelImage?, NoError> {
 
 func writeTemporaryImage(_ data: Data, fileExtension: String, directory: URL = FileManager.default.temporaryDirectory) -> URL? {
     let file = directory.appendingPathComponent("tg_image_\(UInt32.random(in: .min ... .max)).\(fileExtension)")
-    guard (try? data.write(to: file, options: .atomic)) != nil else { return nil }
+    guard !data.isEmpty, (try? data.write(to: file, options: .atomic)) != nil else { return nil }
     return file
 }
 
@@ -57,7 +58,7 @@ public func putToTemp(imageData: Data, compress: Bool = true, typeIdentifier: St
                 return compressImageToJPEG(image, quality: 0.83).map { ($0, temporaryImageExtension("public.jpeg")) }
             }
             let outputType = typeIdentifier ?? type
-            return encodedTemporaryImage(image, type: outputType).map { ($0, temporaryImageExtension(outputType)) }
+            return Platform.current.imageData(image, type: outputType, quality: nil, maxPixelSize: nil).map { ($0, temporaryImageExtension(outputType)) }
         case .none:
             return nil
         }

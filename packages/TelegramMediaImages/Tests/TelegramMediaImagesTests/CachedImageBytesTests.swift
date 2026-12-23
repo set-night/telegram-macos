@@ -32,6 +32,7 @@ final class CachedImageBytesTests: XCTestCase {
     }
 
     func testTemporaryImageReturnsOnlyWrittenFiles() throws {
+        XCTAssertNil(writeTemporaryImage(Data(), fileExtension: "png"))
         let file = try XCTUnwrap(writeTemporaryImage(tiny, fileExtension: "jpeg"))
         defer { try? FileManager.default.removeItem(at: file) }
         XCTAssertEqual(file.pathExtension, "jpeg")

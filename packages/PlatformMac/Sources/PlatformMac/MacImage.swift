@@ -33,12 +33,20 @@ public extension MacPlatform {
     func jpegData(_ nativeImage: AnyObject, quality: Float) -> Data? {
         guard CFGetTypeID(nativeImage) == CGImage.typeID else { return nil }
         let image = nativeImage as! CGImage
-        if let result = MacPlatform.compressJPEG?(image, Int32(quality * 100.0)) { return result }
+        if let result = MacPlatform.compressJPEG?(image, Int32(quality * 100.0)), !result.isEmpty { return result }
+        return imageData(image, type: "public.jpeg", quality: Double(quality), maxPixelSize: nil)
+    }
+
+    func imageData(_ nativeImage: AnyObject, type: String, quality: Double?, maxPixelSize: Int?) -> Data? {
+        guard CFGetTypeID(nativeImage) == CGImage.typeID else { return nil }
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, "public.jpeg" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality as NSNumber] as CFDictionary)
-        CGImageDestinationFinalize(destination)
-        return data.length == 0 ? nil : data as Data
+        guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type as CFString, 1, nil) else { return nil }
+        var options: [CFString: NSNumber] = [:]
+        if let quality { options[kCGImageDestinationLossyCompressionQuality] = quality as NSNumber }
+        if let maxPixelSize { options[kCGImageDestinationImageMaxPixelSize] = maxPixelSize as NSNumber }
+        CGImageDestinationAddImage(destination, nativeImage as! CGImage, options.isEmpty ? nil : options as CFDictionary)
+        guard CGImageDestinationFinalize(destination), data.length > 0 else { return nil }
+        return data as Data
     }
 }
 

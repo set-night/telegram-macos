@@ -1,5 +1,6 @@
 import XCTest
 import CoreGraphics
+import PlatformServices
 @testable import TelegramMediaImages
 
 final class BlurredImageTests: XCTestCase {
@@ -52,6 +53,21 @@ final class BlurredImageTests: XCTestCase {
         let image = context.makeImage()!
         XCTAssertNil(blurredImage(image, radius: 3))
         XCTAssertNil(portableBoxBlurredImage(image, colorSpace: image.colorSpace!, boxSize: 3, iterations: 1))
+    }
+
+    func testAvatarAndPreviewWritersRequireCompleteImages() throws {
+        let image = makeImage(width: 8, height: 8, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let avatars = avatarJPEGs(image, sizes: [CGSize.zero, CGSize(width: 16, height: 16)])
+        XCTAssertEqual(avatars.keys.sorted(), [1])
+        let jpeg = try XCTUnwrap(avatars[1])
+        XCTAssertTrue(jpeg.starts(with: [0xff, 0xd8]))
+        XCTAssertTrue(jpeg.suffix(2).elementsEqual([0xff, 0xd9]))
+        XCTAssertNil(Platform.current.imageData(image, type: "invalid.image-type", quality: nil, maxPixelSize: nil))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(image.saveToFile(file.path))
+        XCTAssertTrue(try Data(contentsOf: file).starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+        XCTAssertFalse(image.saveToFile(file.appendingPathComponent("child.png").path))
     }
 
     func testZeroRadiusReturnsTheSourceImage() {

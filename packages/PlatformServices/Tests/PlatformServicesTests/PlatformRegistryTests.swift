@@ -22,6 +22,7 @@ final class PlatformRegistryTests: XCTestCase {
         XCTAssertEqual(recognition.sentences(in: "One. Two."), ["One. Two."])
         XCTAssertEqual(recognition.hypotheses(for: "The weather is nice today.", maximum: 4), [:])
         XCTAssertNil(Platform.current.jpegData(NSObject(), quality: 1))
+        XCTAssertNil(Platform.current.imageData(NSObject(), type: "public.png", quality: nil, maxPixelSize: nil))
         Platform.current.application.showDefinition("word", at: .zero, in: NSObject())
         let factory = Platform.current.glass
         factory.enabled = true
