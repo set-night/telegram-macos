@@ -69,3 +69,7 @@ public final class LoomOffscreenWindow {
         window.contentView = view?.appKitView
     }
 }
+
+extension NSImage: LoomPictureSource {
+    package func picture(in rect: inout CGRect) -> CGImage? { cgImage(forProposedRect: &rect, context: nil, hints: nil) }
+}
