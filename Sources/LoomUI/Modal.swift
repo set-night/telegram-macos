@@ -268,7 +268,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
     }
 
     override func resize(from oldSize: CGSize) {
-        center()
+        if style.anchor == nil { center() } else { refreshAnchor(settled: false) }
         if bounds.size != oldSize { onParentResize?(bounds.size) }
     }
 
@@ -363,11 +363,6 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         stack.contains { $0.options.contains(.overlay) && $0.root === view }
     }
 
-    private static func belowView(in parent: NSView) -> NSView? {
-        parent.subviews.first { isOverlayRoot($0) || isExternalOverlayRoot?($0) == true }
-            ?? parent.subviews.first(where: floatsAboveModals)
-    }
-
     private func show(in parent: NSView, appear: Appear, animated: Bool) {
         let window = parent.window
         let dimmedBelow = LoomModalView.stack.dimOwner(in: window, except: self)
@@ -375,7 +370,11 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         let root = self.root
         presentedAnimated = animated
         root.layer?.opacity = 0
-        let below = options.contains(.overlay) ? nil : LoomModalView.belowView(in: parent)
+        let below = modalInsertionAnchor(
+            isOverlay: options.contains(.overlay), subviews: { parent.subviews },
+            isOverlayRoot: Self.isOverlayRoot, isExternalOverlayRoot: { Self.isExternalOverlayRoot?($0) == true },
+            floatsAbove: Self.floatsAboveModals
+        )
         if contentBelow {
             content.layer?.opacity = 0
             if options.contains(.overlay) {
@@ -477,27 +476,20 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
     }
 
     static func controlShape(_ view: NSView) -> (radius: CGFloat, corners: CACornerMask) {
-        let circle = min(view.bounds.width, view.bounds.height) / 2
-        guard circle > 0 else { return (0, LoomModalMorph.allCorners) }
-        let threshold = min(view.bounds.width, view.bounds.height) * 0.7
-        func scan(_ layer: CALayer) -> CGFloat {
-            var radius = layer.cornerRadius
-            for sub in layer.sublayers ?? [] where min(sub.bounds.width, sub.bounds.height) >= threshold {
-                radius = max(radius, scan(sub))
-            }
-            return radius
-        }
-        func scan(_ v: NSView) -> (CGFloat, CACornerMask) {
-            if let provider = v as? LoomMorphCornerProviding { return (provider.morphCornerRadius, provider.morphCorners) }
-            var best = (v.layer.map(scan) ?? 0, LoomModalMorph.allCorners)
-            for sub in v.subviews where min(sub.bounds.width, sub.bounds.height) >= threshold {
-                let hit = scan(sub)
-                if hit.0 > best.0 { best = hit }
-            }
-            return best
-        }
-        let hit = scan(view)
-        return (min(circle, hit.0), hit.1)
+        let smallestSide = min(view.bounds.width, view.bounds.height) * 0.7
+        return LoomModalMorphGeometry.controlShape(
+            root: view,
+            allCorners: LoomModalMorph.allCorners,
+            boundsSize: { $0.bounds.size },
+            overrideRadius: { _ in nil },
+            providedShape: { ($0 as? LoomMorphCornerProviding).map { ($0.morphCornerRadius, $0.morphCorners) } },
+            layerCornerRadius: { node in
+                guard let layer = node.layer else { return 0 }
+                return LoomModalMorphGeometry.largestCornerRadius(in: layer, smallestSide: smallestSide, cornerRadius: { $0.cornerRadius },
+                                                                  boundsSize: { $0.bounds.size }, sublayers: { $0.sublayers ?? [] })
+            },
+            children: { $0.subviews }
+        )
     }
 
     private func holdSource(_ view: NSView) {
@@ -599,9 +591,13 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         layer.add(animation, forKey: "backgroundColor")
     }
 
-    func refreshAnchor() {
-        guard isPresented, style.anchor != nil else { return }
-        resize(contentSize, animated: false)
+    func refreshAnchor(settled: Bool = true) {
+        guard isPresented, let anchor = style.anchor else { return }
+        if settled || anchor.frame(in: self, size: ModalContainerLayout.containerSize(contentSize, bordered: container.border != nil)) != nil {
+            resize(contentSize, animated: false)
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.refreshAnchor() }
+        }
     }
 
     public func setFooter(_ view: LoomView?, height: CGFloat = 0) {
