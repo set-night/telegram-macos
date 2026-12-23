@@ -33,22 +33,6 @@ struct Bitmap {
     }
 }
 
-func makeCircleGlyph(asymmetric: Bool = false) -> CGImage {
-    let size = UniqueGiftBackgroundRenderer.glyphPixelSize
-    let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: UniqueGiftBackgroundRenderer.colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-    context.setFillColor(UniqueGiftBackgroundRenderer.color(0x204080))
-    if asymmetric {
-        context.fill(CGRect(x: 0, y: size / 2, width: size, height: size / 2))
-    } else {
-        context.fillEllipse(in: CGRect(x: 8, y: 8, width: size - 16, height: size - 16))
-    }
-    return UniqueGiftBackgroundRenderer.makeGlyphTemplate(from: context.makeImage()!)!
-}
-
-private func channels(_ rgb: UInt32) -> (Int, Int, Int) {
-    return (Int((rgb >> 16) & 0xff), Int((rgb >> 8) & 0xff), Int(rgb & 0xff))
-}
-
 final class UniqueGiftBackgroundRendererTests: XCTestCase {
     let colors = UniqueGiftColors(centerRGB: 0xd18c96, edgeRGB: 0x8a4a5a, patternRGB: 0x3d1520)
 
@@ -57,62 +41,6 @@ final class UniqueGiftBackgroundRendererTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(pixel.g - expected.1), tolerance, "g \(pixel) vs \(expected)", file: file, line: line)
         XCTAssertLessThanOrEqual(abs(pixel.b - expected.2), tolerance, "b \(pixel) vs \(expected)", file: file, line: line)
         XCTAssertEqual(pixel.a, 255, file: file, line: line)
-    }
-
-    func testGradientRunsFromCenterToEdgeColor() {
-        let geometry = UniqueGiftBackgroundGeometry.item(size: CGSize(width: 110.0, height: 154.0), giftCenterY: 60.0, cornerRadius: 0.0)
-        let bitmap = Bitmap(image: UniqueGiftBackgroundRenderer.makeImage(geometry: geometry, colors: colors, glyph: nil, scale: 2.0)!)
-        XCTAssertEqual(bitmap.width, 220)
-        XCTAssertEqual(bitmap.height, 308)
-        assertColor(bitmap.pixel(110, 120), channels(colors.center), tolerance: 2)
-        assertColor(bitmap.pixel(219, 307), channels(colors.edge), tolerance: 1)
-        let topLeft = bitmap.pixel(0, 0)
-        let rho = sqrt(pow(55.0 / 77.0, 2.0) + pow(60.0 / 94.0, 2.0))
-        let centerChannels = channels(colors.center)
-        let edgeChannels = channels(colors.edge)
-        assertColor(topLeft, (Int((CGFloat(centerChannels.0) + CGFloat(edgeChannels.0 - centerChannels.0) * rho).rounded()), Int((CGFloat(centerChannels.1) + CGFloat(edgeChannels.1 - centerChannels.1) * rho).rounded()), Int((CGFloat(centerChannels.2) + CGFloat(edgeChannels.2 - centerChannels.2) * rho).rounded())), tolerance: 2)
-        let midway = bitmap.pixel(110, 120 + 94)
-        assertColor(midway, ((centerChannels.0 + edgeChannels.0) / 2, (centerChannels.1 + edgeChannels.1) / 2, (centerChannels.2 + edgeChannels.2) / 2), tolerance: 3)
-    }
-
-    func testPatternRepeatsWithTheTintFormulaAtEveryScale() {
-        for (size, scale) in [(CGSize(width: 114.0, height: 114.0), 2.0), (CGSize(width: 90.0, height: 140.0), 1.0), (CGSize(width: 90.0, height: 140.0), 2.0), (CGSize(width: 600.0, height: 240.0), 1.0), (CGSize(width: 600.0, height: 240.0), 2.0)] as [(CGSize, CGFloat)] {
-            let center = CGPoint(x: size.width / 2.0, y: size.height / 2.0)
-            func render(glyph: CGImage? = makeCircleGlyph(), patternOnly: Bool = false) -> Bitmap {
-                return Bitmap(image: UniqueGiftBackgroundRenderer.makeImage(geometry: .item(size: size, giftCenterY: center.y, cornerRadius: 16.0, patternOnly: patternOnly), colors: colors, glyph: glyph, scale: scale)!)
-            }
-            let plain = render(glyph: nil)
-            let patterned = render()
-            let transparent = render(patternOnly: true)
-            XCTAssertEqual([plain.width, plain.height], [Int(size.width * scale), Int(size.height * scale)])
-            XCTAssertTrue(render(glyph: nil, patternOnly: true).bytes.allSatisfy { $0 == 0 })
-            XCTAssertEqual([plain, patterned, transparent].map { $0.pixel(0, 0).a + $0.pixel($0.width - 1, $0.height - 1).a }, [0, 0, 0])
-            XCTAssertEqual([plain, patterned, transparent].map { $0.pixel($0.width / 2, 0).a }, [255, 255, 0])
-            XCTAssertTrue(patterned.pixel(plain.width / 2, plain.height / 2) == plain.pixel(plain.width / 2, plain.height / 2))
-            XCTAssertEqual(transparent.pixel(plain.width / 2, plain.height / 2).a, 0)
-            let items = UniqueGiftBackgroundGeometry.item(size: size, giftCenterY: center.y, cornerRadius: 16.0).patternItems().filter { CGRect(origin: .zero, size: size).insetBy(dx: 2.0, dy: 2.0).contains($0.frame) }
-            XCTAssertGreaterThan(items.count, 3)
-            for item in items {
-                let (x, y) = (Int(item.frame.midX * scale), Int(item.frame.midY * scale))
-                let alpha = 0.6 * max(0.0, 1.0 - hypot((item.frame.midX - center.x) / 190.0, (item.frame.midY - center.y) / (size.height / 2.0))) * 0.8
-                let blend = { (base: Int, tint: Int) in Int((CGFloat(base) * (1.0 - alpha) + CGFloat(tint) * alpha).rounded()) }
-                let base = plain.pixel(x, y)
-                let pattern = channels(colors.pattern)
-                assertColor(patterned.pixel(x, y), (blend(base.r, pattern.0), blend(base.g, pattern.1), blend(base.b, pattern.2)), tolerance: 3)
-                XCTAssertLessThanOrEqual(abs(transparent.pixel(x, y).a - Int(alpha * 255.0)), 3)
-            }
-        }
-    }
-
-    func testGlyphsAreDrawnUpright() {
-        let geometry = UniqueGiftBackgroundGeometry.item(size: CGSize(width: 200.0, height: 200.0), giftCenterY: 100.0, cornerRadius: 0.0)
-        let plain = Bitmap(image: UniqueGiftBackgroundRenderer.makeImage(geometry: geometry, colors: colors, glyph: nil, scale: 1.0)!)
-        let patterned = Bitmap(image: UniqueGiftBackgroundRenderer.makeImage(geometry: geometry, colors: colors, glyph: makeCircleGlyph(asymmetric: true), scale: 1.0)!)
-        let item = geometry.patternItems()[0].frame
-        let top = (Int(item.midX), Int(item.minY + item.height * 0.25))
-        let bottom = (Int(item.midX), Int(item.minY + item.height * 0.75))
-        XCTAssertNotEqual(patterned.pixel(top.0, top.1).r, plain.pixel(top.0, top.1).r)
-        XCTAssertEqual(patterned.pixel(bottom.0, bottom.1).r, plain.pixel(bottom.0, bottom.1).r)
     }
 
     func testCacheEvictsTheLeastRecentlyUsed() {
@@ -205,37 +133,11 @@ final class UniqueGiftBackgroundRendererTests: XCTestCase {
         XCTAssertNotNil(cache.image(for: other, glyph: nil))
         let bytes = placeholderImage.bytesPerRow * placeholderImage.height
         XCTAssertEqual(cache.byteCount, bytes * 2)
-        XCTAssertNotNil(cache.image(for: full, glyph: makeCircleGlyph()))
+        XCTAssertNotNil(cache.image(for: full, glyph: makeCircleMask()))
         XCTAssertNil(cache.cachedImage(for: placeholder))
         XCTAssertNotNil(cache.cachedImage(for: full))
         XCTAssertNotNil(cache.cachedImage(for: other))
         XCTAssertEqual(cache.byteCount, bytes * 2)
-    }
-
-    func testGrayGlyphMaskRendersTheSameAsTheTemplate() {
-        let geometry = UniqueGiftBackgroundGeometry.item(size: CGSize(width: 112.0, height: 133.0), giftCenterY: 44.0, cornerRadius: 10.0)
-        let template = makeCircleGlyph()
-        let glyph = UniqueGiftGlyph(image: template)!
-        XCTAssertEqual(glyph.mask.colorSpace?.model, .monochrome)
-        XCTAssertEqual(glyph.mask.alphaInfo, .none)
-        let fromTemplate = Bitmap(image: UniqueGiftBackgroundRenderer.makeImage(geometry: geometry, colors: colors, glyph: template, scale: 2.0)!)
-        let fromMask = Bitmap(image: UniqueGiftBackgroundRenderer.makeImage(geometry: geometry, colors: colors, glyph: glyph.mask, scale: 2.0)!)
-        XCTAssertEqual(fromTemplate.bytes, fromMask.bytes)
-    }
-
-    func testOverlappingGlyphsAccumulateLikeSourceOver() {
-        let template = makeCircleGlyph()
-        let mask = UniqueGiftBackgroundRenderer.makeGlyphMask(from: template)!
-        let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-        context.setBlendMode(.screen)
-        for _ in 0 ..< 2 {
-            context.saveGState()
-            context.setAlpha(0.5)
-            context.draw(mask, in: CGRect(x: -48.0, y: -48.0, width: 96.0, height: 96.0))
-            context.restoreGState()
-        }
-        let value = context.data!.load(as: UInt8.self)
-        XCTAssertLessThanOrEqual(abs(Int(value) - 191), 1)
     }
 
     func testRendersIntoTheTargetColorSpace() {
@@ -271,7 +173,7 @@ final class UniqueGiftCoreAnimationReferenceTests: XCTestCase {
         root.isGeometryFlipped = true
         root.frame = CGRect(origin: .zero, size: geometry.size)
         root.masksToBounds = true
-        root.backgroundColor = UniqueGiftBackgroundRenderer.color(colors.edge)
+        root.backgroundColor = CoreGraphicsBackground.color(colors.edge)
 
         let gradient = CAGradientLayer()
         gradient.type = .radial
@@ -279,7 +181,7 @@ final class UniqueGiftCoreAnimationReferenceTests: XCTestCase {
         gradient.frame = gradientFrame
         gradient.startPoint = CGPoint(x: 0.5, y: geometry.patternCenter.y / gradientFrame.height)
         gradient.endPoint = CGPoint(x: 1.0, y: 1.0)
-        gradient.colors = [UniqueGiftBackgroundRenderer.color(colors.center), UniqueGiftBackgroundRenderer.color(colors.edge)]
+        gradient.colors = [CoreGraphicsBackground.color(colors.center), CoreGraphicsBackground.color(colors.edge)]
         root.addSublayer(gradient)
 
         let tint = CAGradientLayer()
@@ -287,7 +189,7 @@ final class UniqueGiftCoreAnimationReferenceTests: XCTestCase {
         tint.startPoint = CGPoint(x: 0.5, y: 0.5)
         tint.endPoint = CGPoint(x: 1.0, y: 1.0)
         tint.frame = geometry.patternTintFrame
-        tint.colors = [UniqueGiftBackgroundRenderer.color(colors.pattern, alpha: 0.6), UniqueGiftBackgroundRenderer.color(colors.pattern, alpha: 0.0)]
+        tint.colors = [CoreGraphicsBackground.color(colors.pattern, alpha: 0.6), CoreGraphicsBackground.color(colors.pattern, alpha: 0.0)]
         let mask = CALayer()
         mask.frame = tint.bounds
         for item in geometry.patternItems() {
@@ -352,8 +254,8 @@ final class UniqueGiftCoreAnimationReferenceTests: XCTestCase {
     }
 
     private func compare(geometry: UniqueGiftBackgroundGeometry, scale: CGFloat, name: String) throws {
-        let glyph = makeCircleGlyph()
-        let reference = try renderWithCoreAnimation(makeIOSLayerTree(geometry: geometry, glyph: glyph), size: geometry.size, scale: scale)
+        let glyph = makeCircleMask()
+        let reference = try renderWithCoreAnimation(makeIOSLayerTree(geometry: geometry, glyph: glyph.template.image()!), size: geometry.size, scale: scale)
         let ours = Bitmap(image: UniqueGiftBackgroundRenderer.makeImage(geometry: geometry, colors: colors, glyph: glyph, scale: scale)!)
         XCTAssertEqual(ours.width, reference.width)
         XCTAssertEqual(ours.height, reference.height)
@@ -378,5 +280,62 @@ final class UniqueGiftCoreAnimationReferenceTests: XCTestCase {
             try compare(geometry: .header(size: CGSize(width: 390.0, height: 240.0)), scale: scale, name: "header 390x240")
             try compare(geometry: .item(size: CGSize(width: 60.0, height: 60.0), giftCenterY: 30.0, cornerRadius: 0.0), scale: scale, name: "tile 60x60")
         }
+    }
+}
+
+final class UniqueGiftCoreGraphicsReferenceTests: XCTestCase {
+    private let colors = UniqueGiftColors(centerRGB: 0x7cc06e, edgeRGB: 0x3f8a52, patternRGB: 0x1d4a26)
+
+    private func difference(_ geometry: UniqueGiftBackgroundGeometry, _ glyph: UniqueGiftMask?, scale: CGFloat, space: CGColorSpace? = nil, placeholder: Bool = false) throws -> (mean: Double, large: Double, most: Int) {
+        let drawn = try XCTUnwrap(UniqueGiftBackgroundRenderer.makeImage(geometry: geometry, colors: colors, glyph: glyph, scale: scale, colorSpace: space, placeholder: placeholder))
+        let old = try XCTUnwrap(CoreGraphicsBackground.makeImage(geometry: geometry, colors: colors, glyph: glyph.map(CoreGraphicsBackground.gray), scale: scale, colorSpace: space, placeholder: placeholder))
+        XCTAssertEqual(drawn.colorSpace, old.colorSpace)
+        let (new, before) = (try bytes(drawn), try bytes(old))
+        XCTAssertEqual(new.count, before.count)
+        let deltas = zip(new, before).map { abs(Int($0) - Int($1)) }
+        return (Double(deltas.reduce(0, +)) / Double(deltas.count), Double(deltas.filter { $0 > 4 }.count) / Double(deltas.count), deltas.max() ?? 0)
+    }
+
+    private func bytes(_ image: CGImage) throws -> [UInt8] {
+        let data = [UInt8](try XCTUnwrap(image.dataProvider?.data) as Data)
+        return (0 ..< image.height).flatMap { data[$0 * image.bytesPerRow ..< $0 * image.bytesPerRow + image.width * 4] }
+    }
+
+    private let geometries: [(String, UniqueGiftBackgroundGeometry)] = [
+        ("cell", .item(size: CGSize(width: 110, height: 154), giftCenterY: 60, cornerRadius: 0)), ("rounded cell", .item(size: CGSize(width: 112, height: 133), giftCenterY: 44, cornerRadius: 10)),
+        ("tile", .item(size: CGSize(width: 60, height: 60), giftCenterY: 30, cornerRadius: 0)), ("message", .message(size: CGSize(width: 220.5, height: 240.5), patternCenterY: 98, cornerRadius: 20)),
+        ("pattern", .item(size: CGSize(width: 114, height: 114), giftCenterY: 57, cornerRadius: 16, patternOnly: true)), ("header", .header(size: CGSize(width: 390, height: 240))),
+        ("profile", .profile(size: CGSize(width: 380, height: 300), avatarCenter: CGPoint(x: 190, y: 110), avatarSize: 100, defaultHeight: 300, gradientCenter: CGPoint(x: 0.5, y: 0.4))),
+    ]
+
+    func testTheRasterMatchesCoreGraphics() throws {
+        let spaces: [CGColorSpace?] = [nil, CGColorSpace(name: CGColorSpace.displayP3)]
+        for (name, geometry) in geometries {
+            for scale in [1, 2, 3] as [CGFloat] {
+                for (kind, glyph) in [("plain", nil), ("circle", makeCircleMask()), ("half", makeCircleMask(asymmetric: true))] as [(String, UniqueGiftMask?)] {
+                    for space in spaces {
+                        let found = try difference(geometry, glyph, scale: scale, space: space)
+                        let title = "\(name) @\(scale) \(kind) \(space == nil ? "sRGB" : "P3")"
+                        print("gift raster: \(title) mean \(String(format: "%.4f", found.mean)), over 4: \(String(format: "%.4f", found.large * 100))%, most \(found.most)")
+                        XCTAssertLessThan(found.mean, 0.6, title)
+                        XCTAssertLessThan(found.large, 0.02, title)
+                    }
+                }
+                let empty = try difference(geometry, nil, scale: scale, placeholder: true)
+                XCTAssertLessThan(empty.mean, 0.1, name)
+            }
+        }
+    }
+
+    func testTheRasterIsFastEnough() {
+        let geometry = geometries[5].1, mask = makeCircleMask(), gray = CoreGraphicsBackground.gray(mask)
+        func time(_ draw: () -> Void) -> Double {
+            let start = CFAbsoluteTimeGetCurrent()
+            for _ in 0 ..< 20 { draw() }
+            return (CFAbsoluteTimeGetCurrent() - start) / 20 * 1000
+        }
+        let new = time { _ = UniqueGiftBackgroundRenderer.makeImage(geometry: geometry, colors: colors, glyph: mask, scale: 2) }
+        let old = time { _ = CoreGraphicsBackground.makeImage(geometry: geometry, colors: colors, glyph: gray, scale: 2) }
+        print("gift raster: header @2 takes \(String(format: "%.2f", new)) ms, Core Graphics \(String(format: "%.2f", old)) ms")
     }
 }

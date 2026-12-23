@@ -73,7 +73,7 @@ public final class UniqueGiftLoomImages: LoomImageSource {
             update = nil
         }
 
-        func render(_ key: UniqueGiftBackgroundKey, glyph: LoomPixelImage?) {
+        func render(_ key: UniqueGiftBackgroundKey, glyph: UniqueGiftMask?) {
             UniqueGiftLoomImages.renderQueue.addOperation { [weak self] in
                 guard let self, !self.cancelled else { return }
                 let image = UniqueGiftBackgroundCache.shared.image(for: key, glyph: glyph)

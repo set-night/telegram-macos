@@ -39,6 +39,7 @@
   "ChatCore -> LocalAnimations": "References bundled local animations in core interaction, hooks, and monoforum items.",
   "ChatCore -> MediaRecorder": "Exposes ChatRecordingState on ChatPresentationInterfaceState.",
   "ChatCore -> TelegramCallsCore": "Exposes active group call state and call hooks on ChatPresentationInterfaceState and ChatInterfaceInteraction.",
+  "UniqueGiftRenderer -> PlatformMac": "Reads the alpha of a decoded glyph on macOS; the backgrounds themselves are drawn without it.",
   "ChatCore -> UniqueGiftBackground": "Builds unique gift background payloads in ChatServicePayloads.",
   "ChatDrawnRows -> ChatCore": "Uses shared chat interaction, row base types, and media layout parameters in drawn rows.",
   "ChatExportUI -> FeatureNavigation": "Uses typed feature navigation actions or one of their input and result types.",

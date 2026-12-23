@@ -167,7 +167,7 @@
     "packages/WidgetRenderXPC/Sources/WidgetRenderXPC/RemoteWidgetRenderer.swift": ["AppKit", "QuartzCore"],
     "packages/WidgetRenderXPC/Sources/WidgetRenderXPC/RemoteWidgetView.swift": ["AppKit", "QuartzCore"]
   },
-  "drawing_total": 588,
+  "drawing_total": 582,
   "drawing": {
     "packages/AIAssistantUI/Sources/AIAssistantUI/AIDuckFrost.swift": {"CoreGraphics": 1, "types": 1},
     "packages/AIAssistantUI/Sources/AIAssistantUI/AIDuckRemote.swift": {"CoreGraphics": 1},
@@ -324,8 +324,6 @@
     "packages/TelegramTheme/Sources/TelegramTheme/GradientDrawing.swift": {"types": 1},
     "packages/TelegramTheme/Sources/TelegramTheme/TelegramPresentationTheme.swift": {"types": 2},
     "packages/TelegramUtils/Sources/TelegramUtils/StickerImage.swift": {"types": 2},
-    "packages/UniqueGiftRenderer/Sources/UniqueGiftRenderer/UniqueGiftBackgroundCache.swift": {"CoreGraphics": 1, "types": 1},
-    "packages/UniqueGiftRenderer/Sources/UniqueGiftRenderer/UniqueGiftBackgroundRenderer.swift": {"CoreGraphics": 1, "types": 6},
     "packages/WidgetRenderXPC/Sources/WidgetRenderServer/WidgetFrameRing.swift": {"QuartzCore": 1, "types": 2},
     "packages/WidgetRenderXPC/Sources/WidgetRenderServer/WidgetRenderSession.swift": {"QuartzCore": 1, "types": 3},
     "packages/WidgetRenderXPC/Sources/WidgetRenderServer/WidgetRenderStage.swift": {"QuartzCore": 1, "types": 5},
