@@ -109,4 +109,15 @@ final class VideoChatScheduleFlowTests: XCTestCase {
             expect(month, day, expected.0, expected.1, fixture, runtime)
         }
     }
+
+    func testDefaultOnARepeatedHourCanBeConfirmed() throws {
+        for (secondsLeft, hour) in [(11, 2), (10, 3)] {
+            let fixture = try Fixture(11, 7, 2)
+            fixture.now -= secondsLeft
+            let runtime = try screen(fixture)
+            expect(11, 7, hour, 0, fixture, runtime)
+            XCTAssertTrue(runtime.handle("primary"))
+            XCTAssertEqual(fixture.results, [["peerId": "10", "scheduleDate": .int(fixture.unix(11, 7, hour))]])
+        }
+    }
 }

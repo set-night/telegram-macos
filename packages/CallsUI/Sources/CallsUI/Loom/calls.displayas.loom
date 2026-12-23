@@ -47,8 +47,10 @@ func momentOf(start, t) {
 }
 func defaultScheduleDateFromMoment(m) = m.start + (m.hours + 2) * 3600
 func defaultScheduleDate() {
-    let m = app.dateMoment(app.now(), false)
-    return m != nil ? defaultScheduleDateFromMoment(m) : floor(app.now()) + 7200
+    let now = floor(app.now())
+    let m = app.dateMoment(now, false)
+    let suggested = m != nil ? defaultScheduleDateFromMoment(m) : now + 7200
+    return suggested - now <= 10 ? now - m.minutes * 60 - (m.seconds ?? 0) + 7200 : suggested
 }
 
 func headerText() = isAlone()
