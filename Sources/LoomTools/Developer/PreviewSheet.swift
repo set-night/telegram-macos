@@ -85,11 +85,8 @@ struct LoomPreviewSheet {
             }
         }
         guard let first = tiles.first else { throw LoomToolError("Empty sheet") }
-        let columns = tiles.count == 4 ? 2 : min(3, tiles.count)
-        let rows = (tiles.count + columns - 1) / columns
-        let w = max(290, min(520, tiles.map { $0.image.width }.max() ?? 0))
-        let h = min(760, tiles.map { $0.image.height }.max() ?? 0)
-        let width = columns * (w + 16) + 16, height = rows * (h + 50) + 12
+        let layout = LoomPreviewSheetLayout(images: tiles.map { CGSize(width: $0.image.width, height: $0.image.height) })
+        let width = layout.width, height = layout.height
         guard let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             throw LoomToolError("Could not allocate preview sheet")
@@ -104,11 +101,8 @@ struct LoomPreviewSheet {
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white, .paragraphStyle: paragraph]
         var reports = [Row]()
         for (index, tile) in tiles.enumerated() {
-            let x = 16 + index % columns * (w + 16), top = height - index / columns * (h + 50)
-            (tile.label as NSString).draw(in: CGRect(x: x, y: top - 31, width: w, height: 18), withAttributes: attributes)
-            let scale = min(CGFloat(w) / CGFloat(tile.image.width), CGFloat(h) / CGFloat(tile.image.height), 1)
-            let size = CGSize(width: CGFloat(tile.image.width) * scale, height: CGFloat(tile.image.height) * scale)
-            canvas.draw(tile.image, in: CGRect(x: CGFloat(x) + (CGFloat(w) - size.width) / 2, y: CGFloat(top - 40) - size.height, width: size.width, height: size.height))
+            (tile.label as NSString).draw(in: layout.label(index), withAttributes: attributes)
+            canvas.draw(tile.image, in: layout.image(index))
             reports.append(["label": tile.label, "changes": index == 0 ? [] : LoomElementDiff.compare(first.rows, tile.rows, limit: 25)])
         }
         guard let image = canvas.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
