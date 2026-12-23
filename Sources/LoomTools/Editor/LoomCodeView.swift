@@ -1238,7 +1238,7 @@ final class LineNumberRuler: NSRulerView {
         let glyphs = lm.glyphRange(forBoundingRect: visible, in: tc)
         let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         var line = tv.lineIndex.line(forOffset: chars.location)
-        let caretLine = tv.lineIndex.line(forOffset: tv.selectedRange().location)
+        let gutter = LoomCodeGutter(width: ruleThickness, caretLine: tv.lineIndex.line(forOffset: tv.selectedRange().location), errorLine: errorLine, diagnostics: diagnosticLines, changed: changedLines)
         let regularFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
         let activeFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
         var index = tv.lineIndex.offset(forLine: line)
@@ -1246,46 +1246,39 @@ final class LineNumberRuler: NSRulerView {
         while true {
             guard let lineRect = tv.lineRect(at: index) else { break }
             let r = convert(lineRect, from: tv)
-            let isCaret = line == caretLine
-            let diagIsError = diagnosticLines[line] ?? (line == errorLine ? true : nil)
+            let isCaret = line == gutter.caretLine, tone = gutter.tone(line)
 
             if isCaret {
                 EditorDesign.currentLine(dark: dark).setFill()
-                NSRect(x: 0, y: r.minY, width: ruleThickness - 1, height: r.height).fill()
+                gutter.band(r).fill()
                 EditorDesign.accent(dark: dark).setFill()
-                NSRect(x: 0, y: r.minY + 1, width: 2.5, height: max(4, r.height - 2)).fill()
+                gutter.caret(r).fill()
             }
 
-            if changedLines.contains(line) {
+            if let change = gutter.change(line, r) {
                 EditorDesign.accent(dark: dark).setFill()
-                NSRect(x: ruleThickness - 5, y: r.minY, width: 3, height: r.height).fill()
-            }
-
-            if let isError = diagIsError {
-                let markerColor = isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
-                markerColor.setFill()
-                let dot = NSRect(x: 6, y: r.midY - 3.5, width: 7, height: 7)
-                NSBezierPath(ovalIn: dot).fill()
+                change.fill()
             }
 
             let color: NSColor
-            if let isError = diagIsError {
-                color = isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
-            } else if isCaret {
-                color = EditorDesign.text(dark: dark)
-            } else {
-                color = EditorDesign.muted(dark: dark)
+            switch tone {
+            case .error: color = EditorDesign.error(dark: dark)
+            case .warning: color = EditorDesign.warning(dark: dark)
+            case .caret: color = EditorDesign.text(dark: dark)
+            case .plain: color = EditorDesign.muted(dark: dark)
+            }
+            if tone == .error || tone == .warning {
+                color.setFill()
+                NSBezierPath(ovalIn: gutter.dot(r)).fill()
             }
             let label = "\(line)" as NSString
             let attrs: [NSAttributedString.Key: Any] = [.font: isCaret ? activeFont : regularFont, .foregroundColor: color]
             let size = label.size(withAttributes: attrs)
-            label.draw(at: NSPoint(x: ruleThickness - size.width - 9, y: r.midY - size.height / 2), withAttributes: attrs)
+            label.draw(at: gutter.number(size, r), withAttributes: attrs)
 
-            guard index < ns.length else { break }
-            let lineRange = ns.lineRange(for: NSRange(location: index, length: 0))
-            index = NSMaxRange(lineRange)
+            guard let next = LoomCodeGutter.next(after: index, in: ns, through: NSMaxRange(chars)) else { break }
+            index = next
             line += 1
-            if index > NSMaxRange(chars) || (index >= ns.length && ns.character(at: ns.length - 1) != 10) { break }
         }
     }
 
@@ -1297,7 +1290,7 @@ final class LineNumberRuler: NSRulerView {
         let glyph = lm.glyphIndex(for: containerPoint, in: tc)
         let charIdx = lm.characterIndexForGlyph(at: glyph)
         let line = tv.lineIndex.line(forOffset: charIdx)
-        if diagnosticLines[line] != nil || line == errorLine {
+        if LoomCodeGutter.answers(line, diagnosticLines, errorLine: errorLine) {
             onClickDiagnosticLine?(line)
         }
     }
@@ -1637,14 +1630,11 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     private func syncDiagnostics() {
         let located = diagnostics.filter { $0.line > 0 }
         let ranges = LoomSyntax.diagnosticRanges(codeView.string, locations: located.map { ($0.line, max(1, $0.column)) })
-        var marks: [CodeDiagnosticMark] = []
-        var lines: [Int: Bool] = [:]
-        for (diagnostic, range) in zip(located, ranges) {
-            marks.append(CodeDiagnosticMark(line: diagnostic.line, column: diagnostic.column, range: range, message: diagnostic.message, isError: diagnostic.isError, hasQuickFix: false))
-            lines[diagnostic.line] = (lines[diagnostic.line] ?? false) || diagnostic.isError
+        let marks = zip(located, ranges).map { diagnostic, range in
+            CodeDiagnosticMark(line: diagnostic.line, column: diagnostic.column, range: range, message: diagnostic.message, isError: diagnostic.isError, hasQuickFix: false)
         }
         codeView.diagnosticMarks = marks
         ruler.errorLine = marks.first { $0.isError }?.line
-        ruler.diagnosticLines = lines
+        ruler.diagnosticLines = LoomCodeGutter.diagnosticLines(marks)
     }
 }
