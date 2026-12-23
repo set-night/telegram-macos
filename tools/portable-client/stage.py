@@ -50,7 +50,7 @@ PORTABLE = {
     "ImageDecodeIsolated": PACKAGES / "ImageDecodePortable/Sources/ImageDecodeIsolated",
     "ImageDecodeHelperCore": PACKAGES / "ImageDecodePortable/Sources/ImageDecodeHelperCore",
 }
-LOOM_COMMIT = "0cd26807e6b87d1a47c4931e6cbd54a7d31ec777"
+LOOM_COMMIT = "5dc8055c1ac7ff015917bfbb8dc274055f8185fa"
 RESOURCES = PACKAGES / "LoomTelegram/Sources/LoomTelegram/Resources"
 LOOM_TARGETS = ("LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes", "LoomTiledImport", "LoomCore", "LoomCompiler")
 DESKTOP_ONLY = {"main.swift", "Bench.swift", "Android.swift", "DemoScreens.swift"}
