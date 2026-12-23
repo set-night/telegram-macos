@@ -1,8 +1,10 @@
 import Foundation
 
 struct EditMenu {
-    enum Command: CaseIterable {
-        case undo, redo, cut, copy, paste, delete, selectAll
+    enum Command {
+        case undo, redo, cut, copy, paste, delete, selectAll, copyLink
+
+        static let editing: [Command] = [.undo, .redo, .cut, .copy, .paste, .delete, .selectAll]
 
         var title: String {
             switch self {
@@ -13,6 +15,7 @@ struct EditMenu {
             case .paste: return "Paste"
             case .delete: return "Delete"
             case .selectAll: return "Select All"
+            case .copyLink: return "Copy Link"
             }
         }
 
@@ -29,11 +32,18 @@ struct EditMenu {
     let rows: [(command: Command, frame: CGRect)]
     var selected: Command?
     var pressedInside = false
+    private(set) var copied: String?
 
-    init(at p: CGPoint, enabled: Set<Command>, in size: CGSize) {
+    init(at p: CGPoint, copying text: String, link: Bool, in size: CGSize) {
+        let command = link ? Command.copyLink : .copy
+        self.init(at: p, commands: [command], enabled: [command], in: size)
+        copied = text
+    }
+
+    init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, in size: CGSize) {
         self.enabled = enabled
         var y = Self.inset
-        let places = Command.allCases.map { command -> (Command, Double) in
+        let places = commands.map { command -> (Command, Double) in
             if command.opensGroup { y += Self.gap }
             defer { y += Self.row }
             return (command, y)
@@ -52,7 +62,7 @@ struct EditMenu {
     }
 
     mutating func step(_ direction: Int) {
-        let choices = Command.allCases.filter(enabled.contains)
+        let choices = rows.map(\.command).filter(enabled.contains)
         guard !choices.isEmpty else { return }
         let from = selected.flatMap(choices.firstIndex) ?? (direction > 0 ? -1 : 0)
         selected = choices[(from + direction + choices.count) % choices.count]
