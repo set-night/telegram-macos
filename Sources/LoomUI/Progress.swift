@@ -576,7 +576,7 @@ final class InfiniteProgressLayer: LoomLayer {
     static let ease = CAMediaTimingFunction(name: .easeInEaseOut)
     let shape = CAShapeLayer()
     private var motion = InfiniteProgressMotion()
-    private var laidOut: (size: CGSize, ring: InfiniteProgressRing, scale: CGFloat)?
+    private var laidOut: (size: CGSize, ring: LoomProgressRing, scale: CGFloat)?
 
     override func commonInit() {
         super.commonInit()
@@ -612,7 +612,7 @@ final class InfiniteProgressLayer: LoomLayer {
     }
 
     override func layoutContent() {
-        let ring = InfiniteProgressRing(size: bounds.size, style: motion.style)
+        let ring = LoomProgressRing(size: bounds.size, style: motion.style)
         if let l = laidOut, l == (bounds.size, ring, contentsScale) { return }
         laidOut = (bounds.size, ring, contentsScale)
         CATransaction.begin()
@@ -628,9 +628,9 @@ final class InfiniteProgressLayer: LoomLayer {
 
     private func startRotation() {
         let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.duration = 1.5
-        a.fromValue = Float.pi + 0.58
-        a.toValue = Float.pi + 0.58 + Float.pi * 2
+        a.duration = LoomEndlessProgress.turn
+        a.fromValue = LoomEndlessProgress.angle
+        a.toValue = LoomEndlessProgress.angle + Float.pi * 2
         a.repeatCount = .infinity
         a.timingFunction = CAMediaTimingFunction(name: .linear)
         a.beginTime = convertTime(CACurrentMediaTime(), from: nil)
@@ -658,17 +658,17 @@ final class InfiniteProgressLayer: LoomLayer {
             grow.fromValue = 0
             grow.toValue = 1
             grow.beginTime = 0
-            grow.duration = 1.25
+            grow.duration = LoomEndlessProgress.grow
             grow.fillMode = .forwards
             let shrink = CABasicAnimation(keyPath: "strokeStart")
             shrink.fromValue = 0
             shrink.toValue = 1
-            shrink.beginTime = 1.25
-            shrink.duration = 1.25
+            shrink.beginTime = LoomEndlessProgress.grow
+            shrink.duration = LoomEndlessProgress.shrink
             shrink.fillMode = .backwards
             let group = CAAnimationGroup()
             group.animations = [grow, shrink]
-            group.duration = 2.5
+            group.duration = LoomEndlessProgress.cycle
             group.repeatCount = .infinity
             group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             group.beginTime = now

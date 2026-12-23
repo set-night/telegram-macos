@@ -1,3 +1,4 @@
+import LoomCore
 @testable import LoomUI
 import XCTest
 
@@ -16,17 +17,17 @@ final class InfiniteProgressMotionTests: XCTestCase {
 
     func testTheRingFillsTheSizeItIsGiven() {
         let size = CGSize(width: 50, height: 40)
-        let plain = InfiniteProgressRing(size: size, style: style(nil))
+        let plain = LoomProgressRing(size: size, style: style(nil))
         XCTAssertEqual(plain.center, CGPoint(x: 25, y: 20))
         XCTAssertEqual(plain.lineWidth, 2.25)
         XCTAssertEqual(plain.radius, 21.375)
-        let thick = InfiniteProgressRing(size: size, style: style(nil, lineWidth: 4, inset: 6))
+        let thick = LoomProgressRing(size: size, style: style(nil, lineWidth: 4, inset: 6))
         XCTAssertEqual(thick.lineWidth, 4)
         XCTAssertEqual(thick.radius, 20)
-        let tiny = InfiniteProgressRing(size: CGSize(width: 4, height: 4), style: style(nil))
+        let tiny = LoomProgressRing(size: CGSize(width: 4, height: 4), style: style(nil))
         XCTAssertEqual(tiny.lineWidth, 1.6)
         XCTAssertEqual(tiny.radius, 0)
-        XCTAssertEqual(InfiniteProgressRing(size: .zero, style: style(0.5, lineWidth: 2)).radius, 0)
+        XCTAssertEqual(LoomProgressRing(size: .zero, style: style(0.5, lineWidth: 2)).radius, 0)
     }
 
     func testOnlyAChangedStyleRestartsTheMotion() {
