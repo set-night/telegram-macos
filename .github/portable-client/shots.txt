@@ -1,0 +1,12 @@
+profile-Day --theme Day --click 150,155 --wait 3 --click 500,25 --wait 4 --scroll 700,600,0,-1 --wait 1
+profile-Night --theme Night --click 150,155 --wait 3 --click 500,25 --wait 4 --scroll 700,600,0,-1 --wait 1
+lines-Day --theme Day --click 150,435 --wait 3 --type one --key shift-enter --type two --key shift-enter --type three --wait 1
+lines-Night --theme Night --click 150,435 --wait 3 --type one --key shift-enter --type two --key shift-enter --type three --wait 1
+escape-Day --theme Day --click 150,155 --wait 3 --click 1072,25 --wait 1 --key escape --wait 1
+escape-Night --theme Night --click 150,155 --wait 3 --click 1072,25 --wait 1 --key escape --wait 1
+typing-Day --theme Day --click 150,435 --wait 3 --click 600,300 --wait 1 --type hello --wait 1
+typing-Night --theme Night --click 150,435 --wait 3 --click 600,300 --wait 1 --type hello --wait 1
+menu-Day --theme Day --click 150,435 --wait 3 --menu 400,675 --wait 1
+menu-Night --theme Night --click 150,435 --wait 3 --menu 400,675 --wait 1
+editing-Day --theme Day --click 150,85 --wait 4 --scroll 700,400,0,3000 --wait 2 --menu 700,170 --wait 1 --click 740,255 --wait 1 --click 150,435 --wait 3 --click 150,85 --wait 4 --scroll 700,400,0,1 --wait 2
+editing-Night --theme Night --click 150,85 --wait 4 --scroll 700,400,0,3000 --wait 2 --menu 700,170 --wait 1 --click 740,255 --wait 1 --click 150,435 --wait 3 --click 150,85 --wait 4 --scroll 700,400,0,1 --wait 2
