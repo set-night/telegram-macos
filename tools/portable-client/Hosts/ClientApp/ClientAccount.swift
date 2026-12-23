@@ -26,6 +26,7 @@ final class ClientAccount: LoomAppDataBackend {
     private let rules: ClientPrivacyRules
     private let passwords: any LoomPasswordRequests
     private var known: AccountPrivacySettings?
+    var knowsRules: Bool { known != nil }
     private var listed: [RecentAccountSession] = []
     private let environment = LoomSessionEnvironment(renamed: nil, custom: nil, limit: 32, monochrome: false, language: "en")
     private let watching = DisposableSet()
@@ -70,6 +71,7 @@ final class ClientAccount: LoomAppDataBackend {
         switch fields {
         case .settingsSidebar: return sidebar()
         case .settingsDestination: return pages?.destination.get()
+        case let .settingsCatalog(mode): return pages?.finder.catalog(mode)
         case .privacyState: return privacyState()
         case .privacyRule: return rules.value
         case .sessions: return sample ? .single(ClientSample.sessions) : sessions.state |> map(environment.list)
@@ -190,6 +192,8 @@ final class ClientAccount: LoomAppDataBackend {
         case let .openPrivacy(kind): open(kind)
         case let .openPeer(id): if let id = Int64(id) { pages?.profile(PeerId(id)) }
         case .refreshTwoStep: refreshTwoStep()
+        case .searchSettings: call.send("change", ["query"])
+        case .clearRecentSettings: pages?.finder.forget()
         case .reloadSessions: sessions.loadMore()
         case .loadBlockedPeers: blocked.loadMore()
         case let .savePrivacyRule(selection): save(selection)
@@ -220,6 +224,7 @@ final class ClientAccount: LoomAppDataBackend {
         }
         func session(_ error: TerminateSessionError) -> String { error == .freshReset ? "freshReset" : "error" }
         switch request.fields {
+        case let .openSetting(id, _): call.reply(pages?.openFound(id) == true ? "ask" : .null)
         case let .openSettingsHelp(kind, _):
             pages?.help(kind)
             call.reply(.null)
@@ -259,7 +264,7 @@ final class ClientAccount: LoomAppDataBackend {
         }.start()
     }
 
-    private func open(_ kind: String) {
+    func open(_ kind: String) {
         if kind == "twoStep" { return pages?.openTwoStep(passwords) ?? () }
         guard let settings = known else { return }
         switch kind {
