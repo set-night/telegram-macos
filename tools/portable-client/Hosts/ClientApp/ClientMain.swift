@@ -270,7 +270,7 @@ final class ClientMain {
             if ClientMarkup.messages(caption, []).count > 1 { return labels.text("SlowMode.TooLong.Error") }
             return forwards > (caption.isEmpty ? 1 : 0) ? labels.text("SlowMode.ForwardComment.Error") : nil
         }
-        if header.isSlow, files.count + forwards > 1 { return labels.text("SlowMode.Multiple.Error") }
+        if header.isSlow, Attachments.albums(files).count + forwards > 1 { return labels.text("SlowMode.Multiple.Error") }
         if caption.utf16.count > Int(limits.maxCaptionLength) { return labels.text("Premium.Limit.Locked.Caption.Info", String(limits.maxCaptionLength)).replacingOccurrences(of: "**", with: "") }
         if header.photosBanned, files.contains(where: { $0.photo != nil }) { return labels.text("Channel.Persmission.Denied.SendPhoto.DefaultRestrictedText") }
         if header.filesBanned, files.contains(where: { $0.photo == nil }) { return labels.text("Channel.Persmission.Denied.SendFile.DefaultRestrictedText") }
@@ -485,7 +485,7 @@ extension ClientMain: ClientHistoryDelegate {
             let _ = (engine.messages.requestUpdatePinnedMessage(peerId: id.peerId, update: update) |> deliverOnMainQueue).start(error: { [weak self] _ in self?.failed() })
         case "saveFile", "saveImage": if let source = media.item(message).flatMap(media.source) { saver.saveAs(source) }
         case "forward":
-            forwarding = [id]
+            forwarding = history?.album(id) ?? [id]
             app.show(["forwarding": .string(labels.preview(message).replacingOccurrences(of: "\n", with: " "))])
         case "delete":
             let peer = message.peers[id.peerId], shared = revocable(message, peer), channel = peer is TelegramChannel

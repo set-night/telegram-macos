@@ -21,12 +21,16 @@ struct ClientRow {
     let data: Value
     let height: CGFloat
     var regions: [ClientRegion] = []
-    var file: ClientItem?
-    var upload: MessageId?
+    var messages: [MessageId] = []
+    var captioned: MessageId?
+    var parts: [(frame: CGRect, message: MessageId)] = []
+    var files: [ClientItem] = []
+    var uploads: [MessageId] = []
 }
 
 struct ClientBubble {
     static let gap: CGFloat = 5
+    private static let albums = 6_000_000_000
     private static let names = ["Red", "Orange", "Violet", "Green", "Cyan", "LightBlue", "Blue"]
 
     let screen: Screen
@@ -72,9 +76,9 @@ struct ClientBubble {
         return Calendar.current.isDate(Date(timeIntervalSince1970: Double(other.timestamp)), inSameDayAs: Date(timeIntervalSince1970: Double(message.timestamp)))
     }
 
-    func row(_ entry: MessageHistoryEntry, previous: Message?, next: Message?) -> ClientRow {
-        let message = entry.message, incoming = message.effectivelyIncoming(account), side = incoming ? "incoming" : "outgoing"
-        let grouped = incoming && labels.isGroup(message.peers[message.id.peerId]), joined = joins(message, next)
+    func row(_ entries: [MessageHistoryEntry], previous: Message?, next: Message?) -> ClientRow {
+        let entry = entries[0], message = entry.message, messages = entries.map(\.message), incoming = message.effectivelyIncoming(account), side = incoming ? "incoming" : "outgoing"
+        let grouped = incoming && labels.isGroup(message.peers[message.id.peerId]), joined = joins(messages[messages.count - 1], next)
         let left: CGFloat = grouped ? 48 : 10, limit = max(120, min(width - left - 90, 480))
         var regions: [ClientRegion] = [], parts: [(run: ClientRun, y: CGFloat)] = [], top: CGFloat = 9, wide: CGFloat = 0
 
@@ -93,42 +97,61 @@ struct ClientBubble {
         let replyTop = top
         if reply != nil { top += 44 }
 
-        let item = media.item(message)
+        let items = messages.compactMap(media.item), item = items.first
         if let item, item.isFloating { return floating(entry, item, left: left, avatar: grouped && !joined, bottom: joined ? 1 : Self.gap) }
         let isPicture = item.map { !$0.isCard } ?? false, itemTop = !isPicture ? top : parts.isEmpty && reply == nil ? 6 : top - 1
-        let card = item.flatMap { $0.kind == .file ? self.card($0, side: side, limit: limit) : nil }
-        if let item {
-            wide = max(wide, isPicture ? item.size.width - 12 : card?.width ?? item.size.width)
-            top = itemTop + item.size.height + 6
+        let cards = isPicture ? [] : items.map { $0.kind == .file ? self.card($0, side: side, limit: limit) : nil }, card = cards.last ?? nil
+        func album(_ least: CGFloat) -> ChatAlbumGrid {
+            let side = min(300, limit + 12)
+            return ChatAlbumGrid(sizes: items.map(\.size), maxSize: CGSize(width: side, height: side), spacing: 4, minWidth: least, scale: CGFloat(Screen.scale))
         }
+        if isPicture { wide = max(wide, album(0).size.width - 12) }
+        for (item, card) in zip(items, cards) { wide = max(wide, card?.width ?? item.size.width) }
 
-        let entities = message.textEntitiesAttribute?.entities ?? []
-        for case let .CustomEmoji(_, id) in entities.map(\.type) { media.custom(id, message) }
-        var paragraphs = ClientParagraph.read(message.text, entities, side: side)
-        let label = item != nil ? nil : labels.media(message) ?? (message.text.isEmpty ? labels.text("ChatList.UnsupportedMessage") : nil)
-        if let label { paragraphs.insert(ClientParagraph(runs: [ClientRun(text: label, weight: "medium", color: "palette.textBubble_" + side)]), at: 0) }
-        let blocks = paragraphs.map { $0.measure(screen, $0.kind == .plain ? limit : limit - 24) }
+        let captioned = messages.first { !$0.text.isEmpty }
+        let passages = (cards.count > 1 ? messages : [captioned ?? message]).map { message -> [(paragraph: ClientParagraph, block: TextBlock)] in
+            let entities = message.textEntitiesAttribute?.entities ?? []
+            for case let .CustomEmoji(_, id) in entities.map(\.type) { media.custom(id, message) }
+            var paragraphs = ClientParagraph.read(message.text, entities, side: side)
+            let label = item != nil ? nil : labels.media(message) ?? (message.text.isEmpty ? labels.text("ChatList.UnsupportedMessage") : nil)
+            if let label { paragraphs.insert(ClientParagraph(runs: [ClientRun(text: label, weight: "medium", color: "palette.textBubble_" + side)]), at: 0) }
+            return paragraphs.map { ($0, $0.measure(screen, $0.kind == .plain ? limit : limit - 24)) }
+        }
+        let paragraphs = passages[passages.count - 1]
 
         let stamp = ClientRun(text: labels.clock(message.timestamp), size: 11, color: "palette.grayTextBubble_" + side), clock = ceil(size(stamp).width)
-        let edited = message.attributes.contains { ($0 as? EditedMessageAttribute)?.isHidden == false }
+        let edited = messages.contains { $0.attributes.contains { ($0 as? EditedMessageAttribute)?.isHidden == false } }
         let edit = ClientRun(text: labels.text("Chat.Message.edited"), size: 11, color: stamp.color), editWidth = edited ? ceil(size(edit).width) + 4 : 0
-        let failed = message.flags.contains(.Failed), sending = message.flags.contains(.Unsent) || message.flags.contains(.Sending)
-        let meta = clock + editWidth + (incoming ? 0 : 20), last = paragraphs.last?.kind == .plain ? CGFloat(blocks.last?.widths.last ?? 0) : limit
+        let failed = messages.contains { $0.flags.contains(.Failed) }, sending = messages.contains { $0.flags.contains(.Unsent) || $0.flags.contains(.Sending) }
+        let meta = clock + editWidth + (incoming ? 0 : 20), last = paragraphs.last?.paragraph.kind == .plain ? CGFloat(paragraphs.last?.block.widths.last ?? 0) : limit
         let fits = !paragraphs.isEmpty && last + 12 + meta <= limit
         let over = isPicture && paragraphs.isEmpty
-        for (paragraph, block) in zip(paragraphs, blocks) { wide = max(wide, block.size.width + (paragraph.kind == .plain ? 0 : 24)) }
+        for (paragraph, block) in passages.joined() { wide = max(wide, block.size.width + (paragraph.kind == .plain ? 0 : 24)) }
         if let card, paragraphs.isEmpty { wide = max(wide, card.line + 12 + meta) }
         let content = ceil(max(wide, fits ? last + 12 + meta : meta)), origin = incoming ? left : width - content - 36, x = origin + (incoming ? 16 : 10), end = x + content
 
-        var boxes: [Value] = [], texts: [Value] = []
-        for (index, (paragraph, block)) in zip(paragraphs, blocks).enumerated() {
-            let boxed = paragraph.kind != .plain, height = ceil(block.size.height), inset: CGFloat = boxed ? 10 : 0
-            if boxed {
-                let ink: Value = .string(incoming ? "palette.linkBubble_incoming" : "palette.linkBubble_outgoing"), frame = CGRect(x: x, y: top, width: content, height: height + 6)
-                boxes.append(placed(frame, ["r": 5, "c": .string("\(ink.asString ?? "")@0.1"), "bar": placed(CGRect(x: 0, y: 0, width: 3, height: frame.height), ["c": ink])]))
+        var boxes: [Value] = [], texts: [Value] = [], places: [CGRect] = [], corners: [ChatAlbumGrid.Corners] = []
+        if isPicture {
+            let grid = album(content + 12)
+            places = grid.cells.map { $0.layoutFrame.offsetBy(dx: x - 6, dy: itemTop) }
+            corners = grid.cells.map(\.corners)
+            if items.count == 1 { places[0].size.width = max(places[0].width, content + 12) }
+            top = itemTop + grid.size.height + 6
+        }
+        for (part, passage) in passages.enumerated() {
+            if cards.indices.contains(part) {
+                places.append(CGRect(x: x, y: part == 0 ? itemTop : top + 2, width: cards[part] == nil ? items[part].size.width : content, height: 40))
+                top = places[part].maxY + 6
             }
-            texts.append(["k": .string("p\(index)"), "s": paragraph.spans(block), "x": number(x + inset), "y": number(top + (boxed ? 3 : 0)), "f": ["block": .string("p\(index)")]])
-            top += height + (boxed ? 6 : 0) + (index + 1 < paragraphs.count ? 4 : 0)
+            for (index, (paragraph, block)) in passage.enumerated() {
+                let boxed = paragraph.kind != .plain, height = ceil(block.size.height), inset: CGFloat = boxed ? 10 : 0, key = Value.string("p\(texts.count)")
+                if boxed {
+                    let ink: Value = .string(incoming ? "palette.linkBubble_incoming" : "palette.linkBubble_outgoing"), frame = CGRect(x: x, y: top, width: content, height: height + 6)
+                    boxes.append(placed(frame, ["r": 5, "c": .string("\(ink.asString ?? "")@0.1"), "bar": placed(CGRect(x: 0, y: 0, width: 3, height: frame.height), ["c": ink])]))
+                }
+                texts.append(["k": key, "s": paragraph.spans(block), "x": number(x + inset), "y": number(top + (boxed ? 3 : 0)), "f": ["block": key]])
+                top += height + (boxed ? 6 : 0) + (index + 1 < passage.count ? 4 : part + 1 < passages.count ? 8 : 0)
+            }
         }
         let metaY = over ? top - 26 : fits ? top - 13 : paragraphs.isEmpty ? top - (item == nil ? 2 : 14) : top + 2
         let frame = CGRect(x: origin, y: 2, width: content + 26, height: over ? top - 4 : metaY + 22)
@@ -149,19 +172,22 @@ struct ClientBubble {
             }
             data = ["boxes": .list(boxes), "marks": .list(sent.map { mark, frame in placed(frame, ["n": .string(mark)]) })]
             if isPicture {
-                let place = CGRect(x: x - 6, y: itemTop, width: max(item.size.width, content + 12), height: item.size.height)
-                data.merge(["vm": true, "bd": .record(LoomRecord(base)), "cells": [cell(item, place)], "parts": .list(texts), "plates": [], "timers": []]) { $1 }
+                let cells = items.indices.map { cell(items[$0], places[$0], items.count > 1 ? corners[$0] : [.topLeft, .topRight, .bottomLeft, .bottomRight]) }
+                data.merge(["vm": true, "bd": .record(LoomRecord(base)), "cells": .list(cells), "parts": .list(texts), "plates": [], "timers": []]) { $1 }
                 if over { data["pill"] = placed(CGRect(x: end - meta - shift - 6, y: metaY - 2, width: meta + 12, height: 18), ["r": 9, "blur": true]) }
-                if item.isUploading { regions.append(ClientRegion(frame: Self.ring(place), action: .press(item))) }
-                if item.kind == .video { regions.append(ClientRegion(frame: place, action: .play(item))) }
-            } else {
-                let place = CGRect(x: x, y: itemTop, width: card == nil ? item.size.width : content, height: 40)
-                if let card {
-                    let frame = CGRect(x: x + 50, y: itemTop + 1, width: ceil(size(card.name).width), height: 18)
-                    texts.append(["k": "fn", "s": [card.name.value(card.name.text)], "x": number(frame.minX), "y": number(frame.minY)])
-                    if !item.isUploading { regions.append(ClientRegion(frame: frame, action: .press(item))) }
+                for (item, place) in zip(items, places) {
+                    if item.isUploading { regions.append(ClientRegion(frame: Self.ring(place), action: .press(item))) }
+                    if item.kind == .video { regions.append(ClientRegion(frame: place, action: .play(item))) }
                 }
-                data.merge(["bubble": .record(LoomRecord(base)), "audio": audio(item, card, place, row: Int(message.stableId), incoming: incoming), "texts": .list(texts), "media": []]) { $1 }
+            } else {
+                for (index, card) in cards.enumerated() {
+                    guard let card else { continue }
+                    let frame = CGRect(x: x + 50, y: places[index].minY + 1, width: ceil(size(card.name).width), height: 18)
+                    texts.append(["k": .string("fn\(index)"), "s": [card.name.value(card.name.text)], "x": number(frame.minX), "y": number(frame.minY)])
+                    if !items[index].isUploading { regions.append(ClientRegion(frame: frame, action: .press(items[index]))) }
+                }
+                let slots = items.indices.map { audio(items[$0], cards[$0], places[$0], incoming: incoming) }
+                data.merge(["bubble": .record(LoomRecord(base)), "audio": slots.count == 1 ? slots[0] : ["kind": "group", "g": .string(item.group), "slots": .list(slots)], "texts": .list(texts), "media": []]) { $1 }
             }
         } else {
             data.merge(["blocks": .list(texts), "dx": number(end - meta + editWidth), "dy": number(metaY), "time": [stamp.value(stamp.text)]]) { $1 }
@@ -181,7 +207,9 @@ struct ClientBubble {
         if !parts.isEmpty { chrome["parts"] = .list(parts.map { ["x": number(x), "y": number($0.y), "s": [$0.run.value($0.run.text)]] }) }
         if grouped, !joined { portrait(message, bottom: frame.maxY, &chrome, &regions) }
         if !chrome.isEmpty { data["chrome"] = .record(LoomRecord(chrome)) }
-        return ClientRow(key: Int(message.stableId), data: .record(LoomRecord(data)), height: frame.maxY + (joined ? 0 : Self.gap - 2) + 1, regions: regions, file: card == nil ? nil : item, upload: item.flatMap { isPicture && $0.isUploading ? $0.message : nil })
+        let key = messages.count > 1 ? Self.albums + Int(message.groupInfo?.stableId ?? 0) : Int(message.stableId), ids = messages.map(\.id)
+        return ClientRow(key: key, data: .record(LoomRecord(data)), height: frame.maxY + (joined ? 0 : Self.gap - 2) + 1, regions: regions, messages: ids, captioned: captioned?.id ?? message.id,
+                         parts: zip(places, ids).map { ($0, $1) }, files: items.filter { $0.kind == .file }, uploads: isPicture ? items.filter(\.isUploading).compactMap(\.message) : [])
     }
 
     private func portrait(_ message: Message, bottom: CGFloat, _ chrome: inout [String: Value], _ regions: inout [ClientRegion]) {
@@ -201,8 +229,11 @@ struct ClientBubble {
 
     private static func ring(_ place: CGRect) -> CGRect { CGRect(x: place.midX - button / 2, y: place.midY - button / 2, width: button, height: button) }
 
-    private func cell(_ item: ClientItem, _ place: CGRect) -> Value {
-        var fields: [String: Value] = ["k": .string(item.key), "img": .string(item.name), "ix": 0, "iy": 0, "iw": number(place.width), "ih": number(place.height), "tl": 12, "tr": 12, "bl": 12, "br": 12, "pc": false, "ps": "", "pp": 0]
+    private func cell(_ item: ClientItem, _ place: CGRect, _ corners: ChatAlbumGrid.Corners) -> Value {
+        let scale = max(place.width / item.size.width, place.height / item.size.height), whole = CGSize(width: item.size.width * scale, height: item.size.height * scale)
+        func radius(_ corner: ChatAlbumGrid.Corners) -> Value { corners.contains(corner) ? 12 : 2 }
+        var fields: [String: Value] = ["k": .string(item.row), "img": .string(item.name), "ix": number((place.width - whole.width) / 2), "iy": number((place.height - whole.height) / 2), "iw": number(whole.width), "ih": number(whole.height),
+                                       "tl": radius(.topLeft), "tr": radius(.topRight), "bl": radius(.bottomLeft), "br": radius(.bottomRight), "pc": false, "ps": "", "pp": 0]
         let side = Self.button, ring = Self.ring(place)
         fields.merge(["pi": "client.play", "pb": "#00000080", "pd": number(side), "px": number(ring.minX - place.minX), "py": number(ring.minY - place.minY)]) { $1 }
         if item.isUploading, let id = item.message { fields.merge(["ps": "fetching", "pp": .double(max(0.05, media.uploads.share(id)))]) { $1 } }
@@ -249,10 +280,10 @@ struct ClientBubble {
         return result
     }
 
-    private func audio(_ item: ClientItem, _ card: Card?, _ place: CGRect, row: Int, incoming: Bool) -> Value {
+    private func audio(_ item: ClientItem, _ card: Card?, _ place: CGRect, incoming: Bool) -> Value {
         let accent = incoming ? "palette.fileActivityBackgroundBubble_incoming" : "palette.fileActivityBackgroundBubble_outgoing", side = incoming ? "incoming" : "outgoing", wave = place.width - 50
-        let gray = "palette.grayTextBubble_" + side, id = String(row)
-        var fields: [String: Value] = ["id": .string(id), "g": .string(id), "cx": number(place.minX), "cy": number(place.minY), "cw": number(place.width), "ch": 40, "bs": 40, "dx": 50, "bg": .string(screen.hex(accent)),
+        let gray = "palette.grayTextBubble_" + side
+        var fields: [String: Value] = ["id": .string(item.row), "g": .string(item.group), "cx": number(place.minX), "cy": number(place.minY), "cw": number(place.width), "ch": 40, "bs": 40, "dx": 50, "bg": .string(screen.hex(accent)),
                                        "fg": .string(screen.hex("palette.fileActivityForegroundBubble_" + side)), "cut": false, "l": live(item)]
         if item.kind == .music {
             fields.merge(["kind": "music", "ph": .string(ClientMedia.button + item.key), "mn": [ClientRun(text: item.title, weight: "medium", color: "palette.textBubble_" + side).value(item.title)], "nx": 50, "ny": 4, "dy": 22,
@@ -271,7 +302,7 @@ struct ClientBubble {
     func live(_ item: ClientItem) -> Value {
         if item.kind == .file { return transfer(item) }
         let player = media.player.flatMap { $0.key == item.key && $0.message == item.message ? $0 : nil }, state = player?.state
-        var fields: [String: Value] = ["g": .string(item.row), "transfer": ["state": state == .fetching ? "fetching" : "local", "progress": 0.1], "consumed": .bool(item.isConsumed)]
+        var fields: [String: Value] = ["g": .string(item.group), "transfer": ["state": state == .fetching ? "fetching" : "local", "progress": 0.1], "consumed": .bool(item.isConsumed)]
         if item.kind == .round { fields["duration"] = .double(item.duration) }
         if item.kind == .voice || player != nil, state != .fetching || item.kind == .voice {
             fields["playback"] = ["state": .string(state == .fetching ? "none" : state?.rawValue ?? "none"), "progress": .double(player?.progress ?? 0), "time": .double(player?.position ?? 0), "width": number(item.size.width - 50), "scale": 2, "consumed": .bool(item.isConsumed)]
@@ -280,7 +311,7 @@ struct ClientBubble {
     }
 
     private func transfer(_ item: ClientItem) -> Value {
-        let base: [String: Value] = ["g": .string(item.row), "ic": "client.file"]
+        let base: [String: Value] = ["g": .string(item.group), "ic": "client.file"]
         if item.isUploading, let id = item.message {
             return .record(LoomRecord(base.merging(["transfer": ["state": "fetching", "progress": .double(media.uploads.share(id)), "unsent": true], "size": .double(Double(item.bytes))]) { $1 }))
         }
@@ -303,7 +334,7 @@ struct ClientBubble {
         if avatar { portrait(message, bottom: place.maxY, &chrome, &regions) }
         if item.kind == .round {
             let time = labels.length(item.duration), badge = ceil(size(ClientRun(text: time, size: 10, color: "#ffffff")).width) + (item.isConsumed ? 12 : 20)
-            data = ["audio": ["kind": "round", "id": .string(item.row), "g": .string(item.row), "cx": number(place.minX), "cy": number(place.minY), "cw": number(place.width), "ch": number(place.height), "player": .string(item.name), "ring": "#00000000",
+            data = ["audio": ["kind": "round", "id": .string(item.row), "g": .string(item.group), "cx": number(place.minX), "cy": number(place.minY), "cw": number(place.width), "ch": number(place.height), "player": .string(item.name), "ring": "#00000000",
                               "rc": "#ffffff", "tbg": "#00000080", "tfg": "#ffffff", "mute": "client.muted", "muteW": 15, "muteH": 11, "muteSide": 26, "mx": number((place.width - 26) / 2), "my": number(place.height - 34), "px": number(incoming ? 6 : place.width - badge - 6),
                               "pph": 18, "pty": 0, "pbl": true, "l": live(item)],
                     "pill": placed(pill, ["r": 9, "blur": true]), "texts": [["k": "time", "s": [stamp.value(stamp.text)], "x": number(pill.minX + 6), "y": number(pill.minY + 2)]], "marks": .list(sent.map { placed($1, ["n": .string($0)]) })]
@@ -313,7 +344,7 @@ struct ClientBubble {
                              "parts": [["s": [stamp.value(stamp.text)], "x": number(pill.minX + 6), "y": number(pill.minY + 2)]], "marks": .list(sent.map { placed($1, ["n": .string($0)]) })]]
         }
         if !chrome.isEmpty { data["chrome"] = .record(LoomRecord(chrome)) }
-        return ClientRow(key: Int(message.stableId), data: .record(LoomRecord(data)), height: place.maxY + bottom, regions: regions)
+        return ClientRow(key: Int(message.stableId), data: .record(LoomRecord(data)), height: place.maxY + bottom, regions: regions, messages: [message.id], captioned: message.id)
     }
 
     private struct Reply {

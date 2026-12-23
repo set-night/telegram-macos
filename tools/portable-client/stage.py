@@ -68,6 +68,7 @@ APP = {
     "Account/LoomPasswordFlow.swift": PACKAGES / "TelegramCoreBackend/Sources/TelegramCoreBackend/LoomPasswordFlow.swift",
     "Account/AuthPhoneInputModel.swift": PACKAGES / "AuthUI/Sources/AuthUI/PhoneInputComponents/AuthPhoneInputModel.swift",
     "Account/PhoneNumberFormatting.swift": PACKAGES / "AuthUI/Sources/AuthUI/PhoneInputComponents/PhoneNumberFormatting.swift",
+    "Media/ChatAlbumGrid.swift": PACKAGES / "ChatCore/Sources/AlbumGeometry/ChatAlbumGrid.swift",
     "Text/ComposerMarkdownScanner.swift": PACKAGES / "InputView/Sources/InputView/ComposerMarkdownScanner.swift",
     "Account/UnauthorizedConfiguration.swift": PACKAGES / "InAppSettings/Sources/InAppSettings/UnauthorizedConfiguration.swift",
 }

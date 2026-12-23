@@ -405,6 +405,43 @@ final class ClientAppTests: XCTestCase {
         withExtendedLifetime(app) {}
     }
 
+    func testAnAlbumIsOneRowWithAMenuForEveryPart() throws {
+        let (app, window, main, chats) = try opened(), third = MessageId(peerId: chats[5], namespace: Namespaces.Message.Cloud, id: 344)
+        main.open(chats[5], message: third)
+        let history = try XCTUnwrap(main.history)
+        wait(window) { !history.isLoading && history.screen.value("ix").fields?.isEmpty == false }
+        let albums = history.rows.filter { $0.messages.count > 1 }
+        XCTAssertEqual(albums.map { $0.messages.map(\.id) }, [[342, 343, 344], [345, 346], [347, 348]])
+        XCTAssertEqual(history.screen.value("ix").fields?.map(\.key), [String(albums[0].key)])
+        XCTAssertEqual(history.album(third), albums[0].messages)
+        XCTAssertEqual(albums[1].files.count, 2)
+        XCTAssertFalse(albums[0].parts[0].frame.intersects(albums[0].parts[1].frame))
+
+        history.showLatest()
+        for _ in 0 ..< 5 { wait(window) { true } }
+        let last = albums[2], place = last.parts[1].frame, spot = CGPoint(x: place.midX, y: history.screen.size.height - last.height.rounded(.up) + place.midY)
+        func pick(_ action: String) throws {
+            window.show(["menu": .null])
+            wait(window) { window.value("menu") == .null }
+            history.screen.down(spot, button: 1, clicks: 1, modifiers: 0)
+            wait(window) { window.value("menu") != .null }
+            let index = try XCTUnwrap(window.value("menu").asList?.firstIndex { $0.fields?["title"]?.asString == main.labels.text(action) }, action)
+            _ = window.emitted?("menuPick", [.int(index)])
+        }
+        try pick("Message.Context.Reply1")
+        XCTAssertEqual(main.drafts[chats[5]]?.reply?.id, last.messages[1])
+        try pick("Message.Context.Forward")
+        main.open(chats[4])
+        XCTAssertEqual(main.drafts[chats[4]]?.forward, last.messages)
+        let other = try XCTUnwrap(main.history)
+        wait(window) { !other.isLoading && other.count > 1 }
+        window.frame(Self.size, scale: 1, time: clock + 1)
+        _ = main.handle("send", [""])
+        wait(window) { other.rows.last?.messages.count == 2 }
+        XCTAssertEqual(other.rows.last?.messages.count, 2)
+        withExtendedLifetime(app) {}
+    }
+
     func testMarksTypedInTheFieldKeepTheFormattingOfAnEditedMessage() throws {
         let (app, window, main, chats) = try opened(), id = MessageId(peerId: chats[1], namespace: Namespaces.Message.Cloud, id: 204)
         main.open(chats[1])

@@ -47,7 +47,7 @@ final class ClientHistory {
     private let disposables = DisposableSet()
     private weak var delegate: ClientHistoryDelegate?
     private var entries: [MessageHistoryEntry] = []
-    private var rows: [ClientRow] = []
+    private(set) var rows: [ClientRow] = []
     private var messages: [Int: MessageId] = [:]
     private var header = ClientChatHeader()
     private var width: CGFloat = 0
@@ -95,7 +95,7 @@ final class ClientHistory {
                 return true
             }
             guard name == "drawnRow" else { return false }
-            guard let self, arguments[1].asString == "menu", let message = self.message(key) else { return true }
+            guard let self, arguments[1].asString == "menu", let message = self.pressed(key) else { return true }
             self.delegate?.history(self, menu: message)
             return true
         }
@@ -139,6 +139,13 @@ final class ClientHistory {
     func message(_ id: MessageId) -> Message? { entries.first { $0.message.id == id }?.message }
 
     private func message(_ key: Int) -> Message? { messages[key].flatMap(message) }
+
+    func album(_ id: MessageId) -> [MessageId] { rows.first { $0.messages.contains(id) }?.messages ?? [id] }
+
+    private func pressed(_ key: Int) -> Message? {
+        guard let (row, local) = row(at: screen.pressedAt), row.key == key, let part = row.parts.first(where: { $0.frame.contains(local) }) else { return message(key) }
+        return message(part.message)
+    }
 
     private func protect(_ active: Bool) {
         guard media.protected.contains(peerId) != active else { return }
@@ -225,10 +232,10 @@ final class ClientHistory {
     }
 
     private func advance() {
-        let rings = rows.compactMap(\.upload).map(media.uploads.share)
+        let rings = rows.flatMap(\.uploads).map(media.uploads.share)
         if rings != self.rings { layout() }
         self.rings = rings
-        var live: [ClientItem] = rows.compactMap(\.file)
+        var live: [ClientItem] = rows.flatMap(\.files)
         if let player = media.player, let item = message(player.message).flatMap(media.item) {
             if item.kind == .video {
                 let clock = "\(player.state) \(labels.length(player.duration - player.position))"
@@ -247,29 +254,47 @@ final class ClientHistory {
         let bubbles = bubble
         var made: [ClientRow] = [], day = -1, marked = unread == nil
         messages = [:]
-        for (index, entry) in entries.enumerated() {
-            let message = entry.message, date = Date(timeIntervalSince1970: Double(message.timestamp))
+        for run in runs() {
+            let entry = entries[run.lowerBound], message = entry.message, date = Date(timeIntervalSince1970: Double(message.timestamp))
             let start = Int(Calendar.current.startOfDay(for: date).timeIntervalSince1970) / 3600
             if start != day {
                 day = start
                 made.append(bubbles.service(labels.heading(message.timestamp), key: 5_000_000_000 + start, kind: "date"))
             }
-            if !marked, let unread, entry.index > unread, message.effectivelyIncoming(account.peerId) {
+            if !marked, let unread, entries[run].last.map({ $0.index > unread }) == true, message.effectivelyIncoming(account.peerId) {
                 marked = true
                 made.append(bubbles.unread(key: Self.unreadKey))
             }
-            messages[Int(message.stableId)] = message.id
+            for entry in entries[run] { messages[Int(entry.message.stableId)] = entry.message.id }
             if let text = labels.service(message) {
-                made.append(bubbles.service(text, key: Int(message.stableId), kind: "action"))
+                var row = bubbles.service(text, key: Int(message.stableId), kind: "action")
+                row.messages = [message.id]
+                made.append(row)
             } else {
-                made.append(bubbles.row(entry, previous: index > 0 ? entries[index - 1].message : nil, next: index + 1 < entries.count ? entries[index + 1].message : nil))
+                let row = bubbles.row(Array(entries[run]), previous: run.lowerBound > 0 ? entries[run.lowerBound - 1].message : nil, next: run.upperBound < entries.count ? entries[run.upperBound].message : nil)
+                messages[row.key] = row.captioned
+                made.append(row)
             }
         }
         rows = made
-        media.downloads.trim(made.compactMap { $0.file?.original?.resource })
+        media.downloads.trim(made.flatMap(\.files).compactMap { $0.original?.resource })
         let shown = made.map { cache.row($0.key, $0.data, height: $0.height) }
         cache.trim(Set(made.map(\.key)))
         screen.show(["rows": .list(shown)])
+    }
+
+    private func runs() -> [Range<Int>] {
+        var runs: [Range<Int>] = [], shape: Bool?
+        for (index, entry) in entries.enumerated() {
+            let item = entry.message.groupInfo == nil ? nil : media.item(entry.message), card = item.flatMap { $0.isFloating ? nil : $0.isCard }
+            if let last = runs.last, let card, card == shape, entries[last.lowerBound].message.groupInfo == entry.message.groupInfo {
+                runs[runs.count - 1] = last.lowerBound ..< index + 1
+            } else {
+                runs.append(index ..< index + 1)
+            }
+            shape = card
+        }
+        return runs
     }
 
     private static let unreadKey = 4_999_999_999
@@ -328,7 +353,7 @@ final class ClientHistory {
             self.goal = nil
             return place(Self.unreadKey, 0.15)
         case let .message(id):
-            guard let key = message(id).map({ Int($0.stableId) }) else {
+            guard let key = rows.first(where: { $0.messages.contains(id) })?.key else {
                 if !loading { self.goal = nil }
                 return false
             }
@@ -355,7 +380,7 @@ final class ClientHistory {
         for row in rows {
             y += row.height.rounded(.up)
             if y > list.frame.height + 8 { break }
-            last = messages[row.key] ?? last
+            last = row.messages.last ?? last
         }
         if let last, let index = entries.last(where: { $0.message.id == last })?.index { markRead(index) }
         guard !loading else { return }
