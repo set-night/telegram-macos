@@ -392,3 +392,59 @@ extension LoomDeveloperTools {
                      phases: [openPhase, updatePhase, scrollPhase], functions: functions, faults: faults)
     }
 }
+
+enum LoomPreviewInk {
+    struct Symbol {
+        private let image: NSImage
+
+        init?(_ name: String, size: Double) {
+            guard #available(macOS 11.0, *), let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: .regular)) else { return nil }
+            self.image = image
+        }
+
+        func tinted(_ color: CGColor?, scale: CGFloat) -> CGImage? {
+            let color = color.flatMap(NSColor.init(cgColor:)) ?? .gray
+            let tinted = NSImage(size: image.size, flipped: false) { rect in
+                image.draw(in: rect)
+                color.setFill()
+                rect.fill(using: .sourceIn)
+                return true
+            }
+            return LoomTheme.rasterize(tinted, scale: scale)
+        }
+    }
+
+    static func label(_ text: String, in rect: CGRect, on canvas: CGContext) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        (text as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white, .paragraphStyle: paragraph])
+    }
+
+    static func png(_ image: CGImage) -> Data? { NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) }
+
+    static func image(at url: URL) -> CGImage? {
+        NSImage(contentsOf: url).flatMap { image in
+            var rect = CGRect(origin: .zero, size: image.size)
+            return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+        }
+    }
+}
+
+extension LoomTheme {
+    static func rasterize(_ image: NSImage, scale: CGFloat) -> CGImage? {
+        let width = Int((image.size.width * scale).rounded(.up)), height = Int((image.size.height * scale).rounded(.up))
+        guard (1...1024).contains(width), (1...1024).contains(height),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: CGRect(origin: .zero, size: image.size))
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
+}
