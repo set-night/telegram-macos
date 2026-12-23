@@ -180,10 +180,11 @@ struct TextQueries {
                 ]))
                 index += 1
             }
-            for shape in visual(shapes(piece, block)) { add(shape.text, shape.unit, shape.edges, laid.face(at: shape.byte)) }
-            if piece.line == block.lines - 1, let at = block.cut {
-                add("…", -1, block.glyph(piece.line, at), laid.base, token: true)
-            }
+            let shown = visual(shapes(piece, block)), dots = piece.line == block.lines - 1 ? block.cut.map { block.glyph(piece.line, $0) } : nil
+            let head = dots.flatMap { dots in shown.firstIndex { $0.edges.left >= dots.right } } ?? shown.count
+            for shape in shown[..<head] { add(shape.text, shape.unit, shape.edges, laid.face(at: shape.byte)) }
+            if let dots { add("…", -1, dots, laid.base, token: true) }
+            for shape in shown[head...] { add(shape.text, shape.unit, shape.edges, laid.face(at: shape.byte)) }
         }
         return list.count <= Self.clusterLimit ? .list(list) : .null
     }
