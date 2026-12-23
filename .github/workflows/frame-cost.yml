@@ -1,0 +1,236 @@
+name: Frame cost
+on:
+  push:
+    branches:
+    - ci/loom-linux-frame-cost*
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 20
+    - run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config
+    - uses: actions/cache/restore@v4
+      id: gpui
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          Devkit/gpui/target
+        key: frame-cost2-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+        restore-keys: frame-cost2-
+    - name: Libraries
+      run: |
+        set -eu
+        mkdir -p out
+        while read -r name rev; do
+          git checkout -q "$rev" -- Devkit/gpui Devkit/media
+          (cd Devkit/gpui && cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-soname,libloom_gpui.so")
+          mkdir -p "out/$name"
+          cp Devkit/gpui/target/release/libloom_gpui.so "out/$name/"
+        done < <(grep ^branch .github/revs)
+        git checkout -q "$GITHUB_SHA" -- Devkit/gpui Devkit/media
+        sha256sum out/*/*
+    - name: Tests
+      working-directory: Devkit/gpui
+      run: cargo test --release --locked --features capture -- --show-output --test-threads=4
+    - uses: actions/cache/save@v4
+      if: steps.gpui.outputs.cache-hit != 'true'
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          Devkit/gpui/target
+        key: frame-cost2-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+    - name: Mutations
+      if: ${{ !cancelled() }}
+      run: |
+        set -eu
+        [ -f .github/mutations ] || exit 0
+        while IFS=$'\t' read -r file from to filter; do
+          cp "$file" /tmp/kept
+          FROM="$from" TO="$to" python3 -c 'import os,sys; p=sys.argv[1]; s=open(p).read(); a,b=(os.environ[k].replace("\\n","\n") for k in ("FROM","TO")); assert s.count(a) == 1, (a, s.count(a)); open(p,"w").write(s.replace(a, b))' "$file"
+          if (cd Devkit/gpui && cargo test --release --locked --features capture --lib -- "$filter"); then echo "SURVIVED: $to"; else echo "CAUGHT: $to"; fi
+          cp /tmp/kept "$file"
+        done < .github/mutations
+    - if: ${{ !cancelled() }}
+      run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+    - uses: swift-actions/setup-swift@v3
+      if: ${{ !cancelled() }}
+      with:
+        swift-version: 6.2.3
+    - name: Help Swift 6.2 with one line of main
+      if: ${{ !cancelled() }}
+      run: |
+        f=Devkit/desktop/Sources/LoomDesktop/Painter.swift
+        perl -0pi -e 's/let height = height \?\? min\(rect\.width, rect\.height \* 1\.25\)(\n\s*image\(e, face\(e, name\), c, CGRect\(x: x \+ rect\.minX, y: y \+ rect\.midY - )height( \/ 2, width: rect\.width, height: )height\)/let side = height ?? min(rect.width, rect.height * 1.25)$1side$2side)/' $f
+        grep -c "let side = height ??" $f
+    - name: LoomDesktopTests
+      if: ${{ !cancelled() }}
+      working-directory: Devkit/desktop
+      env:
+        LOOM_HOST_LIBRARY: ${{ github.workspace }}/out/branch
+        LD_LIBRARY_PATH: ${{ github.workspace }}/out/branch
+      run: swift test --filter LoomDesktopTests
+    - name: Swift mutations
+      if: ${{ !cancelled() }}
+      working-directory: Devkit/desktop
+      env:
+        LOOM_HOST_LIBRARY: ${{ github.workspace }}/out/branch
+        LD_LIBRARY_PATH: ${{ github.workspace }}/out/branch
+      run: |
+        set -eu
+        [ -f ../../.github/swift-mutations ] || exit 0
+        while IFS=$'\t' read -r file from to filter; do
+          cp "$file" /tmp/kept
+          FROM="$from" TO="$to" python3 -c 'import os,sys; p=sys.argv[1]; s=open(p).read(); a,b=(os.environ[k].replace("\\n","\n") for k in ("FROM","TO")); assert s.count(a) == 1, (a, s.count(a)); open(p,"w").write(s.replace(a, b))' "$file"
+          if swift test --filter "$filter"; then echo "SURVIVED: $to"; else echo "CAUGHT: $to"; fi
+          cp /tmp/kept "$file"
+        done < ../../.github/swift-mutations
+    - name: LoomTests
+      if: ${{ !cancelled() }}
+      run: |
+        bad=0
+        swift test --filter 'LoomTests\.[A-F]' || bad=1
+        swift test --filter 'LoomTests\.[G-M]' || bad=1
+        swift test --filter 'LoomTests\.[N-Z]' || bad=1
+        swift test --filter Loom3DPhysicsTests || bad=1
+        swift test --filter LoomToolsPortableTests || bad=1
+        exit $bad
+  programs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 20
+    - run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config
+    - uses: actions/cache/restore@v4
+      id: gpui
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          Devkit/gpui/target
+        key: frame-cost2-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+        restore-keys: frame-cost2-
+    - name: Libraries
+      run: |
+        set -eu
+        mkdir -p out
+        while read -r name rev; do
+          git checkout -q "$rev" -- Devkit/gpui Devkit/media
+          (cd Devkit/gpui && cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "link-arg=-Wl,-soname,libloom_gpui.so")
+          mkdir -p "out/$name"
+          cp Devkit/gpui/target/release/libloom_gpui.so "out/$name/"
+        done < .github/revs
+        git checkout -q "$GITHUB_SHA" -- Devkit/gpui Devkit/media
+        sha256sum out/*/*
+    - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+    - uses: swift-actions/setup-swift@v3
+      with:
+        swift-version: 6.2.3
+    - name: Programs
+      run: |
+        set -eu
+        mkdir -p programs
+        while read -r name rev; do
+          git worktree add --detach "/tmp/$name" "$rev"
+          python3 .github/bench.patch.py "/tmp/$name"
+          f="/tmp/$name/Devkit/desktop/Sources/LoomDesktop/Painter.swift"
+          perl -0pi -e 's/let height = height \?\? min\(rect\.width, rect\.height \* 1\.25\)(\n\s*image\(e, face\(e, name\), c, CGRect\(x: x \+ rect\.minX, y: y \+ rect\.midY - )height( \/ 2, width: rect\.width, height: )height\)/let side = height ?? min(rect.width, rect.height * 1.25)$1side$2side)/' "$f"
+          grep -c "let side = height ??" "$f"
+          export LOOM_HOST_LIBRARY="$GITHUB_WORKSPACE/out/$name"
+          (cd "/tmp/$name/Devkit/desktop" && swift build -c release --static-swift-stdlib --product LoomDesktop -Xswiftc -g)
+          products=$(cd "/tmp/$name/Devkit/desktop" && swift build -c release --static-swift-stdlib --show-bin-path)
+          mkdir -p "programs/$name"
+          cp "$products/LoomDesktop" "$LOOM_HOST_LIBRARY/libloom_gpui.so" "programs/$name/"
+          cp -R "$products"/Loom_*.resources "programs/$name/" 2>/dev/null || cp -R "$products"/Loom_*.bundle "programs/$name/"
+          strip --strip-debug "programs/$name/LoomDesktop"
+          rm -rf "/tmp/$name/Devkit/desktop/.build"
+        done < .github/revs
+    - uses: actions/upload-artifact@v4
+      with:
+        name: programs
+        path: programs
+        retention-days: 3
+  pictures:
+    needs: programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2t64 libfontconfig1 libwayland-client0 libx11-xcb1 libxcb-randr0 libxcb-xfixes0 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers xvfb valgrind python3-pil
+    - uses: actions/download-artifact@v4
+      with:
+        name: programs
+        path: programs
+    - name: Run
+      run: |
+        mkdir -p shots
+        export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+        for side in main branch; do
+          chmod +x programs/$side/LoomDesktop
+          for theme in light dark; do LD_LIBRARY_PATH=$PWD/programs/$side programs/$side/LoomDesktop .github/order.loom --size 760x640 --theme $theme --shot shots/$side.$theme.png; done
+        done
+        python3 .github/pictures.py
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: shots
+        path: shots
+        retention-days: 3
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 20
+    - run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config python3-numpy
+    - uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          Devkit/gpui/target
+        key: frame-cost2-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+        restore-keys: frame-cost2-
+    - name: Pictures of both versions
+      run: |
+        set -eu
+        while read -r name rev; do
+          git checkout -q "$rev" -- Devkit/gpui Devkit/media
+          cat .github/harness.rs >> Devkit/gpui/src/desktop/text.rs
+          (cd Devkit/gpui && EVIDENCE="$GITHUB_WORKSPACE/evidence/$name" cargo test --release --locked --features capture --lib -- order_evidence --nocapture --test-threads=2)
+          git checkout -q "$rev" -- Devkit/gpui
+          ls "evidence/$name" | wc -l
+        done < .github/revs
+    - name: Compare
+      run: python3 .github/evidence.py evidence
+    - name: Keep the pictures of the recorded lines
+      run: |
+        mkdir keep
+        for side in main branch; do mkdir keep/$side; for kind in paint single swapped covered base; do cp evidence/$side/*.$kind.rgba keep/$side/ || true; done; rm -f keep/$side/seed*; done
+    - uses: actions/upload-artifact@v4
+      with:
+        name: evidence
+        path: keep
+        retention-days: 3
