@@ -1,5 +1,5 @@
 enum HighlightPhase: Hashable {
-    case pending(navigation: IntentId)
+    case pending, ready
     case running(startedAt: PositionTime)
     case fading(from: PositionTime)
 }
@@ -14,14 +14,12 @@ struct HighlightRecord: Hashable {
 struct HighlightMachine {
     private(set) var live: HighlightRecord?
     private(set) var fading: [HighlightRecord] = []
-    private(set) var waitingForVisibility = false
     var duration: Double = 1.0
     var supersedeFade: Double = 0.15
 
     mutating func request(_ request: HighlightRequest, id: IntentId, key: RowKey, now: PositionTime, into out: inout Decision) {
         supersedeLive(now: now, into: &out)
-        live = HighlightRecord(id: id, key: key, request: request, phase: .pending(navigation: id))
-        waitingForVisibility = false
+        live = HighlightRecord(id: id, key: key, request: request, phase: .pending)
     }
 
     mutating func retarget(id: IntentId, key: RowKey, kind: HighlightKind?) {
@@ -33,42 +31,24 @@ struct HighlightMachine {
         live = record
     }
 
-    mutating func drop(id: IntentId) {
-        guard let record = live, record.id == id, case .pending = record.phase else { return }
-        live = nil
-        waitingForVisibility = false
+    mutating func resolve(id: IntentId, show: Bool) {
+        guard live?.id == id, live?.phase == .pending else { return }
+        if show { live?.phase = .ready } else { live = nil }
     }
 
-    mutating func startNow(id: IntentId, now: PositionTime, visible: Bool, into out: inout Decision) {
-        guard var record = live, record.id == id, case .pending = record.phase else { return }
-        guard visible else {
-            waitingForVisibility = true
-            return
-        }
-        waitingForVisibility = false
+    mutating func cancelPending(into out: inout Decision) {
+        guard let record = live, record.phase == .pending || record.phase == .ready else { return }
+        if record.phase == .ready { out.highlights.append(.clear(key: record.key, id: record.id)) }
+        live = nil
+    }
+
+    mutating func startReady(now: PositionTime, into out: inout Decision) {
+        guard var record = live, record.phase == .ready else { return }
         clearFading(at: record.key, into: &out)
         record.phase = .running(startedAt: now)
         live = record
         out.highlights.append(.start(HighlightStart(key: record.key, id: record.id, startedAt: now, request: record.request, duration: duration)))
         out.timers.append(TimerRequest(kind: .highlightEnd(record.id), at: now.adding(duration)))
-    }
-
-    mutating func becameVisible(now: PositionTime, into out: inout Decision) {
-        guard waitingForVisibility, let record = live else { return }
-        startNow(id: record.id, now: now, visible: true, into: &out)
-    }
-
-    mutating func navigationEnded(_ end: NavigationEnd, targetVisiblePx: Px, thresholdPx: Px, now: PositionTime, visible: Bool, into out: inout Decision) {
-        guard let record = live, record.id == end.id, case .pending = record.phase else { return }
-        switch end.reason {
-        case .landed, .noMotion:
-            startNow(id: end.id, now: now, visible: visible, into: &out)
-        case .userInput where end.landed == false && targetVisiblePx >= thresholdPx:
-            startNow(id: end.id, now: now, visible: visible, into: &out)
-        default:
-            live = nil
-            waitingForVisibility = false
-        }
     }
 
     mutating func renamed(_ key: RowKey, to newKey: RowKey, into out: inout Decision) {
@@ -90,9 +70,10 @@ struct HighlightMachine {
             if case .running = record.phase {
                 out.highlights.append(.clear(key: key, id: record.id))
                 out.cancelledTimers.append(.highlightEnd(record.id))
+                live = nil
+            } else {
+                cancelPending(into: &out)
             }
-            live = nil
-            waitingForVisibility = false
         }
         clearFading(at: key, into: &out)
     }
@@ -123,7 +104,6 @@ struct HighlightMachine {
     private mutating func supersedeLive(now: PositionTime, into out: inout Decision) {
         guard var record = live else { return }
         live = nil
-        waitingForVisibility = false
         guard case .running = record.phase else { return }
         record.phase = .fading(from: now)
         fading.append(record)

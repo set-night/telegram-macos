@@ -30,9 +30,9 @@ extension PositionEngine {
     }
 
     func supersede(_ out: inout DecisionBuilder, releasesHold: Bool) {
+        highlight.cancelPending(into: &out.decision)
         if let nav = navigation {
             out.decision.ended.append(NavigationEnd(id: nav.id, landed: false, reason: .superseded))
-            highlight.drop(id: nav.id)
             if nav.isAwaiting {
                 finishWindow(nav, cancel: true, &out)
             } else {
@@ -182,7 +182,7 @@ extension PositionEngine {
         }
         if let key = highlightKey, let request = opening.highlight {
             highlight.request(request, id: id, key: key, now: s.time, into: &out.decision)
-            highlight.startNow(id: id, now: s.time, visible: visible, into: &out.decision)
+            highlight.resolve(id: id, show: true)
         }
         return w
     }
@@ -225,7 +225,7 @@ extension PositionEngine {
                 mode = .held(Hold(anchor: Anchor(key: key, pointPx: point, line: .mid, distancePx: hit.topPx + point - w - currentLines.midPx),
                                   reason: .jump(id), yieldsAtNewestEdge: false, allowsBottomSlack: false))
                 out.decision.ended.append(NavigationEnd(id: id, landed: true, reason: .noMotion))
-                highlight.startNow(id: id, now: s.time, visible: visible, into: &out.decision)
+                highlight.resolve(id: id, show: true)
                 return w
             }
             return startNavigation(id: id, placement: jumpPlacement(jump, key: key, rect: nil), landing: .heldStrict(.jump(id)),
@@ -284,7 +284,7 @@ extension PositionEngine {
         let presented = instant.offsetPx + (s.presentedOffsetPx - base)
         guard let placed = geometry.place(placement, in: placementFrame(offset: presented)) else {
             out.decision.ended.append(NavigationEnd(id: id, landed: false, reason: .missing))
-            highlight.drop(id: id)
+            highlight.resolve(id: id, show: false)
             return instant.offsetPx
         }
         let target = placed.offsetPx
@@ -294,7 +294,7 @@ extension PositionEngine {
         if instantly || still {
             setMode(landingMode(landing, placed.landing, at: target))
             out.decision.ended.append(NavigationEnd(id: id, landed: true, reason: still ? .noMotion : .landed))
-            highlight.startNow(id: id, now: s.time, visible: visible, into: &out.decision)
+            highlight.resolve(id: id, show: true)
             if instantly && !still { out.instantPlacement = true }
             return target
         }
@@ -316,7 +316,7 @@ extension PositionEngine {
         navigation = nil
         func abandonTarget() -> Px {
             reportMissingTarget(id, &out)
-            highlight.drop(id: id)
+            highlight.resolve(id: id, show: false)
             return resolveByMode(&out)
         }
         let found: (key: RowKey, rect: FocusRect?, kind: HighlightKind?)
@@ -367,7 +367,7 @@ extension PositionEngine {
             guard let key = tracked.navigationKey else {
                 out.decision.ended.append(NavigationEnd(id: nav.id, landed: false, reason: .targetDeleted))
                 out.decision.navigation = .cancel(nav.id)
-                highlight.drop(id: nav.id)
+                highlight.resolve(id: nav.id, show: false)
                 navigation = nil
                 setMode(capture(at: instant.offsetPx).map { .reading($0) } ?? .empty)
                 out.setAnchor(instant.anchor)
@@ -375,7 +375,7 @@ extension PositionEngine {
             }
             if tracked.navigationLost {
                 nav.targetLost = true
-                highlight.drop(id: nav.id)
+                highlight.resolve(id: nav.id, show: false)
             }
             if key != nav.placement.key { nav.placement = nav.placement.replacingKey(key) }
         }
@@ -385,7 +385,7 @@ extension PositionEngine {
         let target = geometry.place(nav.placement, in: placementFrame(offset: instant.offsetPx))?.offsetPx ?? instant.offsetPx
         navigation = nav
         if !visible || configuration.motion == .reduced {
-            return landNow(nav, at: target, snapshot: s, &out)
+            return landNow(nav, at: target, &out)
         }
         if let a = capture(at: instant.offsetPx) { mode = .reading(a) }
         out.decision.navigation = .retarget(NavigationRetarget(id: nav.id, targetOffsetPx: target, minimumRemaining: configuration.resumeMinimum,
@@ -394,19 +394,19 @@ extension PositionEngine {
         return target
     }
 
-    func landNow(_ nav: NavigationState, at target: Px, snapshot s: Snapshot, _ out: inout DecisionBuilder) -> Px {
+    func landNow(_ nav: NavigationState, at target: Px, _ out: inout DecisionBuilder) -> Px {
         out.decision.navigation = .cancel(nav.id)
-        let result = finishGlide(nav, at: target, checksOffset: false, snapshot: s, &out)
+        let result = finishGlide(nav, at: target, checksOffset: false, &out)
         out.instantPlacement = visible
         return result
     }
 
-    func motionEnded(_ id: IntentId, snapshot s: Snapshot, _ out: inout DecisionBuilder) {
+    func motionEnded(_ id: IntentId, _ out: inout DecisionBuilder) {
         guard let nav = navigation, nav.id == id, nav.isGliding else { return }
-        offset = finishGlide(nav, at: offset, checksOffset: true, snapshot: s, &out)
+        offset = finishGlide(nav, at: offset, checksOffset: true, &out)
     }
 
-    private func finishGlide(_ nav: NavigationState, at target: Px, checksOffset: Bool, snapshot s: Snapshot, _ out: inout DecisionBuilder) -> Px {
+    private func finishGlide(_ nav: NavigationState, at target: Px, checksOffset: Bool, _ out: inout DecisionBuilder) -> Px {
         navigation = nil
         let placed = geometry.place(nav.placement, in: placementFrame(offset: target))
         let landed = !nav.targetLost && placed.map { !checksOffset || abs(target - $0.offsetPx) <= epsilon } == true
@@ -419,22 +419,21 @@ extension PositionEngine {
         } else {
             setMode(capture(at: target).map { .reading($0) } ?? .empty)
         }
-        highlight.navigationEnded(end, targetVisiblePx: 0, thresholdPx: 0, now: s.time, visible: visible, into: &out.decision)
+        highlight.resolve(id: nav.id, show: landed)
         return result
     }
 
     func interruptForInput(snapshot s: Snapshot, _ out: inout DecisionBuilder) {
-        guard let nav = navigation else { return }
+        guard let nav = navigation else { return highlight.cancelPending(into: &out.decision) }
         let end = NavigationEnd(id: nav.id, landed: false, reason: .userInput)
         out.decision.ended.append(end)
         if nav.isGliding {
             out.supersededGlide = nav.id
-            highlight.navigationEnded(end, targetVisiblePx: visiblePx(of: nav.placement.key, presentedOffset: s.presentedOffsetPx),
-                                      thresholdPx: currentLines.scale.px(configuration.interruptedVisiblePoints), now: s.time, visible: visible,
-                                      into: &out.decision)
+            let seen = visiblePx(of: nav.placement.key, presentedOffset: s.presentedOffsetPx)
+            highlight.resolve(id: nav.id, show: seen >= currentLines.scale.px(configuration.interruptedVisiblePoints))
         } else {
             finishWindow(nav, cancel: true, &out)
-            highlight.drop(id: nav.id)
+            highlight.resolve(id: nav.id, show: false)
         }
         navigation = nil
     }

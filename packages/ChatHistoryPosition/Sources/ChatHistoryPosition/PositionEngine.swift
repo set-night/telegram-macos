@@ -103,19 +103,15 @@ public final class PositionEngine {
 
     private func begin(snapshot s: Snapshot) -> DecisionBuilder {
         sequence += 1
-        let wasVisible = visible
         visible = s.isVisible
         if tracking != nil {
             offset = s.modelOffsetPx
         }
-        var out = DecisionBuilder(sequence: sequence)
-        if visible && !wasVisible {
-            highlight.becameVisible(now: s.time, into: &out.decision)
-        }
-        return out
+        return DecisionBuilder(sequence: sequence)
     }
 
     private func finish(_ out: inout DecisionBuilder, snapshot s: Snapshot, offsetBefore: Px, transaction: Bool) -> Decision {
+        if visible { highlight.startReady(now: s.time, into: &out.decision) }
         tail(&out, snapshot: s, transaction: transaction)
         return build(&out, offsetBefore: offsetBefore)
     }

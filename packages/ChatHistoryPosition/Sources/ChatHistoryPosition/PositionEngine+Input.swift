@@ -25,15 +25,13 @@ extension PositionEngine {
         case .frame:
             if tracking != nil { frameDuringInput(snapshot: s) }
         case .navigationMotionEnded(let id):
-            motionEnded(id, snapshot: s, &out)
+            motionEnded(id, &out)
         case .timer(let request):
             timerFired(request, snapshot: s, &out)
         case .visibility(let isVisible):
             visible = isVisible
-            if isVisible {
-                highlight.becameVisible(now: s.time, into: &out.decision)
-            } else if let nav = navigation, nav.isGliding {
-                offset = landNow(nav, at: offset, snapshot: s, &out)
+            if !isVisible, let nav = navigation, nav.isGliding {
+                offset = landNow(nav, at: offset, &out)
                 out.instantPlacement = false
             }
         case .pageFailed(let direction):
@@ -56,7 +54,7 @@ extension PositionEngine {
     func inputBegan(_ kind: UserInputKind, snapshot s: Snapshot, _ out: inout DecisionBuilder) {
         inputSerial += 1
         offset = s.modelOffsetPx
-        if navigation != nil { interruptForInput(snapshot: s, &out) }
+        interruptForInput(snapshot: s, &out)
         let pinRow = isPinned ? geometry.lastPinTarget(scanLimit: configuration.anchorScanLimit) : nil
         tracking = TrackingState(kind: kind, serial: inputSerial, pinnedNewestKey: pinRow?.key, pinReleased: false)
         travelDirection = 0

@@ -6,6 +6,25 @@ final class HighlightAndStackTests: XCTestCase {
         run.decisions.flatMap { d in d.decision.highlights.map { String(describing: $0) }.filter { $0.contains(text) }.map { (d.frame, $0) } }
     }
 
+    func testHiddenJumpIsClearedWhenSupersededBeforeOrOnShow() {
+        let world = World.w300(), key = EngineHarness.key(150)
+        let focus = Jump(target: .loaded(key), highlight: HighlightRequest(kind: .quote))
+        let next = Jump(target: .loaded(EngineHarness.key(152)), skipsWhenFullyVisible: false)
+        for kind in [IntentKind.jump(next), .goDown, .reveal(EngineHarness.key(50), animated: false)] {
+            for visible in [false, true] {
+                let engine = PositionEngine(lines: world.lines)
+                let opened = engine.openFixture(world.loadedSpecs())
+                let old = Intent(id: engine.mintIntentId(), kind: .jump(focus))
+                let hidden = engine.apply(PositionTransaction(intents: [old]), snapshot: .testSnapshot(offset: opened.offsetPx, visible: false))
+                XCTAssertTrue(hidden.highlights.isEmpty)
+                let newer = Intent(id: engine.mintIntentId(), kind: kind)
+                let result = engine.apply(PositionTransaction(intents: [newer]), snapshot: .testSnapshot(offset: hidden.offsetPx, visible: visible))
+                XCTAssertEqual(result.highlights, [.clear(key: key, id: old.id)])
+                XCTAssertTrue(engine.handle(.visibility(true), snapshot: .testSnapshot(offset: result.offsetPx)).highlights.isEmpty)
+            }
+        }
+    }
+
     func testHighlightLifecycleSupersessionDeleteRenameAndOptOut() {
         let c119 = EngineHarness.runChecked(Scenario(name: "C119", start: .reading(row: 108, offsetPt: 0), frames: 200)
             .at(2, .jump(.r(104), JumpSpec())).at(60, .grow(.r(104), byPt: 30, at: .end, byUser: false)))
