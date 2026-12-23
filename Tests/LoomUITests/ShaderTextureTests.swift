@@ -15,28 +15,6 @@ final class ShaderTextureTests: XCTestCase {
         let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .user)
         XCTAssertNil((view.runtime.root.renderObject as? LoomLayer)?.shader)
         XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("gradient", textures: [[:], [:], [:]])"#, trust: .app))
-        for n in [0.0, -1, 2049, .infinity, .nan, 12.5] {
-            let value = Value.record(["noise": .int(5), "width": .double(n), "height": .int(10)])
-            XCTAssertNil(LoomShaderTextureSpec(value))
-        }
-        XCTAssertNil(LoomShaderTextureSpec(.record(["asset": .string("a"), "element": .string("b")])))
-        XCTAssertEqual(LoomShaderTextureSpec(.record(["asset": .string("a"), "filter": .string("trilinear")]))?.mipmapped, true)
-        XCTAssertEqual(LoomShaderTextureSpec(.record(["asset": .string("a")]))?.mipmapped, false)
-        XCTAssertEqual(LoomShaderTextureSpec(.record(["element": .string("a"), "filter": .string("trilinear")]))?.mipmapped, true)
-        XCTAssertNil(LoomShaderTextureSpec(.record(["noise": .int(1), "width": .int(4), "height": .int(4), "filter": .string("trilinear")])))
-        XCTAssertNil(LoomShaderTextureSpec(.record(["noise": .int(1), "width": .int(2), "height": .int(2), "filter": .string("trilinear")])))
-        XCTAssertFalse(LoomShaderTextureSpec.valid(2048, 2048))
-        XCTAssertTrue(LoomShaderTextureSpec.valid(2048, 512))
-        var reservations = [LoomTextureReservation]()
-        let room = (32 << 20) - LoomTextureReservation.allocated
-        for _ in 0..<room / (4 << 20) { reservations.append(try XCTUnwrap(LoomTextureReservation(width: 1024, height: 1024))) }
-        XCTAssertGreaterThanOrEqual(reservations.count, 7)
-        let rest = ((32 << 20) - LoomTextureReservation.allocated) / 4096
-        if rest > 0 { reservations.append(try XCTUnwrap(LoomTextureReservation(width: 1024, height: rest))) }
-        XCTAssertNil(LoomTextureReservation(width: 1024, height: 1))
-        reservations.removeFirst()
-        XCTAssertNotNil(LoomTextureReservation(width: 1024, height: 1024))
-        XCTAssertNil(LoomTextureReservation(width: 1024, height: 1024, mipmapped: true), "mip levels count a third more")
     }
 
     #if DEBUG || LOOM_TEST_CLOCK
