@@ -1,5 +1,5 @@
-import AVFoundation
 import LoomCore
+import LoomCoreAnimationCA
 
 final class LoomGradientLayer: CAGradientLayer {
     var applied: Value = .null
@@ -109,12 +109,6 @@ public enum LoomEffects {
     public static func gradientLayer(scale: CGFloat) -> CAGradientLayer {
         let layer = LoomGradientLayer()
         layer.contentsScale = scale
-        return layer
-    }
-
-    public static func videoLayer() -> AVSampleBufferDisplayLayer {
-        let layer = AVSampleBufferDisplayLayer()
-        layer.delegate = LoomActionlessDelegate.shared
         return layer
     }
 
@@ -909,51 +903,44 @@ extension Renderer {
 
     private func applyMask(_ l: LoomLayer, _ s: ElementStyle) {
         let bounds = l is TextLayer ? l.bounds.insetBy(dx: -TextLayer.outset.width, dy: -TextLayer.outset.height) : l.bounds
-        if s.preventsCapture {
-            if let capture = l.mask as? LoomCaptureMask {
-                let frame = l.animating ? bounds.union(l.presentation()?.bounds ?? bounds) : bounds
-                if capture.frame != frame { capture.frame = frame }
-                let local = CGRect(origin: CGPoint(x: bounds.minX - frame.minX, y: bounds.minY - frame.minY), size: bounds.size)
-                applyMask(capture, bounds: local, shimmerBounds: local, s)
+        if s.preventsCapture, let direct = l.slicedImageMask, direct.frame != l.bounds { direct.frame = l.bounds }
+        switch LoomCaptureShield(protected: s.preventsCapture, attached: l.mask is LoomCaptureMask, pending: LoomCaptureMask.request(on: l) != nil,
+                                 spare: !captureMasks.isEmpty, available: LoomCaptureMask.isAvailable, onScreen: l.presentation() != nil) {
+        case .off:
+            LoomCaptureMask.setRequest(nil, on: l)
+            if l.mask is LoomCaptureMask || l.mask is LoomCaptureMask.Placeholder { recycleCaptureMask(l) }
+            if s.mask == .null {
+                if l.modelHasMask, !(l.mask is LoomRevealMask), !(l.mask is LoomPathLayer && clipsCorners(s)) { l.mask = nil }
                 return
             }
-            let direct = l.slicedImageMask
-            if let direct, direct.frame != l.bounds { direct.frame = l.bounds }
-            if let pending = LoomCaptureMask.request(on: l) {
-                pending.element = s.element
-                return
+            applyMask(l, bounds: l.bounds, shimmerBounds: bounds, s)
+        case .attached:
+            guard let capture = l.mask else { return }
+            let area = LoomCaptureShield.area(bounds, moving: l.animating ? l.presentation()?.bounds : nil)
+            if capture.frame != area.frame { capture.frame = area.frame }
+            applyMask(capture, bounds: area.content, shimmerBounds: area.content, s)
+        case .spare:
+            l.mask = captureMasks.popLast()
+            applyMask(l, s)
+        case .pending:
+            LoomCaptureMask.request(on: l)?.element = s.element
+        case let .request(hidesUntilReady):
+            let request = LoomCaptureRequest(element: s.element)
+            LoomCaptureMask.setRequest(request, on: l)
+            if hidesUntilReady {
+                let placeholder = LoomCaptureMask.Placeholder()
+                placeholder.frame = bounds
+                l.mask = placeholder
             }
-            if let mask = captureMasks.popLast() {
+            LoomCaptureMask.make { [weak self, weak l, weak request] mask in
+                guard let self, let l, let e = request?.receiver(current: LoomCaptureMask.request(on: l)) else { return }
+                LoomCaptureMask.setRequest(nil, on: l)
                 l.mask = mask
-                applyMask(l, s)
-                return
-            }
-            if LoomCaptureMask.isAvailable {
-                let request = LoomCaptureMask.Request(element: s.element)
-                LoomCaptureMask.setRequest(request, on: l)
-                if l.presentation() == nil {
-                    let placeholder = LoomCaptureMask.Placeholder()
-                    placeholder.frame = bounds
-                    l.mask = placeholder
-                }
-                LoomCaptureMask.make { [weak self, weak l, weak request] mask in
-                    guard let self, let l, let request, LoomCaptureMask.request(on: l) === request, let e = request.element else { return }
-                    LoomCaptureMask.setRequest(nil, on: l)
-                    l.mask = mask
-                    self.applyMask(l, e.style)
-                    self.applyBox(l, e, LoomEffectSublayers(l), e.style)
-                    if let host = l.surface?.maskHost { LoomCaptureMask.install(host, on: l) }
-                }
-                return
+                self.applyMask(l, e.style)
+                self.applyBox(l, e, LoomEffectSublayers(l), e.style)
+                if let host = l.surface?.maskHost { LoomCaptureMask.install(host, on: l) }
             }
         }
-        LoomCaptureMask.setRequest(nil, on: l)
-        if l.mask is LoomCaptureMask || l.mask is LoomCaptureMask.Placeholder { recycleCaptureMask(l) }
-        if s.mask == .null {
-            if l.modelHasMask, !(l.mask is LoomRevealMask), !(l.mask is LoomPathLayer && clipsCorners(s)) { l.mask = nil }
-            return
-        }
-        applyMask(l, bounds: l.bounds, shimmerBounds: bounds, s)
     }
 
     private func applyMask(_ l: CALayer, bounds: CGRect, shimmerBounds: CGRect, _ s: ElementStyle) {
