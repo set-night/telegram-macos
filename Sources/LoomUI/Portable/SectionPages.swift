@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 struct SectionPages {
     enum Placement {
@@ -6,6 +7,8 @@ struct SectionPages {
         case parked
         case page
     }
+
+    static let settleCurve = LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: LoomPaging.settleDuration, delay: 0)
 
     private(set) var count: Int
     private(set) var selected: Int

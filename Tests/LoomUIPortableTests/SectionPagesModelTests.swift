@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 @testable import LoomUI
 import XCTest
 
@@ -65,6 +66,15 @@ final class SectionPagesModelTests: XCTestCase {
         model.detach(0)
         XCTAssertEqual(model.order, [1])
         XCTAssertEqual(model.placement(of: 0), .detached)
+    }
+
+    func testAPageSettlesAlongTheSpringInTheSharedTime() {
+        let settle = SectionPages.settleCurve, sameSpring = LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.5, delay: 0)
+        XCTAssertEqual(settle.duration, LoomPaging.settleDuration)
+        for part in [0.1, 0.3, 0.7] {
+            XCTAssertEqual(settle.progress(at: part * 0.4), sameSpring.progress(at: part * 0.5), accuracy: 1e-9)
+        }
+        XCTAssertEqual(settle.progress(at: 0.4), 1)
     }
 
     func testCatchingASettleKeepsThePageWhereItIsShown() {
