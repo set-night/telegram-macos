@@ -406,6 +406,8 @@ final class Screen: LoomRuntimeDelegate {
         loom_cursor(kinds[name] ?? 0)
     }
 
+    var highlighted: Element? { painter.hoverColored }
+
     private func hover(_ point: CGPoint?) {
         pointer = point
         let p = showBar(at: point) ? nil : point
@@ -413,6 +415,8 @@ final class Screen: LoomRuntimeDelegate {
         tooltips.aim(at: p.flatMap { painter.pressed == nil && gesture?.active != true && painter.reorder?.isLifted != true ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
         let top = p.flatMap { hit($0, { !$0.kind.isTransparent }) }
         painter.hovered = top?.element
+        painter.hoverColored = p.flatMap { hit($0) { $0.style.hoverColor != nil && !$0.style.disabled } }?.element
+        painter.hoverContent = p.flatMap { hit($0) { !$0.style.disabled && Painter.changesContent($0) } }?.element
         if let top, top.element.kind == .chart { painter.chartPointer = top.local }
         let found = p.flatMap { point in
             runtime.hoverHandlers ? hit(point) { $0.style.onHover != nil && !$0.style.disabled } : nil
