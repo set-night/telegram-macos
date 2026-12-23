@@ -36,3 +36,33 @@ extension LoomTheme {
         return NSColor(hue: hue, saturation: saturation, brightness: brightness * amount, alpha: alpha).cgColor
     }
 }
+
+extension LoomRasterSpace {
+    static func of(_ window: NSWindow?) -> CGColorSpace {
+        guard let window else { return sRGB }
+        return canonical(window.colorSpace?.cgColorSpace ?? (window.screen ?? NSScreen.main)?.colorSpace?.cgColorSpace)
+    }
+
+    static func holdsDeepRaster(_ layer: CALayer) -> Bool {
+        holdsDeepRaster(layer, children: { $0.sublayers ?? [] }, isDeep: { $0 is ImageLayer && isDeep($0.contents) })
+    }
+}
+
+final class LoomGroupMask: CALayer {
+    override init() {
+        super.init()
+        backgroundColor = CGColor(gray: 0, alpha: 1)
+    }
+
+    override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+final class LoomGroupBand: CALayer {
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+}
