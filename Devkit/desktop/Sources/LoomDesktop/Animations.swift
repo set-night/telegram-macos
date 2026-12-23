@@ -309,7 +309,7 @@ final class Animations {
         return lastOffsets[id].map { $0 != e.scrollOffset } ?? false
     }
 
-    func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool) -> (look: Shown, running: Bool) {
+    func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool, lag: Double = 0) -> (look: Shown, running: Bool) {
         let id = ObjectIdentifier(e), s = e.style
         func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
             guard !reduced, let k = s.keyframes else {
@@ -318,7 +318,7 @@ final class Animations {
             }
             if motion.frames?.source != k { motion.frames = DesktopKeyframes(k, for: e, at: time) }
             var output = model
-            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time) == true
+            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time - lag) == true
             return (output, playing || motion.running)
         }
         guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
