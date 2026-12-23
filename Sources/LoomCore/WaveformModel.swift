@@ -1,17 +1,16 @@
 import Foundation
-import LoomCore
 
-struct WaveformMetrics: Equatable {
-    var bar: CGFloat = 2
-    var gap: CGFloat = 1
-    var minHeight: CGFloat = 2
-    var maxHeight: CGFloat = 11
-    var radius: CGFloat = 1
-    var alignsToBottom = false
+public struct WaveformMetrics: Equatable {
+    public var bar: CGFloat = 2
+    public var gap: CGFloat = 1
+    public var minHeight: CGFloat = 2
+    public var maxHeight: CGFloat = 11
+    public var radius: CGFloat = 1
+    public var alignsToBottom = false
 
-    init() {}
+    public init() {}
 
-    init(_ v: Value) {
+    public init(_ v: Value) {
         guard case let .record(r) = v else { return }
         if let x = r["width"]?.asDouble { bar = max(0.5, CGFloat(x)) }
         if let x = r["gap"]?.asDouble { gap = max(0, CGFloat(x)) }
@@ -22,26 +21,30 @@ struct WaveformMetrics: Equatable {
     }
 }
 
-enum WaveformProgress {
-    static func trim(min lower: Double, max upper: Double) -> Range<CGFloat> {
+public enum WaveformProgress {
+    public static func trim(min lower: Double, max upper: Double) -> Range<CGFloat> {
         let from = CGFloat(lower)
         if upper > lower { return from ..< CGFloat(upper) }
         return lower == 0 && upper == 0 ? 0 ..< .greatestFiniteMagnitude : from ..< from
     }
 
-    static func playedWidth(progress: CGFloat, trim: Range<CGFloat>) -> CGFloat {
+    public static func peaks(_ source: Value) -> [CGFloat] {
+        (source.asList ?? []).map { CGFloat(max(0, min(1, $0.asDouble ?? 0))) }
+    }
+
+    public static func playedWidth(progress: CGFloat, trim: Range<CGFloat>) -> CGFloat {
         max(0, min(progress, trim.upperBound) - trim.lowerBound)
     }
 }
 
-struct WaveformBar: Equatable {
-    let rect: CGRect
-    let radius: CGFloat
-    let inside: Bool
+public struct WaveformBar: Equatable {
+    public let rect: CGRect
+    public let radius: CGFloat
+    public let inside: Bool
 }
 
-enum WaveformBars {
-    static func layout(peaks: [CGFloat], metrics m: WaveformMetrics, height: CGFloat, width: CGFloat, trim: Range<CGFloat>) -> [WaveformBar] {
+public enum WaveformBars {
+    public static func layout(peaks: [CGFloat], metrics m: WaveformMetrics, height: CGFloat, width: CGFloat, trim: Range<CGFloat>) -> [WaveformBar] {
         let step = m.bar + m.gap
         guard step > 0, width > 0 else { return [] }
         let count = min(peaks.count, Int(floor((width + m.gap) / step)))
