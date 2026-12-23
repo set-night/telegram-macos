@@ -60,7 +60,7 @@ fn overlap(low: f32, high: f32, index: usize) -> f32 {
     (high.min(index as f32 + 1.) - low.max(index as f32)).max(0.)
 }
 
-fn kernel(sigma: f32) -> Vec<f32> {
+pub fn kernel(sigma: f32) -> Vec<f32> {
     let radius = (sigma * REACH).ceil() as i32;
     let weight = |i: i32| (-((i * i) as f32) / (2. * sigma * sigma)).exp() / ((2. * PI).sqrt() * sigma);
     let weights: Vec<f32> = (-radius..=radius).map(weight).collect();

@@ -1,4 +1,5 @@
 mod conic;
+mod silhouette;
 mod soft;
 
 use super::{

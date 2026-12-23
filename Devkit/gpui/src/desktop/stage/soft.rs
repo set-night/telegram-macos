@@ -1,4 +1,4 @@
-use super::{Fill, PathStyleKey, Shape, Step, Stop, media, rect, stage};
+use super::{Fill, PathStyleKey, Shape, Step, Stop, media, rect, silhouette::LoomSilhouette, stage};
 use crate::desktop::{
     blur::{self, blur},
     text::{self, Mark},
@@ -100,7 +100,7 @@ fn skia(color: Hsla) -> Color {
     Color::from_rgba(r, g, b, a).unwrap_or(Color::TRANSPARENT)
 }
 
-fn edges(b: &Bounds<Pixels>) -> [f32; 4] {
+pub(super) fn edges(b: &Bounds<Pixels>) -> [f32; 4] {
     [b.left(), b.top(), b.right(), b.bottom()].map(f32::from)
 }
 
@@ -169,7 +169,7 @@ struct Group {
     bounds: Bounds<Pixels>,
 }
 
-fn grid(v: f32) -> u32 {
+pub(super) fn grid(v: f32) -> u32 {
     (v * GRID).round() as i32 as u32
 }
 
@@ -471,7 +471,7 @@ fn cover(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, coverage: &[u8], [r, g,
     }
 }
 
-fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
+pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -600,6 +600,7 @@ impl Bend<'_> {
 enum Effect<'a> {
     Blur(f32),
     Bend(Bend<'a>),
+    Silhouette(LoomSilhouette),
 }
 
 fn begin_layer(bend: bool) {
@@ -609,16 +610,21 @@ fn begin_layer(bend: bool) {
     });
 }
 
+fn discard(s: &mut super::Stage, start: usize) {
+    s.frame.items.truncate(start);
+    s.layers.drawn.retain(|drawn| drawn.item < start);
+}
+
 fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
-    if start >= s.frame.items.len() {
+    if start > s.frame.items.len() {
         return false;
     }
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
-    if group.parts.is_empty() {
+    if group.parts.is_empty() && !matches!(effect, Effect::Silhouette(_)) {
         return false;
     }
     let size = [group.bounds.size.width, group.bounds.size.height].map(f32::from);
-    let (resolution, sigma, place) = match &effect {
+    let (resolution, sigma, mut place) = match &effect {
         Effect::Blur(sigma) => {
             let sigma = *sigma;
             if blur::Shape::new(size, [0., 0., size[0], size[1]], sigma).is_none() {
@@ -636,10 +642,19 @@ fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
             place.size.height = px(bend.height);
             (s.scale, 0., place)
         }
+        Effect::Silhouette(look) => {
+            let content = (!group.parts.is_empty()).then_some(group.bounds);
+            let Some((bounds, resolution)) = s.clips.last().and_then(|clip| look.extent(content, clip, s.scale)) else { return false };
+            group.bounds = bounds;
+            (resolution, -1., bounds)
+        }
     };
     let mut key = group.key(resolution, sigma, &s.layers.drawn);
     if let Effect::Bend(bend) = &effect {
         bend.sign(&mut key);
+    }
+    if let Effect::Silhouette(look) = &effect {
+        look.sign(&group.bounds, &mut key);
     }
     let data = match s.layers.held.get_mut(&key) {
         Some(held) => {
@@ -651,14 +666,18 @@ fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
             let image = match &effect {
                 Effect::Blur(sigma) => soften(&map, size, *sigma),
                 Effect::Bend(bend) => bend.draw(&map, resolution),
+                Effect::Silhouette(look) => look.draw(&map, &group.bounds, resolution),
             };
             let Some(image) = image else { return false };
             s.layers.held.insert(key, Held { image: image.clone(), pictures: group.pictures(), painted: true });
             image
         }
     };
-    s.frame.items.truncate(start);
-    s.layers.drawn.retain(|drawn| drawn.item < start);
+    if let Effect::Silhouette(_) = effect {
+        let pixels = data.size(0);
+        place.size = gpui::size(px(pixels.width.0 as f32 / resolution), px(pixels.height.0 as f32 / resolution));
+    }
+    discard(s, start);
     s.push(Some(place), Shape::Image(media::Draw::whole(place, data)));
     true
 }
@@ -701,8 +720,33 @@ pub fn loom_bend_end(height: f32, fade: f32, above: f32, geometry: c_slice::Ref<
                 return true;
             }
         }
-        s.frame.items.truncate(start);
-        s.layers.drawn.retain(|drawn| drawn.item < start);
+        discard(s, start);
+        false
+    })
+}
+
+#[ffi_export]
+pub fn loom_silhouette_begin(reach: f32) {
+    stage(|s| {
+        let clip = s.clips.last().copied().unwrap_or_default();
+        let wide = if clip.is_empty() { clip } else { clip.dilate(px(super::finite(reach).max(0.))) };
+        let outer = std::mem::replace(&mut s.clips, vec![wide]);
+        s.layers.open.push(Capture { start: s.frame.items.len(), outer: Some(outer) });
+    });
+}
+
+#[ffi_export]
+pub fn loom_silhouette_end(look: LoomSilhouette) -> bool {
+    stage(|s| {
+        if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
+            return false;
+        }
+        let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return false };
+        s.clips = outer;
+        if look.valid() && paint_layer(s, start, Effect::Silhouette(look)) {
+            return true;
+        }
+        discard(s, start);
         false
     })
 }

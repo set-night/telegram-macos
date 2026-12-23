@@ -53,7 +53,8 @@ final class Painter {
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
     var reducesMotion = false
-    var trusted = true
+    var trust = LoomTrust.app
+    var trusted: Bool { trust == .app }
     var wall: () -> Double = { Date().timeIntervalSince1970 }
     var fireTimers: [Element] = []
 
@@ -287,6 +288,8 @@ final class Painter {
                 blurDepth -= 1
             }
         }
+        let silhouette = Silhouette(e, bounds.size, &c, palette, trust)
+        defer { silhouette?.finish() }
         if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
             if area.touches(visible) { again(1.0 / 60) }
             for strip in strips {
