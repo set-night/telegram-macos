@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomCompiler
 import LoomUI
@@ -119,8 +119,7 @@ private func benchMedian(_ xs: [Double]) -> Double {
 }
 
 func rowsBench(count: Int, iterations: Int, variant: String) {
-    let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
+    BenchWindow.prepare()
     let size = NSSize(width: 420, height: 900)
     let derived = variant.hasPrefix("let")
     let detail = """
@@ -141,18 +140,17 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
     print("variant \(derived ? "let (rows derived in the document)" : "inline (rows straight from the slot)")\(variant.hasSuffix("heavy") ? ", heavy rows" : "")")
     let records = (0..<count).map { rowsBenchRecord(key: $0, revision: 0) }
 
-    func makeView() -> (NSWindow, LoomView) {
-        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+    func makeView() -> (BenchWindow, LoomView) {
+        let window = BenchWindow(size: size)
         let view = LoomView(document: document, theme: .light, frame: NSRect(origin: .zero, size: size), trust: .app)
-        window.contentView = view
+        window.host(view)
         view.runtime.rowHeightHint = { _, row in
             guard case let .record(r) = row, let h = r["height"]?.asDouble else { return nil }
             return CGFloat(h)
         }
-        window.orderFrontRegardless()
+        window.show()
         view.updateNow()
-        CATransaction.flush()
+        BenchCommit.flush()
         return (window, view)
     }
 
@@ -164,15 +162,15 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
         let (window, view) = makeView()
         let evaluations = view.runtime.stats.evaluations
         let measures = view.metrics.measures
-        CATransaction.begin()
+        BenchCommit.begin()
         let i0 = instructions()
-        let t0 = CACurrentMediaTime()
+        let t0 = LoomTraceClock.uptime()
         view.runtime.set("rows", .list(records))
         view.updateNow()
-        let t1 = CACurrentMediaTime()
+        let t1 = LoomTraceClock.uptime()
         populateInstructions.append(instructions() - i0)
-        CATransaction.commit()
-        let t2 = CACurrentMediaTime()
+        BenchCommit.commit()
+        let t2 = LoomTraceClock.uptime()
         populate.append((t1 - t0) * 1000)
         populateCommit.append((t2 - t1) * 1000)
         populateFlush.append(view.metrics.lastFlush)
@@ -192,7 +190,7 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
     let (window, view) = makeView()
     view.runtime.set("rows", .list(records))
     view.updateNow()
-    CATransaction.flush()
+    BenchCommit.flush()
     let idleBefore = view.metrics
     RunLoop.current.run(until: Date().addingTimeInterval(1))
     let idle = view.metrics
@@ -209,14 +207,14 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
             for i in indices() { next[i] = rowsBenchRecord(key: i, revision: revision) }
             let e0 = view.runtime.stats.evaluations
             let r0 = view.runtime.stats.rowUpdates
-            CATransaction.begin()
+            BenchCommit.begin()
             let i0 = instructions()
-            let t0 = CACurrentMediaTime()
+            let t0 = LoomTraceClock.uptime()
             view.runtime.set("rows", .list(next))
             view.updateNow()
-            let t1 = CACurrentMediaTime()
+            let t1 = LoomTraceClock.uptime()
             counts.append(instructions() - i0)
-            CATransaction.commit()
+            BenchCommit.commit()
             times.append((t1 - t0) * 1000)
             flush.append(view.metrics.lastFlush)
             layout.append(view.metrics.lastLayout)
@@ -231,29 +229,29 @@ func rowsBench(count: Int, iterations: Int, variant: String) {
                      count, label, m, m * 1000 / Double(count), benchMedian(flush), benchMedian(layout), benchMedian(render), evaluations, rowUpdates))
     }
     if ProcessInfo.processInfo.environment["LOOM_ROWS_LOOP"] == "populate" {
-        let started = CACurrentMediaTime()
-        while CACurrentMediaTime() - started < 8 {
+        let started = LoomTraceClock.uptime()
+        while LoomTraceClock.uptime() - started < 8 {
             let (window, view) = makeView()
-            CATransaction.begin()
+            BenchCommit.begin()
             view.runtime.set("rows", .list(records))
             view.updateNow()
-            CATransaction.commit()
+            BenchCommit.commit()
             window.close()
         }
         exit(0)
     }
     if let loop = ProcessInfo.processInfo.environment["LOOM_ROWS_LOOP"] {
         let index = loop == "visible" ? 2 : count / 2
-        let started = CACurrentMediaTime()
+        let started = LoomTraceClock.uptime()
         var revision = 1
-        while CACurrentMediaTime() - started < 8 {
+        while LoomTraceClock.uptime() - started < 8 {
             var next = current.map { $0 }
             next[index] = rowsBenchRecord(key: index, revision: revision)
             revision += 1
-            CATransaction.begin()
+            BenchCommit.begin()
             view.runtime.set("rows", .list(next))
             view.updateNow()
-            CATransaction.commit()
+            BenchCommit.commit()
             current = next
         }
         exit(0)
