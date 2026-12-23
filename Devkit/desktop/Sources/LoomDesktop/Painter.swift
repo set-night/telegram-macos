@@ -1145,12 +1145,11 @@ final class Painter {
         c.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width * Self.fraction(e), height: rect.height), radii, palette.ink(e.style.tint ?? e.style.foreground, "accent"))
     }
 
-    static func progressArc(_ e: Element, side: Double) -> (radius: Double, width: Double, sweep: Double) {
-        let s = e.style
-        let width = s.lineWidth.map { Double($0) } ?? max(1.6, 2.25 * side / 50)
-        let inset = Double(s.inset) + (s.lineWidth == nil ? 5 : 0)
-        let fraction = max(0, min(1, s.progress ?? 0.8))
-        return (max(0, side - width - inset) / 2, width, 2 * .pi * fraction)
+    static func progressArc(_ e: Element, side: Double, at time: Double = 0) -> (radius: Double, width: Double, from: Double, sweep: Double) {
+        let ring = LoomProgressRing(size: CGSize(width: side, height: side), lineWidth: e.style.lineWidth, inset: e.style.inset)
+        let stroke = e.style.progress.map { (start: 0.0, end: max(0, min(1, $0))) } ?? LoomEndlessProgress.stroke(at: time)
+        let from = LoomEndlessProgress.rotation(at: time) - .pi / 2 + 2 * .pi * stroke.start
+        return (Double(ring.radius), Double(ring.lineWidth), from, 2 * .pi * (stroke.end - stroke.start))
     }
 
     private func spinner(_ e: Element, _ c: Canvas, _ rect: CGRect) {
@@ -1158,15 +1157,10 @@ final class Painter {
             spinnerFins(c, rect, palette.ink(DesktopSpinner.colorRef(e), "text"))
             return
         }
-        let arc = Self.progressArc(e, side: Double(min(rect.width, rect.height)))
-        guard arc.radius > 0, arc.width > 0, arc.sweep > 0 else { return }
-        spin(c, rect, radius: arc.radius, width: arc.width, sweep: arc.sweep, palette.ink(e.style.foreground ?? e.style.tint, "accent"))
-    }
-
-    func spin(_ c: Canvas, _ rect: CGRect, radius: Double, width: Double, sweep: Double, _ ink: Ink) {
-        let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
-        c.arc(CGPoint(x: rect.midX, y: rect.midY), radius, from, from + sweep, width: width, ink)
-        if sweep < 2 * .pi { again(1.0 / 60) }
+        let arc = Self.progressArc(e, side: Double(min(rect.width, rect.height)), at: time)
+        guard arc.radius > 0, arc.width > 0 else { return }
+        c.arc(CGPoint(x: rect.midX, y: rect.midY), arc.radius, arc.from, arc.from + arc.sweep, width: arc.width, palette.ink(e.style.foreground ?? e.style.tint, "accent"))
+        if e.style.progress.map({ $0 > 0 && $0 < 1 }) ?? true { again(1.0 / 60) }
     }
 
     private func radial(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
