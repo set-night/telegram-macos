@@ -1,42 +1,42 @@
 import Foundation
-import ImageIO
+import FoundationUtils
 import ImageDecodeXPC
-import LoomUI; import FoundationUtils
+import LoomCore
+import LoomUI
 
-func decodeMediaThumbnail(_ data: Data?, identity: String? = nil, maxPixelSize: Int = 150) -> CGImage? {
-    guard let data, let source = remoteImageSourceCreateWithData(data as CFData, nil, sourceIdentity: identity) else {
+func mediaImageOptions(maxPixelSize: CGFloat, identity: String?, complete: Bool, transform: Bool) -> ImageDecodeOptions? {
+    guard maxPixelSize.isFinite, maxPixelSize >= 1, maxPixelSize <= CGFloat(ImageDecodeLimits.maximumSide) else { return nil }
+    var options = ImageDecodeOptions(maxPixelSize: Int(maxPixelSize), transform: transform, incremental: !complete)
+    options.sourceIdentity = complete ? identity : nil
+    return options
+}
+
+func readMediaImage(_ data: Data, options: ImageDecodeOptions) -> ImageDecodeResult? {
+    guard !data.isEmpty, data.count <= ImageDecodeLimits.maximumInputBytes else {
+        if options.incremental { ImageDecodeCacheLookup.recordMiss() }
         return nil
     }
-    let options: [String: Any] = [kCGImageSourceThumbnailMaxPixelSize as String: maxPixelSize as NSNumber]
-    return remoteImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    let client = ImageDecodeClient.shared
+    if (data.count <= ImageDecodeLimits.maximumMainThreadLookupBytes || !Thread.isMainThread) && client.isPayloadPoisoned(data) { return nil }
+    return client.decodeSynchronously(data, options: options)
 }
 
-public func decodeMediaImage(_ data: Data, identity: String? = nil, complete: Bool, maxPixelSize: CGFloat, transform: Bool = false) -> CGImage? {
-    var options: [String: Any] = [kCGImageSourceThumbnailMaxPixelSize as String: maxPixelSize as NSNumber]
-    if transform {
-        options[kCGImageSourceCreateThumbnailWithTransform as String] = true as NSNumber
-    }
-    let source: RemoteImageSource
-    if complete {
-        guard let created = remoteImageSourceCreateWithData(data as CFData, nil, sourceIdentity: identity) else {
-            return nil
-        }
-        source = created
-    } else {
-        source = remoteImageSourceCreateIncremental(nil)
-        remoteImageSourceUpdateData(source, data as CFData, false)
-    }
-    return remoteImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+func decodeMediaThumbnail(_ data: Data?, identity: String? = nil, maxPixelSize: Int = 150) -> LoomPixelImage? {
+    data.flatMap { decodeMediaImage($0, identity: identity, complete: true, maxPixelSize: CGFloat(maxPixelSize)) }
 }
 
-public func decodeFullMediaImage(_ data: Data, identity: String? = nil) -> CGImage? {
-    guard let source = remoteImageSourceCreateWithData(data as CFData, nil, sourceIdentity: identity) else {
-        return nil
-    }
-    return remoteImageSourceCreateImageAtIndex(source, 0, nil)
+public func decodeMediaImage(_ data: Data, identity: String? = nil, complete: Bool, maxPixelSize: CGFloat, transform: Bool = false) -> LoomPixelImage? {
+    guard let options = mediaImageOptions(maxPixelSize: maxPixelSize, identity: identity, complete: complete, transform: transform) else { return nil }
+    return readMediaImage(data, options: options)?.image
 }
 
-func decodeDisplayImage(_ data: ImageRenderData, fitting size: CGSize, scale: CGFloat, transform: Bool = false) -> CGImage? {
+public func decodeFullMediaImage(_ data: Data, identity: String? = nil) -> LoomPixelImage? {
+    var options = ImageDecodeOptions(thumbnail: false, transform: false)
+    options.sourceIdentity = identity
+    return readMediaImage(data, options: options)?.image
+}
+
+func decodeDisplayImage(_ data: ImageRenderData, fitting size: CGSize, scale: CGFloat, transform: Bool = false) -> LoomPixelImage? {
     data.fullSizeData.flatMap { decodeMediaImage($0, identity: data.fullSizeIdentity, complete: data.fullSizeComplete, maxPixelSize: max(size.width, size.height) * scale, transform: transform) }
 }
 
@@ -60,6 +60,6 @@ func isOpaque(_ image: CGImage) -> Bool {
     }
 }
 
-func prefetchNeedsThumbnail(_ data: ImageRenderData, _ arguments: TransformImageArguments) -> Bool {
-    !(data.fullSizeComplete && data.fullSizeData != nil) || arguments.blursBackground
+func prefetchNeedsThumbnail(_ data: ImageRenderData, _ arguments: TransformImageArguments? = nil) -> Bool {
+    !data.fullSizeComplete || data.fullSizeData == nil || arguments?.blursBackground == true
 }

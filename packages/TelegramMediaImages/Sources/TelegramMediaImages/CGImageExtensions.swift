@@ -1,35 +1,16 @@
-import ImageIO
+import Foundation
 import FoundationUtils
-import ObjcUtils
+import LoomCore
+import LoomUI
+import TelegramUtils
 
-public extension CGImage {
-    func saveToFile(_ path:String) -> Bool {
-//        var randomId: Int64 = 0
-//        arc4random_buf(&randomId, 8)
-//        let path = NSTemporaryDirectory() + "\(randomId)"
-        let url = URL(fileURLWithPath: path)
-        
-        
-        
-        if let colorDestination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
-            
-                        
-            let colorQuality: Float = 0.8
-            
-            let options = NSMutableDictionary()
-            options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
-            
-            
-            
-            CGImageDestinationAddImage(colorDestination, self, nil)
-            if CGImageDestinationFinalize(colorDestination) {
-                return true
-            }
-        }
-        return false
+public extension LoomPixelImage {
+    func saveToFile(_ path: String) -> Bool {
+        guard let data = encodedMediaImage(self, type: "public.png") else { return false }
+        return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
     }
-    
-    var blurred: CGImage {
+
+    var blurred: LoomPixelImage {
         blurredMediaImage(self, size: size.multipliedByScreenScale().aspectFitted(CGSize(width: 50, height: 50)), strong: true)!
     }
 }

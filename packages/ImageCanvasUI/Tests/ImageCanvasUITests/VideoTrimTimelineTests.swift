@@ -132,6 +132,37 @@ final class VideoTrimTimelineTests: XCTestCase {
         XCTAssertEqual(head.value("x"), 199)
     }
 
+    func testStepUsesThePlayingPositionAfterTheHold() {
+        let timeline = makeTimeline(trimStart: 2, trimEnd: 8)
+        let now = clocked(timeline)
+        var seeks: [Double] = []
+        timeline.onSeek = { seeks.append($0) }
+        for forward in [true, false] {
+            timeline.play(from: 2, after: 1)
+            now.value += 4
+            XCTAssertEqual(timeline.position, 5)
+            timeline.step(forward: forward)
+            XCTAssertFalse(timeline.isRunning)
+        }
+        XCTAssertEqual(seeks, [5.25, 4.75])
+    }
+
+    func testDraggingTheMovingStoryPlayheadSeeksInsteadOfTrimming() {
+        let timeline = makeTimeline(trimStart: 2, trimEnd: 8)
+        let now = clocked(timeline)
+        timeline.usesStoryTrimming = true
+        var seeks: [Double] = []
+        timeline.onSeek = { seeks.append($0) }
+        timeline.onBeginTrimming = { XCTFail("Dragging the playhead should not move the trim range") }
+        timeline.play(from: 2)
+        now.value += 3
+        timeline.press(x: 200)
+        timeline.move(dx: 37.6)
+        timeline.release(x: 237.6)
+        XCTAssertEqual(seeks, [5, 6])
+        XCTAssertFalse(timeline.isInteracting)
+    }
+
     func testTrimDragHidesThePlayheadAndColoursTheFrame() {
         let timeline = makeTimeline()
         let state = latest(timeline)
@@ -184,6 +215,49 @@ final class VideoTrimTimelineTests: XCTestCase {
         timeline.isCollapsedTrack = true
         timeline.activate()
         XCTAssertEqual(selected, 1)
+    }
+
+    func testEmptyThumbnailRequestCanRetryAndSuccessfulRequestsAreReused() {
+        let timeline = makeTimeline()
+        let state = latest(timeline)
+        defer { state.disposable.dispose() }
+        var calls = 0
+        func request(scale: CGFloat) {
+            timeline.requestThumbnails(displaySize: CGSize(width: 16, height: 9), scale: scale) { size, count in
+                XCTAssertEqual(size, CGSize(width: 72, height: 40))
+                XCTAssertEqual(count, 6)
+                calls += 1
+                return .single(calls == 1 ? [] : [.empty])
+            }
+        }
+        request(scale: 1)
+        request(scale: 1)
+        request(scale: 1)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(state.box.value.recordRecord("thumbs").value("count"), 1)
+        request(scale: 2)
+        XCTAssertEqual(calls, 3)
+        timeline.cancelThumbnails()
+        request(scale: 2)
+        XCTAssertEqual(calls, 4)
+    }
+
+    func testReplacingAThumbnailRequestDuringStartKeepsTheNewSubscription() {
+        let timeline = makeTimeline()
+        let display = CGSize(width: 16, height: 9)
+        var disposed: [Int] = []
+        timeline.requestThumbnails(displaySize: display, scale: 1) { _, _ in
+            Signal { subscriber in
+                subscriber.putNext([.empty])
+                timeline.requestThumbnails(displaySize: display, scale: 2) { _, _ in
+                    Signal { _ in ActionDisposable { disposed.append(2) } }
+                }
+                return ActionDisposable { disposed.append(1) }
+            }
+        }
+        XCTAssertEqual(disposed, [1])
+        timeline.cancelThumbnails()
+        XCTAssertEqual(disposed, [1, 2])
     }
 
     func testThumbnailsGetANewGenerationPerSetAndKeepStableKeys() {

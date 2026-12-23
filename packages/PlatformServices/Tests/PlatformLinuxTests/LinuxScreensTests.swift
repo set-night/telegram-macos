@@ -7,6 +7,7 @@ final class LinuxScreensTests: XCTestCase {
     private final class DisplaySource: LinuxDisplaySource {
         var monitors: [LinuxMonitor]
         var monitorsAtSubscription: [LinuxMonitor]?
+        var monitorsDuringRead: [LinuxMonitor]?
         private var handlers: [() -> Void] = []
         var cancelledObservations = 0
 
@@ -15,7 +16,13 @@ final class LinuxScreensTests: XCTestCase {
         }
 
         func currentMonitors() -> [LinuxMonitor] {
-            monitors
+            let snapshot = monitors
+            if let monitorsDuringRead {
+                self.monitorsDuringRead = nil
+                monitors = monitorsDuringRead
+                emitChange()
+            }
+            return snapshot
         }
 
         func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation {
@@ -82,6 +89,24 @@ final class LinuxScreensTests: XCTestCase {
         XCTAssertEqual(LinuxScreens(source: source).all, LinuxDisplayLayout([monitor]).screens)
     }
 
+    func testAnOlderReadCannotRestoreAnUnpluggedMonitor() {
+        let laptop = LinuxMonitor(name: "eDP-1", geometry: LinuxRect(x: 0, y: 0, width: 1920, height: 1080))
+        let external = LinuxMonitor(name: "HDMI-1", geometry: LinuxRect(x: 1920, y: 0, width: 1920, height: 1080))
+        for initiallyConnected in [true, false] {
+            let source = DisplaySource(initiallyConnected ? [laptop, external] : [laptop])
+            let screens = LinuxScreens(source: source)
+            var counts: [Int] = []
+            let observation = screens.observeParameters { counts.append(screens.all.count) }
+            source.monitors = [laptop, external]
+            source.monitorsDuringRead = [laptop]
+            source.emitChange()
+            XCTAssertEqual(screens.all, LinuxDisplayLayout([laptop]).screens)
+            XCTAssertNil(screens.screen(for: CGRect(x: 2200, y: 120, width: 640, height: 480)))
+            XCTAssertEqual(counts, initiallyConnected ? [1] : [])
+            observation.cancel()
+        }
+    }
+
     func testNotifiesOnlyOnChangesAndCancelsCleanly() {
         let primary = LinuxMonitor(name: "eDP-1", geometry: LinuxRect(x: 0, y: 0, width: 1920, height: 1080), scale: 1, isPrimary: true)
         let source = DisplaySource([primary])
@@ -109,6 +134,22 @@ final class LinuxScreensTests: XCTestCase {
         }
 
         XCTAssertEqual(source.cancelledObservations, 1)
+    }
+
+    func testCancellingObserverCanReleaseAnotherObservation() {
+        let source = DisplaySource([])
+        let screens = LinuxScreens(source: source)
+        let observation = screens.observeParameters { [other = screens.observeParameters({ XCTFail("Cancelled observer was notified") })] in
+            other.cancel()
+        }
+        let cancelled = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            observation.cancel()
+            cancelled.signal()
+        }
+        guard cancelled.wait(timeout: .now() + 2) == .success else { return XCTFail("Nested cancellation blocked") }
+        source.monitors = [LinuxMonitor(name: "DP-1", geometry: LinuxRect(x: 0, y: 0, width: 1920, height: 1080))]
+        screens.refresh()
     }
 
     func testMixedScalesFormAContinuousLogicalSpace() {

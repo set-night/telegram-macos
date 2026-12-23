@@ -3,6 +3,10 @@ import PlatformServices
 import Strings
 
 public extension LoomView {
+    func takeKeyboardFocus() {
+        if let window, window.firstResponder !== self { window.makeFirstResponder(self) }
+    }
+
     func onAccessibility(press: @escaping () -> Bool, showMenu: @escaping () -> Bool) {
         hostAccessibilityActions = [
             #selector(NSAccessibilityProtocol.accessibilityPerformPress): press,

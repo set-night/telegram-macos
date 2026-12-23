@@ -1,7 +1,5 @@
 import Foundation; import LoomCore
 import FoundationUtils
-import CoreServices
-import ImageIO
 import TelegramUtils
 import ImageDecodeXPC
 import SwiftSignalKit
@@ -26,6 +24,22 @@ func isolatedImageSignal(_ data: Data) -> Signal<LoomPixelImage?, NoError> {
     }
 }
 
+func writeTemporaryImage(_ data: Data, fileExtension: String, directory: URL = FileManager.default.temporaryDirectory) -> URL? {
+    let file = directory.appendingPathComponent("tg_image_\(UInt32.random(in: .min ... .max)).\(fileExtension)")
+    guard (try? data.write(to: file, options: .atomic)) != nil else { return nil }
+    return file
+}
+
+func temporaryImageSignal(_ prepare: @escaping () -> (data: Data, fileExtension: String)?) -> Signal<String, NoError> {
+    return Signal { subscriber in
+        if let output = prepare(), let file = writeTemporaryImage(output.data, fileExtension: output.fileExtension) {
+            subscriber.putNext(file.path)
+        }
+        subscriber.putCompletion()
+        return EmptyDisposable
+    } |> runOn(resourcesQueue)
+}
+
 public func putToTemp(imageData: Data, compress: Bool = true, typeIdentifier: String? = nil) -> Signal<String, NoError> {
     if isPDFImport(imageData) {
         return isolatedImageSignal(imageData) |> mapToSignal { image in
@@ -33,36 +47,19 @@ public func putToTemp(imageData: Data, compress: Bool = true, typeIdentifier: St
             return putToTemp(image: image, compress: compress, typeIdentifier: typeIdentifier)
         }
     }
-    return Signal { subscriber in
-        let output: (data: Data, type: String)?
+    return temporaryImageSignal {
         let isTIFF = imageData.starts(with: [0x49, 0x49, 0x2a, 0x00]) || imageData.starts(with: [0x4d, 0x4d, 0x00, 0x2a])
         switch isolatedImportFile(data: imageData, compress: compress, fallbackTypeIdentifier: typeIdentifier ?? (isTIFF ? "public.tiff" : nil)) {
         case let .original(type):
-            output = (imageData, type)
+            return (imageData, temporaryImageExtension(type))
         case let .decoded(image, type):
             if compress {
-                output = compressImageToJPEG(image, quality: 0.83).map { ($0, "public.jpeg") }
-            } else {
-                let utType = (typeIdentifier ?? type) as CFString
-                let encoded = NSMutableData()
-                if let destination = CGImageDestinationCreateWithData(encoded as CFMutableData, utType, 1, nil) {
-                    CGImageDestinationAddImage(destination, image, nil)
-                    output = CGImageDestinationFinalize(destination) ? (encoded as Data, utType as String) : nil
-                } else {
-                    output = nil
-                }
+                return compressImageToJPEG(image, quality: 0.83).map { ($0, temporaryImageExtension("public.jpeg")) }
             }
+            let outputType = typeIdentifier ?? type
+            return encodedMediaImage(image, type: outputType).map { ($0, temporaryImageExtension(outputType)) }
         case .none:
-            output = nil
+            return nil
         }
-        if let output {
-            let ext = (UTTypeCopyPreferredTagWithClass(output.type as CFString, kUTTagClassFilenameExtension)?.takeRetainedValue() as String?) ?? "jpeg"
-            let path = NSTemporaryDirectory() + "tg_image_\(arc4random()).\(ext)"
-            if (try? output.data.write(to: URL(fileURLWithPath: path))) != nil {
-                subscriber.putNext(path)
-            }
-        }
-        subscriber.putCompletion()
-        return EmptyDisposable
-    } |> runOn(resourcesQueue)
+    }
 }

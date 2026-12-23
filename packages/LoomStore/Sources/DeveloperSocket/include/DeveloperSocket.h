@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <time.h>
 
 int loom_developer_socket_open(const char *path, bool listening);
 bool loom_developer_socket_listen(int descriptor);
@@ -17,10 +16,6 @@ typedef struct {
     char **items;
     size_t count;
 } LoomDirectoryEntryList;
-
-#ifndef __APPLE__
-struct timespec loom_directory_creation_time(int descriptor);
-#endif
 
 bool loom_directory_list_names(int descriptor, size_t limit, LoomDirectoryEntryList *out);
 const char *loom_directory_entry_at(const LoomDirectoryEntryList *list, size_t index);

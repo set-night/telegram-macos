@@ -80,16 +80,12 @@ public final class CallCaptionsEngine {
 
     public func push(speaker key: UInt32, sampleRate: Int, int16 samples: Data) {
         dispatchPrecondition(condition: .onQueue(self.queue))
-        guard !self.closed, samples.count >= MemoryLayout<Int16>.size else {
+        guard !self.closed else {
             return
         }
-        let time = self.now()
         let speaker: Speaker
         if let current = self.speakers[key] {
             speaker = current
-            if speaker.stream == nil && time - speaker.lastAudio >= self.configuration.idleCloseSeconds {
-                self.resetAudio(speaker)
-            }
         } else {
             speaker = Speaker()
             self.speakers[key] = speaker
@@ -97,11 +93,16 @@ public final class CallCaptionsEngine {
         if speaker.resampler?.inputRate != sampleRate {
             speaker.resampler = CaptionResampler(inputRate: sampleRate)
         }
-        guard let floats = speaker.resampler?.process(int16: samples) else { return }
-        speaker.lastAudio = time
+        guard var resampler = speaker.resampler else {
+            return
+        }
+        let floats = resampler.process(int16: samples)
+        speaker.resampler = resampler
         guard !floats.isEmpty else {
             return
         }
+        let time = self.now()
+        speaker.lastAudio = time
         let voiced = CaptionResampler.rms(floats) >= self.configuration.voiceThreshold
         if voiced {
             speaker.lastVoice = time
@@ -125,18 +126,19 @@ public final class CallCaptionsEngine {
         dispatchPrecondition(condition: .onQueue(self.queue))
         let time = self.now()
         for (key, speaker) in self.speakers {
-            let lastActivity = speaker.stream == nil ? speaker.lastAudio : speaker.lastVoice
-            if time - lastActivity >= self.configuration.idleCloseSeconds {
-                if speaker.streamToken == nil {
-                    self.speakers.removeValue(forKey: key)
-                } else if speaker.stream != nil || speaker.resampler != nil || !speaker.preroll.isEmpty {
-                    self.resetAudio(speaker)
-                }
-            } else if let stream = speaker.stream, time - speaker.lastAudio >= self.configuration.silenceFillAfterSeconds {
-                let seconds = min(1.0, time - speaker.lastAudio)
-                stream.append([Float](repeating: 0, count: Int(seconds * Double(CaptionResampler.outputRate))))
-                speaker.lastAudio = time
+            if speaker.stream != nil && time - speaker.lastVoice >= self.configuration.idleCloseSeconds {
+                self.closeStream(speaker)
+            } else if speaker.streamToken == nil && time - speaker.lastAudio >= self.configuration.idleCloseSeconds {
+                self.speakers.removeValue(forKey: key)
             }
+        }
+        for (_, speaker) in self.speakers {
+            guard let stream = speaker.stream, time - speaker.lastAudio >= self.configuration.silenceFillAfterSeconds else {
+                continue
+            }
+            let seconds = min(1.0, time - speaker.lastAudio)
+            stream.append([Float](repeating: 0, count: Int(seconds * Double(CaptionResampler.outputRate))))
+            speaker.lastAudio = time
         }
         self.publish(at: time)
     }
@@ -144,8 +146,11 @@ public final class CallCaptionsEngine {
     public func close() {
         dispatchPrecondition(condition: .onQueue(self.queue))
         self.closed = true
-        for speaker in self.speakers.values {
-            self.resetAudio(speaker)
+        for (_, speaker) in self.speakers {
+            if let stream = speaker.stream {
+                speaker.stream = nil
+                stream.close()
+            }
         }
         self.speakers.removeAll()
         self.lines.removeAll()
@@ -160,7 +165,7 @@ public final class CallCaptionsEngine {
         guard let oldest = open.min(by: { $0.lastVoice < $1.lastVoice }), time - oldest.lastVoice >= self.configuration.evictAfterSeconds else {
             return false
         }
-        self.resetAudio(oldest)
+        self.closeStream(oldest)
         return true
     }
 
@@ -176,16 +181,19 @@ public final class CallCaptionsEngine {
             }
         })
         speaker.stream = stream
-        stream.append(speaker.preroll)
-        speaker.preroll = []
+        if !speaker.preroll.isEmpty {
+            stream.append(speaker.preroll)
+            speaker.preroll.removeAll(keepingCapacity: true)
+        }
     }
 
-    private func resetAudio(_ speaker: Speaker) {
-        let stream = speaker.stream
+    private func closeStream(_ speaker: Speaker) {
+        guard let stream = speaker.stream else {
+            return
+        }
         speaker.stream = nil
-        speaker.resampler = nil
-        speaker.preroll = []
-        stream?.close()
+        speaker.preroll.removeAll(keepingCapacity: true)
+        stream.close()
     }
 
     private func apply(_ events: [CaptionEvent], key: UInt32, token: UUID) {

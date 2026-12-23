@@ -143,10 +143,13 @@ public final class DesktopTrash {
         var base = name
         let suffix = index == 1 ? "" : ".\(index)"
         let limit = 255 - ".trashinfo".utf8.count - suffix.utf8.count
-        while base.utf8.count > limit { base.removeFirst() }
-        guard !base.isEmpty, base != ".", base != ".." else { return "file" + suffix }
-        guard index > 1, let dot = base.firstIndex(of: "."), dot != base.startIndex else { return base + suffix }
-        return "\(base[..<dot])\(suffix)\(base[dot...])"
+        while base.utf8.count > limit, base.count > 1 { base.removeFirst() }
+        guard index > 1 else { return base }
+        let characters = Array(base)
+        if let dot = characters.firstIndex(of: "."), dot > 0 {
+            return String(characters[..<dot]) + suffix + String(characters[dot...])
+        }
+        return base + suffix
     }
 
     private func device(of path: String) -> NSNumber? {

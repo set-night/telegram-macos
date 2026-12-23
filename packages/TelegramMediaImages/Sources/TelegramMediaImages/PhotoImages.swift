@@ -6,7 +6,6 @@ import ObjcUtils
 import Postbox
 import LoomUI; import Colors
 import RangeSet
-import ImageIO
 import FoundationUtils
 import TelegramMediaResources
 import TelegramUtils
@@ -347,9 +346,9 @@ public func chatGalleryPhoto(account: Account, imageReference: ImageMediaReferen
 func prefetchMediaImages(_ data: ImageRenderData, fittedSize: CGSize, scale: CGFloat, transform: Bool = false, includeThumbnail: Bool = true, client: ImageDecodeClient = .shared, completion: @escaping () -> Void) {
     var requests: [(Data, ImageDecodeOptions)] = []
     let maximum = max(fittedSize.width * scale, fittedSize.height * scale)
-    if let fullSizeData = data.fullSizeData, maximum.isFinite, maximum >= 1, maximum <= CGFloat(ImageDecodeLimits.maximumSide) {
-        var options = ImageDecodeOptions(maxPixelSize: Int(maximum), transform: transform && data.fullSizeComplete, incremental: !data.fullSizeComplete)
-        options.sourceIdentity = data.fullSizeComplete ? data.fullSizeIdentity : nil
+    if let fullSizeData = data.fullSizeData,
+       let options = mediaImageOptions(maxPixelSize: maximum, identity: data.fullSizeIdentity,
+                                       complete: data.fullSizeComplete, transform: transform && data.fullSizeComplete) {
         requests.append((fullSizeData, options))
     }
     if includeThumbnail, let thumbnailData = data.thumbnailData {
@@ -391,6 +390,8 @@ func drawChatMessagePhoto(arguments: TransformImageArguments, data: ImageRenderD
     }
 }
 
+private let webPhotoProbe = ImageDecodeOptions(thumbnail: false, transform: false, probeOnly: true)
+
 public func chatMessageWebFilePhoto(account: Account, photo: TelegramMediaWebFile, scale:CGFloat, useActualDimensions: Bool = false, synchronousLoad: Bool = false) -> Signal<ImageDataTransformation, NoError> {
     let signal = chatMessageWebFilePhotoDatas(account: account, photo: photo, synchronousLoad: synchronousLoad)
     
@@ -398,8 +399,7 @@ public func chatMessageWebFilePhoto(account: Account, photo: TelegramMediaWebFil
         return ImageDataTransformation(data: data, prepare: { arguments, data, completion in
             let fittedSize = arguments.imageSize.aspectFilled(arguments.boundingSize).fitted(arguments.imageSize)
             if useActualDimensions, data.fullSizeComplete, let fullSizeData = data.fullSizeData {
-                let options = ImageDecodeOptions(thumbnail: false, transform: false, probeOnly: true)
-                ImageDecodeClient.shared.decodeBatch([(fullSizeData, options)]) { results in
+                ImageDecodeClient.shared.decodeBatch([(fullSizeData, webPhotoProbe)]) { results in
                     let size = results.first.flatMap { $0 }?.originalSize
                     let preparedSize = size.map { $0.aspectFilled(arguments.boundingSize) } ?? fittedSize
                     prefetchMediaImages(data, fittedSize: preparedSize, scale: scale, includeThumbnail: false, completion: completion)
@@ -415,10 +415,9 @@ public func chatMessageWebFilePhoto(account: Account, photo: TelegramMediaWebFil
 
 func drawChatMessageWebFilePhoto(arguments: TransformImageArguments, data: ImageRenderData, scale: CGFloat, useActualDimensions: Bool) -> CGContext? {
     var size = arguments.imageSize.aspectFilled(arguments.boundingSize).fitted(arguments.imageSize)
-    if useActualDimensions, data.fullSizeComplete, let bytes = data.fullSizeData, let source = remoteImageSourceCreateWithData(bytes as CFData, nil),
-       let properties = remoteImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-       let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue, let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, width > 0, height > 0 {
-        size = CGSize(width: width, height: height).aspectFilled(arguments.boundingSize)
+    if useActualDimensions, data.fullSizeComplete, let bytes = data.fullSizeData,
+       let originalSize = readMediaImage(bytes, options: webPhotoProbe)?.originalSize {
+        size = originalSize.aspectFilled(arguments.boundingSize)
     }
     let image = decodeDisplayImage(data, fitting: size, scale: scale)
     if useActualDimensions, let image { size = image.size.aspectFilled(arguments.boundingSize) }

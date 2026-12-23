@@ -6,7 +6,6 @@ import ObjcUtils
 import Postbox
 import LoomUI
 import RangeSet
-import ImageIO
 import FoundationUtils
 import TelegramMediaResources
 import TelegramUtils
@@ -83,45 +82,22 @@ private func chatMessageFileDatas(account: Account, fileReference: FileMediaRefe
     }
 }
 
-public func putToTemp(image: LoomPixelImage, compress: Bool = true, typeIdentifier: String? = nil) -> Signal<String, NoError> {
-    return Signal { (subscriber) in
+func temporaryImageExtension(_ type: String, fallback: String = "jpeg") -> String {
+    (UTTypeCopyPreferredTagWithClass(type as CFString, kUTTagClassFilenameExtension)?.takeRetainedValue() as String?) ?? fallback
+}
 
-        
+public func putToTemp(image: LoomPixelImage, compress: Bool = true, typeIdentifier: String? = nil) -> Signal<String, NoError> {
+    return temporaryImageSignal {
         if compress {
-            if let data = compressImageToJPEG(image, quality: compress ? 0.83 : 1.0) {
-                let path = NSTemporaryDirectory() + "tg_image_\(arc4random()).jpeg"
-                try? data.write(to: URL(fileURLWithPath: path))
-                subscriber.putNext(path)
-            }
-        } else {
-            
-            var utType = typeIdentifier.map { $0 as CFString } ?? image.utType ?? kUTTypeJPEG
-            if typeIdentifier != nil, image.bitmapInfo.contains(.floatComponents) {
-                utType = kUTTypeTIFF
-            }
-                        
-            //let ext = UTType(utType as String)?.preferredFilenameExtension ?? (utType as String).nsstring.pathExtension
-            
-            let ext = (UTTypeCopyPreferredTagWithClass(utType, kUTTagClassFilenameExtension)?.takeRetainedValue() as? String) ?? (utType as String).nsstring.pathExtension
-            
-            let path = NSTemporaryDirectory() + "tg_image_\(arc4random()).\(ext)"
-            let options = NSMutableDictionary()
-            let mutableData: CFMutableData = NSMutableData() as CFMutableData
-            
-            
-            if let colorDestination = CGImageDestinationCreateWithData(mutableData, utType, 1, nil) {
-                CGImageDestinationAddImage(colorDestination, image, options as CFDictionary)
-                if CGImageDestinationFinalize(colorDestination) {
-                    try? (mutableData as Data).write(to: URL(fileURLWithPath: path))
-                    subscriber.putNext(path)
-                }
-            }
+            return compressImageToJPEG(image, quality: 0.83).map { ($0, "jpeg") }
         }
-        
-        subscriber.putCompletion()
-        
-        return EmptyDisposable
-    } |> runOn(resourcesQueue)
+        var utType = typeIdentifier.map { $0 as CFString } ?? image.utType ?? kUTTypeJPEG
+        if typeIdentifier != nil, image.bitmapInfo.contains(.floatComponents) {
+            utType = kUTTypeTIFF
+        }
+        let type = utType as String
+        return encodedMediaImage(image, type: type).map { ($0, temporaryImageExtension(type, fallback: type.nsstring.pathExtension)) }
+    }
 }
 
 public func chatMessageImageFile(account: Account, fileReference: FileMediaReference, progressive: Bool = false, scale: CGFloat, synchronousLoad: Bool = false) -> Signal<ImageDataTransformation, NoError> {
@@ -135,13 +111,11 @@ public func chatMessageImageFile(account: Account, fileReference: FileMediaRefer
 }
 
 func drawChatMessageImageFile(arguments: TransformImageArguments, data: ImageRenderData, scale: CGFloat) -> CGContext? {
-    func decode(_ bytes: Data?, identity: String?, transform: Bool) -> CGImage? {
-        guard let bytes, let source = remoteImageSourceCreateWithData(bytes as CFData, nil, sourceIdentity: identity) else { return nil }
-        return remoteImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailWithTransform: transform] as CFDictionary)
-            ?? (transform ? nil : remoteImageSourceCreateImageAtIndex(source, 0, nil))
-    }
-    let image = decode(data.fullSizeData, identity: data.fullSizeIdentity, transform: false)
-    let blurred = image == nil ? decode(data.thumbnailData, identity: data.thumbnailIdentity, transform: true).flatMap { blurredMediaThumbnail($0, strong: false) } : nil
+    let source = data.fullSizeData.flatMap { remoteImageSourceCreateWithData($0 as CFData, nil, sourceIdentity: data.fullSizeIdentity) }
+    let image = source.flatMap { remoteImageSourceCreateThumbnailAtIndex($0, 0, nil) ?? remoteImageSourceCreateImageAtIndex($0, 0, nil) }
+    let blurred = image == nil ? data.thumbnailData.flatMap { bytes in
+        decodeMediaImage(bytes, identity: data.thumbnailIdentity, complete: true, maxPixelSize: CGFloat(ImageDecodeOptions().maxPixelSize), transform: true)
+    }.flatMap { blurredMediaThumbnail($0, strong: false) } : nil
     let rect = arguments.centered(arguments.mediaSize, scale: scale)
     return arguments.layered(scale: scale, rect: rect, blurred: blurred, image: image, isHighQuality: data.fullSizeData != nil, quality: arguments.emptyColor == nil ? .medium : .default) { context in
         context.setBlendMode(.normal)

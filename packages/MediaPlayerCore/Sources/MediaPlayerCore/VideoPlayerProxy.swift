@@ -1,82 +1,129 @@
-import Foundation
+import SwiftSignalKit
+import AVFoundation
+import TelegramMediaPlayer
 
-protocol VideoPlayerSurface: AnyObject {
-    associatedtype PlaybackState
-    associatedtype FrameSource
-    var playerContext: VideoPlayerProxyContext<Self>? { get set }
-    var videoInHierarchy: Bool { get }
-    var updateVideoInHierarchy: ((Bool) -> Void)? { get set }
-    var takeFrameAndQueue: FrameSource? { get set }
-    var state: PlaybackState? { get set }
-    func reset(removeImage: Bool)
-}
-
-final class VideoPlayerProxyContext<Surface: VideoPlayerSurface> {
+final class VideoPlayerProxyContext {
+    private let queue: Queue
+    
     var updateVideoInHierarchy: ((Bool) -> Void)?
-    var node: Surface? {
+    
+    var node: MediaPlayerSurface? {
         didSet {
-            if oldValue !== node {
+            if oldValue !== self.node {
                 oldValue?.updateVideoInHierarchy = nil
                 oldValue?.takeFrameAndQueue = nil
                 oldValue?.state = nil
                 oldValue?.playerContext = nil
-                node?.playerContext?.node = nil
-                node?.playerContext = self
+                self.node?.playerContext?.node = nil
+                self.node?.playerContext = self
             }
-            node?.takeFrameAndQueue = takeFrameAndQueue
-            node?.state = state
-            updateVideoInHierarchy?(node?.videoInHierarchy ?? false)
-            node?.updateVideoInHierarchy = { [weak self] value in self?.updateVideoInHierarchy?(value) }
+            self.node?.takeFrameAndQueue = self.takeFrameAndQueue
+            self.node?.state = state
+            self.updateVideoInHierarchy?(node?.videoInHierarchy ?? false)
+            self.node?.updateVideoInHierarchy = { [weak self] value in
+                self?.updateVideoInHierarchy?(value)
+            }
         }
     }
-    var takeFrameAndQueue: Surface.FrameSource? {
-        didSet { node?.takeFrameAndQueue = takeFrameAndQueue }
+    
+    var takeFrameAndQueue: (Queue, () -> MediaTrackFrameResult)? {
+        didSet {
+            self.node?.takeFrameAndQueue = self.takeFrameAndQueue
+        }
     }
-    var state: Surface.PlaybackState? {
-        didSet { node?.state = state }
+    
+    var state: (timebase: CMTimebase, requestFrames: Bool, rotationAngle: Double, aspect: Double)? {
+        didSet {
+            self.node?.state = self.state
+        }
     }
-
-    deinit { assert(Thread.isMainThread) }
+    
+    init(queue: Queue) {
+        self.queue = queue
+    }
+    
+    deinit {
+        assert(self.queue.isCurrent())
+    }
 }
 
-final class VideoPlayerProxy<Surface: VideoPlayerSurface> {
-    private let onMain: (@escaping () -> Void) -> Void
-    private var context: VideoPlayerProxyContext<Surface>?
-    private var visibility = false
+final class VideoPlayerProxy {
+    var takeFrameAndQueue: (Queue, () -> MediaTrackFrameResult)? {
+        didSet {
+            let updatedTakeFrameAndQueue = self.takeFrameAndQueue
+            self.withContext { context in
+                context?.takeFrameAndQueue = updatedTakeFrameAndQueue
+            }
+        }
+    }
+    
+    var state: (timebase: CMTimebase, requestFrames: Bool, rotationAngle: Double, aspect: Double)? {
+        didSet {
+            let updatedState = self.state
+            self.withContext { context in
+                context?.state = updatedState
+            }
+        }
+    }
+    
+    private let contextQueue = Queue.mainQueue()
+    private var context: VideoPlayerProxyContext?
+    
+    var visibility: Bool = false
     var visibilityUpdated: ((Bool) -> Void)?
-    var takeFrameAndQueue: Surface.FrameSource? {
-        didSet { onMain { [self, takeFrameAndQueue] in context?.takeFrameAndQueue = takeFrameAndQueue } }
-    }
-    var state: Surface.PlaybackState? {
-        didSet { onMain { [self, state] in context?.state = state } }
-    }
-
-    init(onMain: @escaping (@escaping () -> Void) -> Void, onPlayer: @escaping (@escaping () -> Void) -> Void) {
-        self.onMain = onMain
-        onMain { [self] in
-            let context = VideoPlayerProxyContext<Surface>()
+    
+    init(queue: Queue) {
+        self.contextQueue.async { [self] in
+            let context = VideoPlayerProxyContext(queue: self.contextQueue)
             context.updateVideoInHierarchy = { [weak self] value in
-                onPlayer {
-                    guard let self, self.visibility != value else { return }
-                    self.visibility = value
-                    self.visibilityUpdated?(value)
+                queue.async {
+                    if let strongSelf = self {
+                        if strongSelf.visibility != value {
+                            strongSelf.visibility = value
+                            strongSelf.visibilityUpdated?(value)
+                        }
+                    }
                 }
             }
             self.context = context
         }
     }
-
+    
     deinit {
-        let handoff = QueueHandoff(context)
-        context = nil
-        onMain { handoff.take()?.node = nil }
+        let handoff = QueueHandoff(self.context)
+        self.context = nil
+        self.contextQueue.async {
+            if let context = handoff.take() {
+                context.node = nil
+            }
+        }
     }
-
-    func attachNode(_ handoff: QueueHandoff<Surface>) {
-        onMain { [self] in context?.node = handoff.take() }
+    
+    private func withContext(_ f: @escaping (VideoPlayerProxyContext?) -> Void) {
+        self.contextQueue.async {
+            if let context = self.context {
+                f(context)
+            } else {
+                f(nil)
+            }
+        }
     }
-
+    
+    func attachNode(_ handoff: QueueHandoff<MediaPlayerSurface>) {
+        self.withContext { context in
+            let node = handoff.take()
+            if let context = context {
+                context.node = node
+            }
+        }
+    }
+    
     func flush(removeImage: Bool = false) {
-        onMain { [self] in context?.node?.reset(removeImage: removeImage) }
+        self.withContext { context in
+            if let context = context {
+                context.node?.reset(removeImage: removeImage)
+            }
+        }
     }
+
 }

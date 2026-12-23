@@ -19,7 +19,7 @@ final class MediaPlayerSurfaceTests: XCTestCase {
 
     func testUnstartedSurfaceDefersVideoUntilFirstPlaybackState() throws {
         let surface = MediaPlayerSurface()
-        let player = VideoPlayerProxyContext<MediaPlayerSurface>()
+        let player = VideoPlayerProxyContext(queue: .mainQueue())
         player.node = surface
         surface.bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
         surface.corners = .init(radius: 8)
@@ -290,8 +290,8 @@ final class MediaPlayerSurfaceTests: XCTestCase {
     }
 
     func testReusingSurfaceRejectsUpdatesFromPreviousStoryPlayer() throws {
-        let previous = VideoPlayerProxyContext<MediaPlayerSurface>()
-        let current = VideoPlayerProxyContext<MediaPlayerSurface>()
+        let previous = VideoPlayerProxyContext(queue: .mainQueue())
+        let current = VideoPlayerProxyContext(queue: .mainQueue())
         let surface = MediaPlayerSurface()
         let firstClock = try makeTimebase(at: .zero)
         let secondClock = try makeTimebase(at: CMTime(value: 7, timescale: 1))
@@ -314,7 +314,7 @@ final class MediaPlayerSurfaceTests: XCTestCase {
         var notifications = 0
         surface.hasSentFramesToDisplay = { notifications += 1 }
 
-        func submitFrame(_ player: VideoPlayerProxyContext<MediaPlayerSurface>) throws {
+        func submitFrame(_ player: VideoPlayerProxyContext) throws {
             let frame = try makeFrame(at: .zero, duration: CMTime(value: 1, timescale: 30))
             var pending = true
             let drained = expectation(description: "Submitted the story frame")
@@ -333,7 +333,7 @@ final class MediaPlayerSurfaceTests: XCTestCase {
             XCTAssertTrue(layer.controlTimebase === clock)
         }
 
-        let first = VideoPlayerProxyContext<MediaPlayerSurface>()
+        let first = VideoPlayerProxyContext(queue: .mainQueue())
         first.node = surface
         try submitFrame(first)
         let originalClock = layer.controlTimebase
@@ -341,7 +341,7 @@ final class MediaPlayerSurfaceTests: XCTestCase {
         XCTAssertTrue(layer.controlTimebase === originalClock)
         XCTAssertEqual(notifications, 1)
 
-        let next = VideoPlayerProxyContext<MediaPlayerSurface>()
+        let next = VideoPlayerProxyContext(queue: .mainQueue())
         next.node = surface
         XCTAssertNil(layer.controlTimebase)
         try submitFrame(next)
@@ -350,7 +350,7 @@ final class MediaPlayerSurfaceTests: XCTestCase {
 
     func testRetryAfterRemovingTheFailedImageReleasesClockAndSignalsTheNewFrame() throws {
         let surface = MediaPlayerSurface()
-        let player = VideoPlayerProxyContext<MediaPlayerSurface>()
+        let player = VideoPlayerProxyContext(queue: .mainQueue())
         player.node = surface
         var notifications = 0
         surface.hasSentFramesToDisplay = { notifications += 1 }
@@ -393,7 +393,7 @@ final class MediaPlayerSurfaceTests: XCTestCase {
     }
 
     func testReattachingPlayerDisconnectsTheOldSurface() throws {
-        let player = VideoPlayerProxyContext<MediaPlayerSurface>()
+        let player = VideoPlayerProxyContext(queue: .mainQueue())
         let first = MediaPlayerSurface()
         let second = MediaPlayerSurface()
         let clock = try makeTimebase(at: .zero)
@@ -415,8 +415,8 @@ final class MediaPlayerSurfaceTests: XCTestCase {
     }
 
     func testNewStoryCanDisplayWhilePreviousFrameRequestIsBlocked() throws {
-        let previous = VideoPlayerProxyContext<MediaPlayerSurface>()
-        let current = VideoPlayerProxyContext<MediaPlayerSurface>()
+        let previous = VideoPlayerProxyContext(queue: .mainQueue())
+        let current = VideoPlayerProxyContext(queue: .mainQueue())
         let surface = MediaPlayerSurface()
         let oldQueue = Queue()
         let frame = try makeFrame(at: .zero, duration: CMTime(value: 1, timescale: 30))
