@@ -533,6 +533,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             return [.bool(on), .double(Double(lastHoverPoint.x)), .double(Double(lastHoverPoint.y))]
         }
+        hoverLooks(at: p)
         if found?.element === hoverTarget {
             if let found, found.element.style.hoverPoint, let action = found.element.style.onHover { runtime.perform(action: action, on: found.element, arguments: arguments(true, found.element, found.local)) }
         } else {
@@ -704,6 +705,22 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.leftPress = hit(p) { $0 === e } == nil ? e : nil
         }
         hover(p)
+    }
+
+    var highlighted: Element? { painter.hoverColored }
+
+    private func hoverLooks(at p: CGPoint?) {
+        var colored: Element?, content: Element?
+        if let p, painter.hoverColors || painter.stateContent {
+            _ = hit(runtime.root, p) { e, _ in
+                guard !e.style.disabled else { return false }
+                if colored == nil, painter.hoverColors, e.style.hoverColor != nil { colored = e }
+                if content == nil, painter.stateContent, Painter.changesContent(e) { content = e }
+                return (colored != nil || !painter.hoverColors) && (content != nil || !painter.stateContent)
+            }
+        }
+        painter.hoverColored = colored.flatMap { isBusy($0) ? nil : $0 }
+        painter.hoverContent = content.flatMap { isBusy($0) ? nil : $0 }
     }
 
     var reorder: Reorder? { painter.reorder }
