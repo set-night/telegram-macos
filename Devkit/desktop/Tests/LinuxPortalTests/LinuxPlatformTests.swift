@@ -1,0 +1,143 @@
+import PlatformLinux
+import PlatformServices
+import XCTest
+@testable import LinuxPortal
+
+final class LinuxPlatformTests: XCTestCase {
+    func testServicesWithoutALinuxVersionComeFromTheInstalledPlatform() {
+        let base = Platform.current
+        let platform = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle())
+        XCTAssertTrue(platform.mediaControls === base.mediaControls)
+        XCTAssertTrue(platform.application === base.application)
+        XCTAssertTrue(platform.capturePermissions === base.capturePermissions)
+        XCTAssertTrue(platform.location === base.location)
+        XCTAssertTrue(platform.userVerification === base.userVerification)
+        XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
+        XCTAssertTrue(platform.formulaFonts === base.formulaFonts)
+        XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)
+        XCTAssertEqual(platform.distanceString(meters: 1_500), base.distanceString(meters: 1_500))
+        let helper = IsolatedHelper(name: "helper", operations: [.echo])
+        XCTAssertTrue(platform.isolatedService(helper) === base.isolatedService(helper))
+    }
+
+    func testTheApplicationMakesATrayItemOnTheBus() throws {
+        let base = Platform.current.application, tray = Tray()
+        let application = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(), status: tray).application
+        let item = try XCTUnwrap(application.makeStatusItem())
+        item.setTooltip("2 unread")
+        XCTAssertEqual(tray.shown?.title, "Telegram")
+        XCTAssertEqual(tray.shown?.tooltip, "2 unread")
+        item.remove()
+        XCTAssertNil(tray.shown)
+        application.dockBadgeLabel = "2"
+        defer { base.dockBadgeLabel = nil }
+        XCTAssertEqual(base.dockBadgeLabel, "2")
+    }
+
+    func testDisplayStaysAwakeThroughThePortal() throws {
+        let bus = DesktopPortal(), base = Platform.current.application
+        let application = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle()).application
+        XCTAssertEqual(application.isRunning, base.isRunning)
+        XCTAssertEqual(application.makeStatusItem() == nil, base.makeStatusItem() == nil)
+
+        let request = try XCTUnwrap(application.keepDisplayAwake(reason: "Video Playing"))
+        XCTAssertEqual(bus.reasons, ["Video Playing"])
+        bus.lose()
+        XCTAssertEqual(bus.reasons, ["Video Playing", "Video Playing"])
+        request.cancel()
+        request.cancel()
+        XCTAssertEqual(bus.closed, ["/request/2"])
+    }
+
+    func testTheCameraIsAskedForThroughThePortal() {
+        let bus = DesktopPortal()
+        let permissions = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle()).capturePermissions
+        XCTAssertEqual(permissions.status(of: .video), .undetermined)
+        XCTAssertEqual(permissions.status(of: .audio), .granted)
+        for (index, code) in [UInt32(1), 0].enumerated() {
+            let answered = expectation(description: "answer \(code)")
+            permissions.request(.video) {
+                XCTAssertEqual($0, code == 0)
+                answered.fulfill()
+            }
+            bus.answer("/camera/\(index + 1)", code)
+            wait(for: [answered], timeout: 5)
+            XCTAssertEqual(permissions.status(of: .video), code == 0 ? .granted : .denied)
+        }
+        XCTAssertEqual(Set(bus.cameraTokens).count, 2)
+    }
+
+    func testWithoutAPortalTheInstalledPlatformKeepsTheDisplayAwake() {
+        let application = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(), status: Tray()).application
+        XCTAssertEqual(application.keepDisplayAwake(reason: "Video Playing") == nil, Platform.current.application.keepDisplayAwake(reason: "Video Playing") == nil)
+    }
+
+    func testIdleTimeComesFromTheReadings() {
+        let platform = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(mutter: 90_000))
+        XCTAssertEqual(platform.input.idleTime, 90)
+        XCTAssertEqual(platform.input.interactionIdleTime, 90)
+    }
+
+    func testEitherVariableMarksAWaylandSession() {
+        XCTAssertTrue(LinuxPlatform.isWaylandSession(["XDG_SESSION_TYPE": "wayland"]))
+        XCTAssertTrue(LinuxPlatform.isWaylandSession(["WAYLAND_DISPLAY": "wayland-0"]))
+        XCTAssertFalse(LinuxPlatform.isWaylandSession(["XDG_SESSION_TYPE": "x11", "WAYLAND_DISPLAY": "", "DISPLAY": ":0"]))
+        XCTAssertFalse(LinuxPlatform.isWaylandSession([:]))
+    }
+
+    private final class Tray: StatusNotifierBus {
+        var shown: StatusNotifierItemDescriptor?
+
+        func register(_ item: StatusNotifierItemDescriptor, reply: @escaping (Bool) -> Void) {
+            shown = item
+            reply(true)
+        }
+        func update(_ item: StatusNotifierItemDescriptor) { shown = item }
+        func remove() { shown = nil }
+        func observe(_ handler: @escaping (StatusNotifierEvent) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+    }
+
+    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus {
+        var reasons: [String] = []
+        var closed: [String] = []
+        var cameraTokens: [String] = []
+        private var answers: [String: (UInt32) -> Void] = [:]
+        var uniqueName: String { ":1.1" }
+        private var losses: [() -> Void] = []
+
+        func lose() { losses.forEach { $0() } }
+        func inhibitIdle(token: String, reason: String, reply: @escaping (String?) -> Void) {
+            reasons.append(reason)
+            reply("/request/\(reasons.count)")
+        }
+        func accessCamera(token: String, reply: @escaping (String?) -> Void) {
+            cameraTokens.append(token)
+            reply("/camera/\(cameraTokens.count)")
+        }
+        func answer(_ handle: String, _ code: UInt32) { answers[handle]?(code) }
+        func close(handle: String) { closed.append(handle) }
+        func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation {
+            losses.append(handler)
+            return PlatformBlockObservation {}
+        }
+        func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func onResponse(handle: String, _ handler: @escaping (UInt32) -> Void) -> PlatformObservation {
+            answers[handle] = handler
+            return PlatformBlockObservation { [weak self] in self?.answers[handle] = nil }
+        }
+        func onLocation(session: String, _ handler: @escaping (PortalLocationUpdate) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func onSessionClosed(session: String, _ handler: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        func createSession(token: String, accuracy: UInt32, reply: @escaping (String?) -> Void) { reply(nil) }
+        func start(session: String, token: String, reply: @escaping (String?) -> Void) { reply(nil) }
+        func close(session: String) {}
+        func send(_ request: PortalFileChooserRequest, reply: @escaping (String?) -> Void) { reply(nil) }
+        func openURI(_ uri: String) -> Bool { false }
+        func openFile(_ path: String) -> Bool { false }
+        func openDirectory(containing path: String) {}
+        func showItems(_ uris: [String]) -> Bool { false }
+    }
+
+    private func idle(mutter: UInt64? = nil) -> LinuxIdleTime {
+        LinuxIdleTime(isWaylandSession: false, mutter: { mutter }, screenSaver: { nil })
+    }
+}
