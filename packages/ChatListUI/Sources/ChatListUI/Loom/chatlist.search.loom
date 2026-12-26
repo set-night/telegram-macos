@@ -14,6 +14,7 @@ meta acceptsFocus = false
 meta structuralAnimation = 0
 meta widthState = "viewportWidth"
 meta heightState = "viewportHeight"
+meta containerBottomState = "bottom"
 
 meta noSwipe = "popular"
 meta ready = "received"
@@ -33,6 +34,7 @@ state hasContent = false
 state smoothText = false
 state viewportWidth = 350
 state viewportHeight = 350
+state bottom = 0
 state selected = ""
 state highlighted = ""
 state reportingAd = ""
@@ -619,4 +621,4 @@ ScrollView {
         }
     }
     }
-}.fillWidth().fillHeight()
+}.fillWidth().fillHeight().contentInsets(bottom: bottom).scrollerInsets(bottom: bottom)
