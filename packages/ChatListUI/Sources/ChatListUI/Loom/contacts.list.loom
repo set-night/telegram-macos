@@ -1,6 +1,7 @@
 meta background = "clear"
 meta ready = "data"
 meta acceptsFocus = false
+meta containerBottomState = "bottom"
 meta tableRowPointerActivation = true
 meta button = "Contacts.AddContact"
 meta cancelButton = "Navigation.Close"
@@ -23,6 +24,7 @@ state data = ["ready": false, "items": []]
 state minute = 0 from time.tick(60000, 0, data.now, visible && data.ready)
 state location = nil from chats.location()
 state selection = ""
+state bottom = 0
 
 func contactName(peer) = peer.deleted == true ? l10n("Peer.DeletedUser") : peer.title
 
@@ -103,4 +105,4 @@ TrailingRuleScroll {
             ContactRow(peer: peer, divider: index + 1 < count(data.items))
         }
     }
-}.fillHeight()
+}.fillHeight().contentInsets(bottom: bottom).scrollerInsets(bottom: bottom)
