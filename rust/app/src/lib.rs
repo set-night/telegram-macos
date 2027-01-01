@@ -114,6 +114,7 @@ mod subject_cutout;
 mod tiff;
 mod video_thumbnail;
 mod video_trim;
+mod video_message;
 mod video_captions;
 mod screen_updates;
 mod text_reveal;

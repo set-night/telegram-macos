@@ -226,8 +226,8 @@ The account's studio (`assistant-studio/` beside `loom-plugins/`) owns the assis
 | MEDIA-B2 | Medium | Fixed | `APController.pause()` does nothing while a track is loading, buffering, seeking or downloading | [audio-playback-session](https://github.com/TelegramMessenger/telegram-macos/tree/9a404110bc87975a38ad11dca176aff56005938f/tools/tests/audio-playback-session): `testPauseWhileBufferingStopsPendingPlayback` |
 | MEDIA-B3 | Medium | Fixed | Audio buffers arriving after the recorder pauses are encoded and republish `.recording` | `AudioRecorderPausedBufferTests` |
 | MEDIA-B4 | Low-Medium | Fixed | The recorder publishes `.recording` before the audio unit exists; failure paths leave it and leak the unit | `AudioRecorderStartFailureTests` |
-| MEDIA-B5 | Medium | Fixed | Sending a video message right after Pause discards it or drops its last segment | `VideoMessageMachineTests.testStopWhileAPauseIsPendingKeepsTheLastSegment` |
-| MEDIA-B6 | Medium-Low | Fixed | `pause()`/`stop()` while the movie recorder is preparing never calls back; the pipeline stays stuck | `VideoMessageMachineTests.testPausesAndStopsWaitForTheWriter` |
+| MEDIA-B5 | Medium | Fixed | Sending a video message right after Pause discards it or drops its last segment | `rust/video-message/tests/recording.rs::stop_waits_for_the_writer` |
+| MEDIA-B6 | Medium-Low | Fixed | `pause()`/`stop()` while the movie recorder is preparing never calls back; the pipeline stays stuck | `rust/video-message/tests/recording.rs::stop_waits_for_the_writer` |
 | MEDIA-B7 | Low-Medium | Fixed | Picture-in-picture is never resumed after the gallery closes; the check is inverted | `PipResumeTests` |
 | MEDIA-B8 | Low | Fixed | A seek during an in-flight seek orphans the previous seek's work in the FFmpeg player | [ffmpeg-player-seek](https://github.com/TelegramMessenger/telegram-macos/tree/a6ab30fdccb9dd88a64a322d0909c1e82b7c95bc/tools/tests/ffmpeg-player-seek): `testSeekingAgainCancelsTheInFlightSeek` |
 | CHAT-B1 | High | Fixed | Slow mode collects unsent messages from every chat, so any upload elsewhere blocks sending here | `ChatSlowModePendingIdsTests` |
@@ -1046,7 +1046,7 @@ The lifecycle is Idle (paused, no microphone) → Recording (`!paused`, micropho
 
 #### MEDIA-M7. `VideoMessageMachine` (video message recording)
 **Files:**
-- `packages/MediaRecorder/Sources/VideoMessageRules/VideoMessageMachine.swift`: the pure machine, without a clock, files or a camera. `handle(event)` returns the effects.
+- `rust/video-message/src/lib.rs`: the pure machine, without a clock, files or a camera. `handle(event)` returns the effects.
 - `packages/MediaRecorder/Sources/MediaRecorder/VideoRecorderPipeline.swift`: runs the effects on `VideoRecorderPipeline.queue` and publishes `VideoRecordingStatus`.
 - `PlatformVideoMessageCapture` in `packages/PlatformServices`: camera, microphone, picture and movie file. `packages/PlatformMac` implements it with `MacVideoMessageCapture`, `MacVideoMessageRenderer` (Metal, Core Image on Macs without Metal) and `MacVideoMessageWriter`.
 
@@ -1086,7 +1086,7 @@ The lifecycle is Idle (paused, no microphone) → Recording (`!paused`, micropho
 
 Hiding the app sends no event; recording goes on. The movie: H.264, 300 × 300 (`videoMessageSide`), 1000 kbit/s, mirrored; AAC mono 44.1 kHz, 64 kbit/s; MP4, identity transform. The first 10 samples are skipped, the file starts at the first picture, and segments are joined and trimmed without encoding again.
 
-Tests: `VideoMessageMachineTests`, `VideoMessageLossTests`, `VideoRecorderPipelineTests`, `VideoRecorderLossTests` and, with a synthetic camera that is read back from the file, `MacVideoMessageCaptureTests`.
+Tests: `rust/video-message/tests/recording.rs`, `rust/video-message/tests/swift.rs` (the recorded sequence corpus), `VideoRecorderPipelineTests`, `VideoRecorderLossTests` and, with a synthetic camera that is read back from the file, `MacVideoMessageCaptureTests`.
 
 **Violations of the old pipeline:** MEDIA-B5 (V2) and MEDIA-B6 (V1/V3), both fixed.
 
@@ -1224,7 +1224,7 @@ Tests: `VideoMessageMachineTests`, `VideoMessageLossTests`, `VideoRecorderPipeli
 
 **Confidence:** The path is CONFIRMED. The trigger needs Send within the `finishWriting` window, which is tens to hundreds of ms.
 
-**Status: FIXED.** The old pipeline decided on the recorded length before the pending segment was counted. In `VideoMessageMachine` a `stop` while `pausing` only moves to `stopping`; the pending `ended` then finishes, or drops a recording under 0.5 s. `resume` is refused until the pause ends. Regression tests: `VideoMessageMachineTests` (`testStopWhileAPauseIsPendingKeepsTheLastSegment`, `testPauseAndResumeJoinEverySegment`).
+**Status: FIXED.** The old pipeline decided on the recorded length before the pending segment was counted. In `VideoMessageMachine` a `stop` while `pausing` only moves to `stopping`; the pending `ended` then finishes, or drops a recording under 0.5 s. `resume` is refused until the pause ends. Regression tests: `rust/video-message/tests/recording.rs::stop_waits_for_the_writer` and `rust/video-message/tests/swift.rs::recorded`.
 
 #### MEDIA-B6. `pause()` or `stop()` while the movie recorder is still preparing is a silent no-op; the pipeline never pauses, and a stop after a resume never finishes
 **Impact: Medium-Low.**
@@ -1233,7 +1233,7 @@ Tests: `VideoMessageMachineTests`, `VideoMessageLossTests`, `VideoRecorderPipeli
 
 **Confidence:** The path is CONFIRMED. The window is narrow: the duration of `prepareToRecord` on a LOW-priority global queue.
 
-**Status: FIXED.** `VideoMessageMachine` keeps the end of a segment until the writer reports `prepared`, and drops a segment without frames. A pause while the first segment prepares is ignored, because nothing has been recorded yet. Regression test: `VideoMessageMachineTests.testPausesAndStopsWaitForTheWriter`.
+**Status: FIXED.** `VideoMessageMachine` keeps the end of a segment until the writer reports `prepared`, and drops a segment without frames. A pause while the first segment prepares is ignored, because nothing has been recorded yet. Regression test: `rust/video-message/tests/recording.rs::stop_waits_for_the_writer`.
 
 #### MEDIA-B7. PIP is never resumed after the gallery closes: the condition in `playPipIfNeeded` is inverted
 **Status:** FIXED. `playPipIfNeeded` resumes when `shouldResumePip(forcePaused:isPlaying:)` holds, which is `forcePaused && !isPlaying`. Regression tests: `PipResumeTests` in `GalleryRulesTests`.

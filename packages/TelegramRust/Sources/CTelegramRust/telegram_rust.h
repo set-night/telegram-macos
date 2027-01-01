@@ -405,6 +405,9 @@ TELEGRAM_RUST_RAW_ANSWER(telegram_video_trim_layout);
 TELEGRAM_RUST_RAW_ANSWER(telegram_video_trim_frame_path);
 TELEGRAM_RUST_RAW_FILL(telegram_video_trim_step);
 TELEGRAM_RUST_RAW_FILL(telegram_video_trim_query);
+TELEGRAM_RUST_ANSWER(telegram_video_message_open);
+TELEGRAM_RUST_ANSWER(telegram_video_message_step);
+TELEGRAM_RUST_ANSWER(telegram_video_message_query);
 
 TELEGRAM_RUST_ANSWER(telegram_duck_wire_framer_open);
 TELEGRAM_RUST_ANSWER(telegram_duck_wire_framer_drain);

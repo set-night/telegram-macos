@@ -247,6 +247,7 @@
   "AuthUI -> TelegramEngineBackend": "Observes the sign-in step through the unauthorized engine.",
   "AuthUI -> FeatureNavigation": "Uses shared feature navigation and hook contracts.",
   "MediaRecorder -> FeatureNavigation": "Uses shared feature navigation and hook contracts.",
+  "VideoMessageRules -> TelegramRust": "The video message state machine runs in the telegram-video-message crate through the app Rust bridge.",
   "PollResultsUI -> FeatureNavigation": "Uses shared feature navigation and hook contracts.",
   "ColorPalette -> Colors": "Uses color helpers from Colors target in Strings.",
   "TelegramMediaResources -> Colors": "Uses color helpers from Colors target in Strings.",

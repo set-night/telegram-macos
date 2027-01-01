@@ -27,6 +27,7 @@ pub struct Take {
 
 pub enum Event<'a> {
     Start,
+    Restore(Vec<Take>),
     Ready,
     Prepared,
     Elapsed(f64),
@@ -81,6 +82,8 @@ pub struct Machine {
     join: Join,
     joins: i64,
     has_device: bool,
+    is_open: bool,
+    is_ready: bool,
     reached: bool,
     cut: bool,
 }
@@ -99,6 +102,8 @@ impl Machine {
             join: Join::None,
             joins: 0,
             has_device: true,
+            is_open: false,
+            is_ready: false,
             reached: false,
             cut: false,
         }
@@ -125,6 +130,12 @@ impl Machine {
     pub fn trimming(&self) -> bool {
         matches!(self.join, Join::Trim)
     }
+    pub fn segments(&self) -> &[Take] {
+        &self.segments
+    }
+    pub fn is_ending(&self) -> bool {
+        self.writer != Writer::None && matches!(self.phase, Phase::Pausing | Phase::Stopping)
+    }
 
     pub fn handle(&mut self, event: Event) -> Vec<Effect> {
         use Event::*;
@@ -132,15 +143,41 @@ impl Machine {
         let mut out = Vec::new();
         match (event, self.phase) {
             (Start, Idle) => {
+                let should_open = !self.is_open;
+                self.is_open = true;
                 self.enter(Starting, &mut out);
-                out.push(Effect::OpenCapture)
+                if should_open {
+                    out.push(Effect::OpenCapture)
+                }
             }
-            (Ready, Starting) => self.begin(self.original.clone(), &mut out),
+            (Restore(takes), Idle)
+                if !takes.is_empty() && takes.iter().all(|t| t.seconds.is_finite() && t.seconds > 0.) =>
+            {
+                self.phase = Pausing;
+                self.segments = takes;
+                self.files = self.segments.iter().map(|t| t.path.clone()).collect();
+                self.reached = self.completed() >= LIMIT;
+                self.compose(&mut out)
+            }
+            (Ready, Starting) => {
+                self.is_ready = true;
+                self.begin(self.path.clone(), &mut out)
+            }
             (Prepared, _) => match self.writer {
                 Writer::Preparing => self.writer = Writer::Running,
                 Writer::EndWhenPrepared => self.end(&mut out),
                 _ => {}
             },
+            (Ready, Pausing | Paused) => self.is_ready = true,
+            (Pause, Starting) if !self.segments.is_empty() => {
+                self.phase = Pausing;
+                self.compose(&mut out)
+            }
+            (DeviceLost | Failure, Starting) if !self.segments.is_empty() => {
+                self.has_device = false;
+                self.phase = Pausing;
+                self.compose(&mut out)
+            }
             (Elapsed(seconds), Recording) => {
                 self.current = if seconds.is_finite() && seconds > 0. { seconds } else { 0. };
                 if self.total() >= LIMIT {
@@ -171,7 +208,16 @@ impl Machine {
                     self.files.retain(|p| !is_same(p, &take.path));
                     out.push(Effect::Remove(vec![take.path]));
                 }
-                self.begin(path.into(), &mut out)
+                if self.is_ready {
+                    self.begin(path.into(), &mut out)
+                } else {
+                    self.path = path.into();
+                    self.enter(Starting, &mut out);
+                    if !self.is_open {
+                        self.is_open = true;
+                        out.push(Effect::OpenCapture)
+                    }
+                }
             }
             (Trim(range, path), Paused) => {
                 if let Some(t) = &self.result
@@ -262,6 +308,8 @@ impl Machine {
             Join::Segments => {
                 if let Some(t) = valid {
                     self.settle(t, out)
+                } else if !self.is_open {
+                    self.discard(Phase::Failed, out)
                 } else {
                     let longest = self.segments.iter().reduce(|a, b| if a.seconds < b.seconds { b } else { a });
                     if let Some(t) = longest.filter(|t| t.seconds >= SHORTEST) {
@@ -338,6 +386,7 @@ impl Machine {
         match old {
             Phase::Recording if self.total() >= SHORTEST => self.end(out),
             Phase::Pausing => {}
+            Phase::Starting if self.completed() >= SHORTEST => self.compose(out),
             Phase::Paused if self.completed() >= SHORTEST => {
                 out.push(Effect::AbandonJoin);
                 if let Some(t) = self.result.take() { self.settle(t, out) } else { self.discard(Phase::Failed, out) }
